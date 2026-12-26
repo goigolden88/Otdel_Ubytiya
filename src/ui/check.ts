@@ -149,6 +149,7 @@ export function checkWindow(screen: HTMLElement, party: Party, sheet: Sheet, doe
       el('p', '', `Доплатите — сейф вскроют: ${signed(safeGain)} за каждую папку, а пуст — вам ${signed(-complaintFee)}, хозяину ${signed(safeSorry)}.`),
       el('p', '', `Нет — мимо: вам ${signed(-complaintFee)}.`),
       el('div', 'bar',
+        ...sheet.hint('seal'),
         el('p', 'small', `Стоит печатей — ${cost}, у вас — ${district(g, ME).seals}`),
         el('div', 'bar-buttons', late(button('skipSeal', 'Не доплачивать', 'plain', answer(false))),
           late(button('paySeal', 'Доплатить', 'main', answer(true))))));
@@ -191,6 +192,7 @@ export function checkWindow(screen: HTMLElement, party: Party, sheet: Sheet, doe
       el('p', '', d.kept), el('p', '', d.loss), ...recordList('defenceRecords', d.records),
       ...(rows.length ? [el('h3', '', 'Уже проверены'), checkList(rows, g.players, false)] : []),
       el('div', 'bar',
+        ...sheet.hint('seal'),
         el('p', 'small', `Печатей у вас — ${count(seals)}`),
         el('div', 'bar-buttons', late(button('takeAudit', 'Не отбиваться', 'plain', answer(false))),
           late(button('payAudit', 'Отбиться печатью', 'main', answer(true))))));

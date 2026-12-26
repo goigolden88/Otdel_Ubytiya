@@ -86,6 +86,14 @@ test('за человека не отвечает никто: печать пр�
   assert.match(answer(false), /кляуза на отчёт \(выпало 3\): Вы — поймали, папок −2/i);
 });
 
+test('кляуза на сейф с доплатой печатью: в протоколе это сказано, как у других бросков', () => {
+  const g = lay(3, (t) => { Object.assign(t.districts[1]!, { safe: 1, doors: 1 }); });
+  const asked = withDie(g, { kind: 'complaint', target: 1, safe: true }, 4);
+  const answer = (use: boolean) => text(play(act(asked, { kind: 'seal', use }), END));
+  assert.match(answer(true), /кляуза на сейф \(выпало 4, доплата печатью\): Крот — сейф вскрыт, папок — 1/);
+  assert.match(answer(false), /кляуза на сейф \(выпало 4\): Крот — мимо/);
+});
+
 test('за чужой дверью: папка или пусто — протокол один и тот же до конца партии', () => {
   const door = (folder: boolean) => play(lay(3), END, { kind: 'door', folder }, END);
   assert.equal(text(door(true)), text(door(false)));

@@ -4,6 +4,7 @@
 import { App } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import type { Players } from './data/tables.ts';
+import { hintMemory } from './hints.ts';
 import { createParty, restoreParty, type Party } from './party.ts';
 import type { Game } from './rules/types.ts';
 import { erase, load, save } from './save.ts';
@@ -12,17 +13,19 @@ import { gameScreen } from './ui/game.ts';
 import { newGameScreen } from './ui/new-game.ts';
 import { protocolScreen } from './ui/protocol.ts';
 import { reportScreen } from './ui/report.ts';
+import { rulesScreen } from './ui/rules.ts';
 import { titleScreen } from './ui/title.ts';
 
-type Screen = 'title' | 'new-game' | 'game' | 'protocol' | 'report';
+type Screen = 'title' | 'new-game' | 'game' | 'protocol' | 'rules' | 'report';
 
 const root = document.querySelector<HTMLElement>('#app')!;
+const hints = hintMemory();
 
 let party: Party | null = restoreParty(load()); // начатая: до годового отчёта
 let report: Game | null = null;             // последняя сданная в этом запуске
 let drawn: Screen = 'title';                // что на экране: от истории отстаёт на миг
 let closeQuestion: (() => void) | null = null;
-let fieldScroll = 0;                        // где стояло поле, когда открыли протокол
+let fieldScroll = 0;                        // где стояло поле, когда открыли протокол или правила
 
 // Прогон и разбор ошибок задают зерно в адресе: ?seed=7, следующая партия — 8.
 const givenSeed = new URLSearchParams(location.search).get('seed');
@@ -36,6 +39,7 @@ function takeSeed(): number {
 
 // Поле встаёт на место «Новой партии» или отчёта: «Назад» с него — титул.
 function start(players: Players): void {
+  hints.newParty();
   party = createParty(players, takeSeed());
   save(party);
   fieldScroll = 0;
@@ -77,11 +81,13 @@ function build(screen: Screen): HTMLElement {
     const { players } = report;
     return reportScreen(report, () => start(players), toTitle);
   }
+  if (screen === 'rules') return rulesScreen(hints, back);
   if (screen === 'title' || !party) {
     return titleScreen(party && party.game, {
       ...question,
       resume: () => { fieldScroll = 0; open('game'); },
       newGame: () => open('new-game', closeQuestion !== null),
+      rules: () => open('rules'),
     });
   }
   if (screen === 'protocol') return protocolScreen(party.game, back);
@@ -90,8 +96,9 @@ function build(screen: Screen): HTMLElement {
     moved: () => save(party),
     title: toTitle,
     protocol: () => { fieldScroll = window.scrollY; open('protocol'); },
+    rules: () => { fieldScroll = window.scrollY; open('rules'); },
     report: finish,
-  });
+  }, hints);
 }
 
 function draw(screen: Screen, scroll = 0): void {
@@ -115,7 +122,7 @@ function open(screen: Screen, replace = false): void {
 function current(): Screen {
   const screen: Screen = history.state?.screen ?? 'title';
   if (screen === 'report') return report ? screen : 'title';
-  return party || screen === 'new-game' ? screen : 'title';
+  return party || screen === 'new-game' || screen === 'rules' ? screen : 'title';
 }
 
 // Записи, за которыми ничего нет, — вопрос до перезагрузки или экран закрытой партии:

@@ -6,6 +6,7 @@ import { count } from './words.ts';
 export interface TitleDoes {
   resume(): void;
   newGame(): void;
+  rules(): void;
   ask(close: () => void): void;             // открылся вопрос; close — его закрыл «Назад»
   answered(): void;                         // вопрос закрыла своя кнопка
 }
@@ -19,10 +20,11 @@ export function titleScreen(started: Game | null, does: TitleDoes): HTMLElement 
   const actions = el('div', 'actions');
 
   function choices(): void {
-    if (!started) return fill(actions, button('newGame', 'Новая партия', 'main', does.newGame));
+    const rules = button('rules', 'Правила', 'plain', does.rules);
+    if (!started) return fill(actions, button('newGame', 'Новая партия', 'main', does.newGame), rules);
     const resume = button('resume', 'Продолжить', 'main', does.resume);
     resume.append(' ', el('span', 'button-note', startedNote(started)));
-    fill(actions, resume, button('newGame', 'Новая партия', 'plain', question));
+    fill(actions, resume, button('newGame', 'Новая партия', 'plain', question), rules);
   }
 
   function question(): void {
