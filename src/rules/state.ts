@@ -38,6 +38,10 @@ export function isVetoed(g: Game, seat: number, kind: VetoKind): boolean {
 export const caseValue = (g: Game, c: Case): number => g.rules.numbers.caseValue[c.thickness] ?? 0;
 export const isThick = (g: Game, c: Case): boolean => c.thickness >= g.rules.numbers.thickFrom;
 
+// «Юбилей архива»: надбавка за закрытое толстое дело в этом квартале.
+export const jubileeValue = (g: Game, c: Case): number =>
+  (isThick(g, c) && isEvent(g, 'jubilee') ? g.rules.numbers.jubileeGain : 0);
+
 // Вынесенное дело стоит меньше закрытого: описи при самовывозе не ведут.
 export const raidValue = (g: Game, c: Case): number =>
   g.rules.numbers.raidCaseGain + (isThick(g, c) ? g.rules.numbers.raidThickGain : 0);

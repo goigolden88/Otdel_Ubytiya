@@ -2,22 +2,53 @@
 // и 1280. Заодно замер: прокрутка вбок или вылезшая надпись — код выхода 1.
 import fs from 'node:fs';
 import path from 'node:path';
-import { launch } from './browser.mjs';
-import { ROOT, measure, openGame, serve } from './play.mjs';
+import { launch, sleep } from './browser.mjs';
+import { ROOT, measure, nowOn, openGame, playToReport, serve, withSeed } from './play.mjs';
 
-const DIR   = path.join(ROOT, 'shots');
-const SIZES = [[320, 640, true], [360, 740, true], [390, 844, true], [1280, 800, false]];
+const DIR    = path.join(ROOT, 'shots');
+const SHOTS  = [[360, 740, true], [390, 844, true], [1280, 800, false]];
+const WIDTHS = [[320, 640, true], [768, 1024, true], [1920, 1080, false]];   // только замер
+const SEED   = 7;                           // партии на снимках всегда одни и те же
 
 const problems = [];
 
+async function fits(game, name, width) {
+  for (const what of await game.page.evaluate(measure)) problems.push(`${name}, ширина ${width}: ${what}`);
+}
+
 async function shoot(game, name) {
-  for (const [width, height, mobile] of SIZES) {
+  await game.page.evaluate(() => document.fonts.ready.then(() => null));
+  for (const [width, height, mobile] of WIDTHS) {
     await game.page.resize(width, height, mobile);
-    await game.page.evaluate(() => { window.scrollTo(0, 0); return document.fonts.ready.then(() => null); });
-    for (const what of await game.page.evaluate(measure)) problems.push(`${name}, ширина ${width}: ${what}`);
-    if (width > 320) await game.page.screenshot(path.join(DIR, `${name}-${width}.png`), { full: true });
+    await fits(game, name, width);
   }
+  for (const [width, height, mobile] of SHOTS) {
+    await game.page.resize(width, height, mobile);
+    await game.page.evaluate(() => window.scrollTo(0, 0));
+    await fits(game, name, width);
+    // Окно — по всей странице: панели, прижатые к краям, встают на свои места.
+    const all = await game.page.evaluate(() => document.documentElement.scrollHeight);
+    await game.page.resize(width, Math.max(height, all), mobile);
+    await game.page.screenshot(path.join(DIR, `${name}-${width}.png`));
+  }
+  await game.page.resize(390, 844, true);
   console.log(`✓ ${name}`);
+}
+
+// Поле посреди партии: свой ход третьего квартала, подписи — до первого убывшего.
+async function field(game, bots) {
+  await game.click('#newGame');
+  await game.click(`#bots${bots}`);
+  await game.click('#start');
+  await game.see('#mine');
+  await playToReport(game, async ({ quarter }) => !quarter.startsWith('3'));
+  while (!(await game.has('.gone'))) {
+    const { toSign } = await nowOn(game);
+    if (!toSign) break;
+    await game.click(`#${toSign}`);
+  }
+  await sleep(1200);                        // чемодан доехал
+  await shoot(game, `field-${bots + 1}`);
 }
 
 let server, browser;
@@ -26,15 +57,33 @@ try {
   fs.mkdirSync(DIR, { recursive: true });
   server  = await serve();
   browser = await launch();
-  const game = await openGame(await browser.newContext(), server.url);
+  const game = await openGame(await browser.newContext(), withSeed(server.url, SEED));
 
   await shoot(game, 'title');
   await game.click('#newGame');
   await game.click('#bots1');
   await shoot(game, 'new-game-2');
   await game.click('#bots5');
-  await game.click('#start');
   await shoot(game, 'new-game-6');
+  await game.click('#back');
+  await game.see('#newGame');
+
+  for (const bots of [1, 3, 5]) {
+    await field(game, bots);
+    if (bots === 3) {
+      // Как видно на телефоне сразу, без прокрутки.
+      await game.page.evaluate(() => window.scrollTo(0, 0));
+      await game.page.screenshot(path.join(DIR, 'field-4-first-look-390.png'));
+      await game.click('#protocol');
+      await shoot(game, 'protocol');
+      await game.click('#back');
+      await game.see('#mine');
+    }
+    await playToReport(game);
+    if (bots > 1) await shoot(game, `report-${bots + 1}`);
+    await game.click('#toTitle');
+    await game.see('#newGame');
+  }
 
   problems.push(...game.page.errors.map((e) => `консоль: ${e}`));
   if (problems.length) throw new Error(`снимки готовы, но:\n  ${problems.join('\n  ')}`);
