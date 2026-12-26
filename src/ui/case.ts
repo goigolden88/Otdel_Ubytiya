@@ -1,4 +1,4 @@
-// Карта дела: имя, две привычки, толщина с подписями, баллы. Запрещённая привычка
+// Дело вне карты: привычки в окнах и след убывшего на листе. Запрещённая привычка
 // выделена и цветом, и знаком «×», и жирным.
 
 import { HABITS, type Habit } from '../data/habits.ts';
@@ -18,38 +18,6 @@ export function habitChips(c: Case, bans: readonly Habit[], plan: Habit | null =
     chip.title = HABITS[h].full;
     return chip;
   }), ...(plan && c.habits.includes(plan) ? [el('span', 'chip planned', PLANNED)] : []));
-}
-
-function pips(c: Case): HTMLElement {
-  const row = el('span', 'pips', ...Array.from({ length: c.thickness }, (_, i) => el('span', i < c.signs ? 'pip signed' : 'pip')));
-  row.setAttribute('aria-hidden', 'true');
-  return row;
-}
-
-// С чем сверяют дело: запреты участка, привычка плана и пометки карты квартала.
-export interface Look { bans: readonly Habit[]; plan: Habit | null; marks: readonly string[] }
-
-// Дело — кнопка: нажал — подписал. onSign нет — подписать сейчас нельзя.
-export function caseCard(c: Case, { bans, plan, marks }: Look, value: number, onSign: (() => void) | null): HTMLButtonElement {
-  const { name, text } = caseText(c);
-  const card = el('button', 'case',
-    el('b', '', name),
-    el('span', 'case-row', el('span', 'small', `№ ${c.id}`), el('b', 'worth', signed(value))),
-    habitChips(c, bans, plan),
-    ...(marks.length ? [el('span', 'chips', ...marks.map((mark) => el('span', 'chip mark', mark)))] : []),
-    ...(text ? [el('span', 'small case-text', text)] : []),
-    el('span', 'case-row case-foot', el('span', 'small', `${THICKNESS[c.thickness] ?? ''}: ${c.signs} из ${c.thickness}`), pips(c)),
-  );
-  card.type = 'button';
-  card.id = `case-${c.id}`;
-  card.disabled = !onSign;
-  const banned = c.habits.filter((h) => bans.includes(h)).map((h) => HABITS[h].short);
-  card.setAttribute('aria-label', `${name}, № ${c.id}. Привычки: ${c.habits.map((h) => HABITS[h].short).join(', ')}. `
-    + `${banned.length ? `Запрещено на вашем участке: ${banned.join(', ')}. ` : ''}`
-    + `${plan && c.habits.includes(plan) ? 'Подходит к личному плану. ' : ''}${marks.map((mark) => `Событие квартала: ${mark}. `).join('')}`
-    + `Дело ${THICKNESS[c.thickness] ?? ''},подписей ${c.signs} из ${c.thickness}. За закрытие ${signed(value)}`);
-  if (onSign) card.addEventListener('click', onSign);
-  return card;
 }
 
 const SVG = 'http://www.w3.org/2000/svg';

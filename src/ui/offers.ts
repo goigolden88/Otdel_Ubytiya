@@ -25,13 +25,13 @@ function status(g: Game, c: Case, to: number): string {
 
 // ── Переселить ──
 
-const NO_SEAL = 'нужна печать, а её нет';
+export const NO_SEAL = 'нужна печать, а её нет', UNLAWFUL_THERE = 'зверь и там «лишний»', ALREADY_HOSTED = 'в этом квартале уже принял';
 
 function whyNotMove(g: Game, c: Case, to: number, fee: boolean): string | null {
   const why = whyNot(g, { kind: 'move', case: c.id, to });
   if (why === VETOED) return why;
-  if (!isLawful(district(g, to), c)) return 'зверь и там «лишний»';
-  if (district(g, to).hosted >= g.rules.numbers.hostPerQuarter) return 'в этом квартале уже принял';
+  if (!isLawful(district(g, to), c)) return UNLAWFUL_THERE;
+  if (district(g, to).hosted >= g.rules.numbers.hostPerQuarter) return ALREADY_HOSTED;
   if (fee && district(g, ME).seals < 1) return NO_SEAL;
   return why;
 }

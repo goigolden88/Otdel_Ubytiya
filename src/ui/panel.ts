@@ -12,8 +12,10 @@ import { safeView } from '../rules/view.ts';
 import { beastPicture } from './beasts.ts';
 import { goneCard, THICKNESS, type Gone } from './case.ts';
 import { button, el } from './dom.ts';
-import { casesAt, placeName, samePlace, type Chosen, type PlaceId } from './map/board.ts';
+import type { Chosen } from './aims.ts';
+import { casesAt, placeName, samePlace } from './map/board.ts';
 import { actPicture, habitPicture, seatPicture, zonePicture, type ActIcon } from './map/pictures.ts';
+import type { PlaceId } from './map/story.ts';
 import { arrivals, blockRows, protocol, recent } from './protocol.ts';
 import type { Papers } from './papers.ts';
 import type { Traces } from './quarter.ts';
@@ -21,25 +23,43 @@ import { caseText, chief, count, isAutomat, place, side, signed, until } from '.
 
 export interface Act { id: string; icon: ActIcon; label: string; note?: string; why: string | null; main?: boolean; open?: boolean; run(): void }
 
+// Вопрос о ходе, который начали на карте.
+export interface Asked { title: string; lines: readonly string[]; yes: { id: string; label: string; off: boolean; run(): void }; no(): void }
+
 export interface Look {
   chosen: Chosen;
   acts: readonly Act[];
   trace: Traces;
   trail: Papers;
   gone: ReadonlyMap<number, { was: Case; left: Gone; place: PlaceId }>;
+  asked: Asked | null;
+  planned: number;                          // последний ход выполнил личный план: сколько дал
+  refused: string | null;                   // почему туда нельзя: места только что коснулись
   pick(place: PlaceId | null, caseId: number | null): void;
 }
 
 export function panel(g: Game, look: Look): HTMLElement[] {
   const { place: at } = look.chosen;
   if (!at) return latest(g, look);
-  return [tabs(g, at, look), el('div', 'panel-body', ...body(g, at, look))];
+  if (look.asked) return [tabs(g, at, look), el('div', 'panel-body', ...question(look.asked))];
+  const note = el('p', 'refused', look.refused ?? '');
+  note.setAttribute('role', 'alert');
+  return [tabs(g, at, look), el('div', 'panel-body', ...(look.refused ? [note] : []), ...body(g, at, look))];
+}
+
+function question({ title, lines, yes, no }: Asked): HTMLElement[] {
+  const go = button(yes.id, yes.label, 'main', yes.run);
+  go.disabled = yes.off;
+  const node = el('div', 'asked', el('h2', '', title), ...lines.map((line) => el('p', '', line)),
+    el('div', 'bar-buttons', button('mapNo', 'Не сейчас', 'plain', no), go));
+  node.id = 'asked';
+  return [node];
 }
 
 // ── Ничего не выбрано: что случилось ──
 
 export function news(g: Game, main = true): HTMLElement[] {
-  const rows = blockRows(recent(protocol(g)));
+  const rows = blockRows(recent(protocol(g))).reverse(); // свежее — сверху: лист короткий
   if (!rows.length) return [];
   const list = el('ul', 'news', ...rows);
   if (main) list.id = 'news';
@@ -136,22 +156,42 @@ function opened(trail: Papers, seat: number): HTMLElement[] {
   return last ? [el('p', 'trace', `Сейф вскрыли в квартале ${last.quarter}, папок там было — ${last.entry.lost}`)] : [];
 }
 
+// Кто поселился по договору и до сих пор законен.
+function settled(g: Game, seat: number): HTMLElement[] {
+  const came = new Set(g.log.flatMap((e) => (e.kind === 'moved' && e.to === seat ? [e.case] : [])));
+  const names = district(g, seat).residents.filter((c) => came.has(c.id)).map((c) => caseText(c).name);
+  return names.length ? [el('p', 'small', `${names.length > 1 ? 'Поселились' : 'Поселился'} по договору: ${names.join(', ')}`)] : [];
+}
+
+// Что карта квартала сделала с участком.
+function changed(trace: Traces, seat: number): HTMLElement[] {
+  const { lines, seals } = trace.district(seat), fewer = seat === ME ? trace.fewerActions : 0;
+  return [...(seals ? [`Карта квартала: печати ${signed(seals)}`] : []), ...(fewer ? [`Карта квартала: действия ${signed(-fewer)}`] : []), ...lines]
+    .map((line) => el('p', 'trace', line));
+}
+
 const facts = (list: readonly (readonly [string, number])[]): HTMLElement =>
   el('p', 'facts', ...list.map(([label, n]) => el('span', 'fact', `${label} `, el('b', '', count(n)))));
 
 function ownBody(g: Game, look: Look): HTMLElement[] {
   const me = district(g, ME), { trace, trail } = look, { report, safe } = trail.piles[ME]!, { planCases, planGain } = g.rules.numbers;
   const pile = (title: string, list: Papers['folders']) => [el('p', '', title), ...(list.length ? [el('ul', 'records', ...list.map((f) => el('li', '', f.text)))] : [])];
+  const ownPapers = (): HTMLElement => {
+    const node = el('div', 'papers', el('h3', '', `Приписки: в годовой отчёт ${signed(ladderTotal(g.rules.ladders.folders, me.folders + me.safe))}`),
+      ...(me.folders ? pile(`В отчёте, на виду — ${me.folders}`, report) : []),
+      ...(me.doors ? pile(`В сейфе — ${me.safe} из ${g.rules.numbers.safeCapacity}. Соперники видят: дверь закрывали — ${me.doors}`, safe) : []));
+    node.id = 'papers';
+    return node;
+  };
   return [
     bansRow(g, ME, trace.district(ME).added),
     ...acts(look.acts),
-    ...(me.plan ? [el('p', '', 'План: ', el('b', '', `«${HABITS[me.plan].short}»`), ` — убыли ${me.planDone} из ${planCases}, даст ${signed(planGain)}`)] : []),
-    ...trace.district(ME).lines.map((line) => el('p', 'trace', line)), ...vetoes(g, ME),
+    ...(me.plan ? [el('p', '', look.planned ? `План ${signed(look.planned)}. Новый: ` : 'План: ', el('b', '', `«${HABITS[me.plan].short}»`),
+      ` — убыли ${me.planDone} из ${planCases}, даст ${signed(planGain)}`)] : []),
+    ...changed(trace, ME), ...vetoes(g, ME),
     facts([['Договоры', me.contracts], ['За них в отчёт', forContracts(g, ME)], ['Вымпелы подряд', me.streak]]),
-    ...(me.folders || me.doors ? [el('div', 'papers', el('h3', '', `Приписки: в годовой отчёт ${signed(ladderTotal(g.rules.ladders.folders, me.folders + me.safe))}`),
-      ...(me.folders ? pile(`В отчёте, на виду — ${me.folders}`, report) : []),
-      ...(me.doors ? pile(`В сейфе — ${me.safe} из ${g.rules.numbers.safeCapacity}. Соперники видят: дверь закрывали — ${me.doors}`, safe) : []))] : []),
-    ...opened(trail, ME), ...residents(g, ME),
+    ...(me.folders || me.doors ? [ownPapers()] : []),
+    ...opened(trail, ME), ...settled(g, ME), ...residents(g, ME),
   ];
 }
 
@@ -161,10 +201,10 @@ function rivalBody(g: Game, seat: number, look: Look): HTMLElement[] {
     el('p', '', el('b', '', chief(seat, g.players)), automat ? ' — автомат: принимает за печать, сам не ходит' : '', ...(at ? [' ', el('span', 'side', at)] : [])),
     bansRow(g, seat, look.trace.district(seat).added),
     ...acts(look.acts),
-    ...look.trace.district(seat).lines.map((line) => el('p', 'trace', line)), ...vetoes(g, seat),
+    ...changed(look.trace, seat), ...vetoes(g, seat),
     ...(automat ? [] : [facts([['Баллы', d.points], ['Печати', d.seals], ['Открытые дела', d.open.length], ['Вымпелы подряд', d.streak], ['Договоры', d.contracts],
       ['Папки в отчёте', d.folders], ['Дверь закрывали', doors], ...(folders === null ? [] : [['В сейфе', folders] as const])])]),
-    ...opened(look.trail, seat), ...residents(g, seat),
+    ...opened(look.trail, seat), ...settled(g, seat), ...residents(g, seat),
   ];
 }
 

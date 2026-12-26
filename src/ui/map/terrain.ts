@@ -68,8 +68,12 @@ function road(a: Point, b: Point, bend: number, middle: Point, next: Hand): Poin
   return points;
 }
 
-// glow — слой между дорогами и полянами; yards — границы: участки по местам, за ними зоны.
-export interface Terrain { node: SVGGElement; glow: SVGGElement; roads: ReadonlyMap<string, string>; yards: readonly string[]; glades: readonly string[] }
+// glow — слой между дорогами и полянами; roads и lanes — одни и те же дороги, контуром и
+// точками; rails — от «Вокзала» к краю карты; yards и glades — границы участков и зон.
+export interface Terrain {
+  node: SVGGElement; glow: SVGGElement; roads: ReadonlyMap<string, string>; lanes: ReadonlyMap<string, readonly Point[]>;
+  rails: readonly Point[]; yards: readonly string[]; glades: readonly string[];
+}
 
 export const roadKey = (a: number, b: number): string => `${Math.min(a, b)}-${Math.max(a, b)}`;
 
@@ -81,11 +85,12 @@ export function terrain(l: Layout, players: number): Terrain {
   const decks: Area[] = [l.decks, l.event].flatMap((s) => (s ? [{ x: s.x, y: s.y, rx: 50 * s.scale, ry: 40 * s.scale }] : []));
 
   // ── Дороги ──
-  const roads = new Map<string, string>(), lanes: Point[][] = [];
+  const roads = new Map<string, string>(), ways = new Map<string, readonly Point[]>(), lanes: Point[][] = [];
   l.districts.forEach((spot, seat) => {
     const to = (seat + 1) % l.districts.length;
     const lane = road(spot, l.districts[to]!, l.wide ? 0.12 : 0.05, middle, next);
     roads.set(roadKey(seat, to), curve(lane));
+    ways.set(roadKey(seat, to), lane);
     lanes.push(lane);
   });
   const trails: Point[][] = l.zones.flatMap((spot) => [...l.districts]
@@ -173,7 +178,7 @@ export function terrain(l: Layout, players: number): Terrain {
     ...areas.flatMap((a) => tufts(a, next, size)),
     ...districts.flatMap((a, seat) => (seat < players ? decor(a, seat, l.districts[seat]!.scale) : [])),
     ...trees.map((t) => svg('use', { href: `#plant-${t.kind}`, transform: `translate(${n(t.x)} ${n(t.y)})scale(${n(t.k)})` })));
-  return { node, glow, roads, yards, glades };
+  return { node, glow, roads, lanes: ways, rails: dense(rails).reverse(), yards, glades };
 }
 
 // Промежуточные точки: лес обходит рельсы целиком.

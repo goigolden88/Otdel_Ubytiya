@@ -1,7 +1,8 @@
 // Маленький документ вместо браузера: экран строится целиком, и его можно прочитать и
 // нажать. Ровно то, чем пользуется src/ui/; время стоит — ходов сами собой здесь нет.
 
-type Handler = () => void;
+type Handler = (e: object) => void;
+const EVENT = { stopPropagation() {}, preventDefault() {} };
 
 class Fake {
   tag: string;
@@ -14,9 +15,15 @@ class Fake {
   title = '';
   disabled = false;
   offsetHeight = 0;
+  clientWidth = 360;
+  clientHeight = 480;
   dataset: Record<string, string> = {};
   style: Record<string, unknown> = { setProperty() {} };
-  classList = { add() {}, replace() {} };
+  classList = {
+    add: (name: string) => { if (!this.className.split(' ').includes(name)) this.className = `${this.className} ${name}`.trim(); },
+    remove: (name: string) => { this.className = this.className.split(' ').filter((one) => one !== name).join(' '); },
+    replace() {},
+  };
   constructor(tag: string) { this.tag = tag; }
 
   get children(): Fake[] { return this.childNodes.filter((n): n is Fake => n instanceof Fake); }
@@ -34,12 +41,24 @@ class Fake {
     if (this.parentNode) this.parentNode.childNodes = this.parentNode.childNodes.filter((n) => n !== this);
     this.parentNode = null;
   }
-  setAttribute(name: string, value: string): void { this.attributes[name] = value; }
+  setAttribute(name: string, value: string): void {
+    this.attributes[name] = value;
+    if (name === 'id') this.id = value;
+    if (name === 'class') this.className = value;
+  }
   removeAttribute(name: string): void { delete this.attributes[name]; }
   addEventListener(_: string, handler: Handler): void { this.handlers.push(handler); }
   contains(): boolean { return false; }
   focus(): void {}
-  click(): void { for (const handler of this.handlers) handler(); }
+  // Экран слушает раньше своих кнопок — как в браузере.
+  click(): void {
+    if (root && this !== root) for (const handler of root.handlers) handler(EVENT);
+    for (const handler of this.handlers) handler(EVENT);
+  }
+  // Размеров здесь нет: карта встаёт как на телефоне, подписи никто не сжимает.
+  querySelectorAll(): Fake[] { return []; }
+  getBoundingClientRect() { return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }; }
+
 
   find(id: string): Fake | null {
     if (this.id === id) return this;
@@ -58,6 +77,7 @@ class Fake {
 }
 
 let root: Fake | null = null;
+const watching: (() => void)[] = [];         // карта ждёт, когда встанет на страницу
 
 export function installDom(): void {
   const document = {
@@ -70,12 +90,19 @@ export function installDom(): void {
     setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {}, scrollTo() {},
     matchMedia: () => ({ matches: true }),  // без анимаций: итог броска — сразу
   };
-  Object.assign(globalThis, { document, window });
+  // Размер сообщают один раз — когда экран встал на страницу.
+  class ResizeObserver {
+    #seen: () => void;
+    constructor(seen: () => void) { this.#seen = seen; }
+    observe(): void { watching.push(this.#seen); }
+  }
+  Object.assign(globalThis, { document, window, ResizeObserver });
 }
 
 // Экран на странице: дальше его ищет document.getElementById.
 export function show(screen: HTMLElement) {
   root = screen as unknown as Fake;
+  for (const seen of watching.splice(0)) seen();
   const find = (id: string) => root!.find(id);
   return {
     html: () => root!.html(),

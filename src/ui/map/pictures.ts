@@ -138,9 +138,9 @@ const CARD = 38;                             // высота карточки с
 
 export const tokenHeight = (c: Case): number => CARD + c.thickness * LAYER;
 
-// Папок столько, сколько нужно подписей; подписанная — с печатью. mark — запрещённая привычка
-// или план: видно только на крупной фишке.
-export function token(c: Case, planned = false): SVGGElement {
+// Папок столько, сколько нужно подписей; подписанная — с печатью; звезда — в личный план.
+// twin — который такой же зверь на этом месте: у второго карточка другого цвета.
+export function token(c: Case, planned = false, twin = 0): SVGGElement {
   const top = -c.thickness * LAYER;
   const pile = Array.from({ length: c.thickness }, (_, i) => {
     const y = -(i + 1) * LAYER, x = [0, 1.4, -1][i % 3]!, signed = i < c.signs;
@@ -152,11 +152,23 @@ export function token(c: Case, planned = false): SVGGElement {
     svg('path', { class: 'q shade', d: `M-19 2Q6 -4 30 0Q26 5 4 5Q-14 5 -19 2Z` }),
     ...pile,
     svg('path', { class: 'q shade', d: `M-13 ${top}V${top - 24}Q-13 ${top - CARD + 2} 4 ${top - CARD + 2}Q21 ${top - CARD + 2} 21 ${top - 24}V${top}Z` }),
-    svg('path', { class: 'card', d: `M-18 ${top}V${top - 20}Q-18 ${top - CARD} 0 ${top - CARD}Q18 ${top - CARD} 18 ${top - 20}V${top}Z` }),
+    svg('path', { class: twin ? `card twin-${twin % 3}` : 'card', d: `M-18 ${top}V${top - 20}Q-18 ${top - CARD} 0 ${top - CARD}Q18 ${top - CARD} 18 ${top - 20}V${top}Z` }),
     at(-16.6, top - 34.6, 0.83, beast(beastOf(c))),
     svg('path', { class: 'l card-edge', d: `M-18 ${top}V${top - 20}Q-18 ${top - CARD} 0 ${top - CARD}Q18 ${top - CARD} 18 ${top - 20}V${top}Z` }),
     ...(planned ? [at(14, top - CARD + 6, 1, ...strokes([['star', 'M0 -6.4L1.9 -2L6.6 -1.7L3 1.3L4.2 5.9L0 3.4L-4.2 5.9L-3 1.3L-6.6 -1.7L-1.9 -2Z']]))] : []));
 }
+
+// Чемодан и дрезина — в дорогу; точка — середина низа.
+export const luggage = (): SVGGElement => group('', ...strokes([
+  ['l bold', 'M-3 -13V-16H3V-13'], ['wood', 'M-8 -13H8V0H-8Z'], ['wood2', 'M-5.4 -13H-3V0H-5.4ZM3 -13H5.4V0H3Z'], ['gold', 'M-1.4 -8.6H1.4V-5.4H-1.4Z'],
+]));
+export const handcar = (): SVGGElement => group('', ...strokes([
+  ['wood2', 'M-23 -4H27V1H-23Z'], ['iron', oval(-14, 3.4, 4)], ['iron', oval(18, 3.4, 4)], ['l', 'M25 -4V-20M20 -20H30'],
+]));
+
+// Тем, что движется по карте: папка, кляуза, лупа проверки, вымпел.
+export const flying = (kind: 'folder' | 'complaint' | 'flag'): SVGGElement => (kind === 'flag'
+  ? group('', ...strokes([['pennant', 'M-7 -8H7L0 9Z']])) : actArt(kind));
 
 // ── Колода, карта, кубик ──
 
@@ -252,8 +264,9 @@ const ICONS: Readonly<Record<ActIcon, readonly Stroke[]>> = {
   complaint: [['paper', 'M-11 -11H6V11H-11Z'], ['l thin', 'M-8 -6.4H3M-8 -2.4H2M-8 1.6H-1'], ['gold', 'M1 6L11.6 -9L15 -6.6L4.4 8.4L.2 10.4Z']],
 };
 
+export const actArt = (icon: ActIcon): SVGGElement => group('', ...strokes(ICONS[icon]));
 export const actPicture = (icon: ActIcon): SVGSVGElement =>
-  svg('svg', { viewBox: '-15 -15 32 30', class: 'act-picture', 'aria-hidden': 'true' }, ...strokes(ICONS[icon]));
+  svg('svg', { viewBox: '-15 -15 32 30', class: 'act-picture', 'aria-hidden': 'true' }, actArt(icon));
 
 // Место — для листа: знак участка или постройка зоны.
 export const seatPicture = (seat: number, automat: boolean): SVGSVGElement =>

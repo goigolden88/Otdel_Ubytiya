@@ -48,7 +48,7 @@ const list = (id: string, rows: readonly string[]): HTMLElement => {
 function chance(id: string, label: string, value: string): HTMLElement {
   const b = el('b', '', value);
   b.id = id;
-  return el('span', 'cell chance', b, el('span', 'small', label));
+  return el('span', 'chance', b, el('span', 'small', label));
 }
 
 const chances = ({ from, bonus, plain, sealed }: Stakes): HTMLElement =>

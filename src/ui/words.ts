@@ -41,3 +41,7 @@ export function caseText(c: Case): { name: string; text: string } {
   const own = CASES.find(({ habits }) => c.habits.includes(habits[0]) && c.habits.includes(habits[1]));
   return own ? { name: own.name, text: own.text } : { name: NAMES[c.id % NAMES.length]!, text: '' };
 }
+
+// Одинаковые звери рядом: который он по счёту среди тёзок, с нуля.
+export const twins = (cases: readonly Case[]): number[] => cases.map((c, i) =>
+  cases.slice(0, i).filter((one) => caseText(one).name === caseText(c).name).length);
