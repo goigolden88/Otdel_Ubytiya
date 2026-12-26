@@ -84,6 +84,9 @@ export type RollFor =
   | { for: 'raid'; zone: number }
   | { for: 'safe'; target: number };      // жалоба на сейф
 
+// Броски, которые закрывают дела.
+export type Bet = Extract<RollFor, { for: 'force' | 'meeting' | 'raid' }>;
+
 export type Ask =
   | { kind: 'turn'; seat: number }
   | { kind: 'risk'; seat: number; gain: number; loss: number }

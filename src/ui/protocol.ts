@@ -83,20 +83,24 @@ export function protocol(g: Game, me = ME): Block[] {
     const signs = all('signed').length;
     if (signs) done.push([`подписей — ${signs}`, ...(closed('sign').length ? [left(closed('sign'))] : [])].join(', '));
 
-    for (const e of all('rollResult')) {
+    // За каждым броском в журнале — его итог.
+    const rolls = all('roll');
+    all('rollResult').forEach((e, i) => {
+      const paid = all('seals').some((s) => s.why === 'roll' && s.seat === seat);
+      const die = `(выпало ${rolls[i]!.die}${paid ? ', доплата печатью' : ''})`;
       if (e.what === 'force') {
         const court = all('court')[0];
-        done.push(e.success ? `выезд без бумаг удался, ${left(closed('force'))}`
-          : `выезд без бумаг не удался, суд: «${COURT[court?.card ?? 0]!.title}»${court?.lost ? `, ${CASE_LOST.title.toLowerCase()}` : ''}`);
+        done.push(e.success ? `выезд без бумаг удался ${die}, ${left(closed('force'))}`
+          : `выезд без бумаг не удался ${die}, суд: «${COURT[court?.card ?? 0]!.title}»${court?.lost ? `, ${CASE_LOST.title.toLowerCase()}` : ''}`);
       } else if (e.what === 'meeting') {
-        done.push(e.success ? `собрание жильцов удалось, ${left(closed('meeting'))}`
-          : `собрание жильцов не удалось: «${CONSEQUENCES[all('consequence')[0]?.card ?? 0]!.title}»`);
+        done.push(e.success ? `собрание жильцов удалось ${die}, ${left(closed('meeting'))}`
+          : `собрание жильцов не удалось ${die}: «${CONSEQUENCES[all('consequence')[0]?.card ?? 0]!.title}»`);
       } else if (e.what === 'raid') {
         const opened = all('safeOpened')[0];
-        done.push(e.success ? `самовывоз картотеки удался, дел закрыто — ${closed('raid').length}`
-          : `самовывоз картотеки не удался: вынесли сам отдел${opened ? `, сейф вскрыт, папок — ${opened.lost}` : ''}`);
+        done.push(e.success ? `самовывоз картотеки удался ${die}, дел закрыто — ${closed('raid').length}`
+          : `самовывоз картотеки не удался ${die}: вынесли сам отдел${opened ? `, сейф вскрыт, папок — ${opened.lost}` : ''}`);
       }
-    }
+    });
     for (const e of all('moved')) done.push(`переселение${e.fee ? ' за печать' : ''}: ${name(e.case)} — участок ${where(e.to)}`);
     for (const e of all('consent')) {
       if (e.answer === 'refuse') done.push(`переселение: ${name(e.case)}, отказ — ${who(e.seat)}`);

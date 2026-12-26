@@ -20,8 +20,10 @@ export function below(r: Random, limit: number): number {
   return Math.floor(next(r) * limit);
 }
 
+export const DIE_FACES = 6;
+
 export function rollDie(r: Random): number {
-  return below(r, 6) + 1;
+  return below(r, DIE_FACES) + 1;
 }
 
 export function shuffle<T>(r: Random, items: readonly T[]): T[] {

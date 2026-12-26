@@ -9,7 +9,7 @@ import { OPTIONS, type Options } from '../data/options.ts';
 import { TABLES, type Players } from '../data/tables.ts';
 import { ladderTotal, stepGain } from './ladder.ts';
 import { raidCases, specialCost, whyNot } from './moves.ts';
-import { below, createRandom, deck, next, rollDie, sample, shuffle } from './random.ts';
+import { below, createRandom, deck, DIE_FACES, next, rollDie, sample, shuffle } from './random.ts';
 import {
   caseValue, changeSeals, copyGame, district, findCase, gain, isEvent, isLast, isSmezhnik,
   jubileeValue, note, putCase, raidValue, replaceCase, takeCase,
@@ -100,7 +100,7 @@ export function act(game: Game, move: Move): Game {
   if (ask.kind === 'turn') takeTurn(g, ask.seat, move);
   else if (ask.kind === 'risk' && move.kind === 'risk') {
     note(g, { kind: 'riskAnswer', seat: ask.seat, take: move.take });
-    if (move.take) roll(g, ask.seat, { for: 'risk' }, 0);
+    if (move.take) roll(g, ask.seat, { for: 'risk' });
   } else if (ask.kind === 'rollSeal' && move.kind === 'seal') {
     if (move.use) changeSeals(g, ask.seat, -ask.cost, 'roll');
     finishRoll(g, ask.seat, ask.roll, ask.die, move.use);
@@ -316,15 +316,13 @@ function takeTurn(g: Game, seat: number, move: Move): void {
     }
     case 'force':
       spend(g, 'force');
-      return roll(g, seat, { for: 'force', case: move.case }, findCase(g, seat, move.case)!.case.signs);
+      return roll(g, seat, { for: 'force', case: move.case });
     case 'meeting':
       spend(g, 'meeting');
-      return roll(g, seat, { for: 'meeting', cases: [...move.cases] },
-        signsOn(move.cases.map((id) => findCase(g, seat, id)!.case)));
+      return roll(g, seat, { for: 'meeting', cases: [...move.cases] });
     case 'raid':
       spend(g, 'raid');
-      return roll(g, seat, { for: 'raid', zone: move.zone },
-        Math.min(g.rules.numbers.raidSigns, signsOn(raidCases(g, seat, move.zone))));
+      return roll(g, seat, { for: 'raid', zone: move.zone });
     case 'move':
       note(g, { kind: 'asked', seat, to: move.to, case: move.case });
       if (isSmezhnik(g, move.to)) return relocate(g, seat, move.to, move.case, true);
@@ -346,7 +344,7 @@ function takeTurn(g: Game, seat: number, move: Move): void {
     case 'complaint':
       spend(g, 'complaint');
       note(g, { kind: 'complaint', seat, target: move.target, safe: move.safe });
-      return move.safe ? roll(g, seat, { for: 'safe', target: move.target }, 0) : audit(g, move.target, seat);
+      return move.safe ? roll(g, seat, { for: 'safe', target: move.target }) : audit(g, move.target, seat);
     case 'send': {
       spend(g, 'send');
       const c = takeCase(g, seat, move.case);
@@ -388,16 +386,43 @@ export function rollFrom(g: Game, what: RollFor['for']): number {
   return what === 'meeting' ? meetingFrom : what === 'raid' ? raidFrom : what === 'safe' ? safeFrom : successFrom;
 }
 
-function roll(g: Game, seat: number, what: RollFor, bonus: number): void {
-  const { sealsPerRoll } = g.rules.numbers;
+// Прибавка до броска: подписи на делах, которые закрывают.
+export function rollBonus(g: Game, seat: number, what: RollFor): number {
+  switch (what.for) {
+    case 'force':
+      return findCase(g, seat, what.case)!.case.signs;
+    case 'meeting':
+      return signsOn(what.cases.map((id) => findCase(g, seat, id)!.case));
+    case 'raid':
+      return Math.min(g.rules.numbers.raidSigns, signsOn(raidCases(g, seat, what.zone)));
+    case 'risk':
+    case 'safe':
+      return 0;
+  }
+}
+
+// Сколько печатей не хватает до успеха: 0 — успех, Infinity — чистая 1, печать не спасёт.
+const sealsShort = (g: Game, what: RollFor['for'], bonus: number, die: number): number =>
+  (die === 1 ? Infinity : Math.max(0, rollFrom(g, what) - bonus - die));
+
+// Доля граней, на которых бросок удастся, если доплатить не больше seals печатей.
+export function rollChance(g: Game, what: RollFor['for'], bonus: number, seals: number): number {
+  const spare = Math.min(g.rules.numbers.sealsPerRoll, seals);
+  let good = 0;
+  for (let die = 1; die <= DIE_FACES; die++) if (sealsShort(g, what, bonus, die) <= spare) good++;
+  return good / DIE_FACES;
+}
+
+function roll(g: Game, seat: number, what: RollFor): void {
+  const bonus = rollBonus(g, seat, what);
   const die = rollDie(g.random);
   note(g, { kind: 'roll', seat, what: what.for, die, bonus });
-  const cost = rollFrom(g, what.for) - bonus - die;
-  if (die !== 1 && cost > 0 && cost <= Math.min(sealsPerRoll, district(g, seat).seals)) {
+  const cost = sealsShort(g, what.for, bonus, die);
+  if (cost > 0 && cost <= Math.min(g.rules.numbers.sealsPerRoll, district(g, seat).seals)) {
     g.ask = { kind: 'rollSeal', seat, die, bonus, cost, roll: what };
     return;
   }
-  finishRoll(g, seat, what, die, die !== 1 && cost <= 0);
+  finishRoll(g, seat, what, die, cost === 0);
 }
 
 function finishRoll(g: Game, seat: number, what: RollFor, die: number, success: boolean): void {
