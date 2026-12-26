@@ -10,8 +10,8 @@ export const NUMBERS = {
   zoneCapacity: 2,            // не поместилось — едет на участок того, кто открыл
   startCases: 2,
   thicknessDraw: [1, 2, 2, 3, 3],
-  maxThickness: 4,            // «дело распухло»
-  caseValue: { 1: 2, 2: 3, 3: 5, 4: 5 } as Readonly<Record<number, number>>,
+  maxThickness: 3,            // толще дело не распухает
+  caseValue: { 1: 2, 2: 3, 3: 5 } as Readonly<Record<number, number>>,
   thickFrom: 3,               // с этой толщины дело — толстое
 
   // Ход
@@ -25,8 +25,30 @@ export const NUMBERS = {
   sealsPerRoll: 1,
   forceBonus: 3,              // «за рекордный срок»
   courtFee: 1,
+  vetoQuarters: 1,            // вето суда: этот квартал и ещё столько
+  vetoQuartersLost: 2,        // …если зверь выиграл дело
+
+  // Собрание жильцов и его последствия
+  meetingFrom: 4,
   meetingCases: 2,
   meetingMaxThickness: 2,
+  consequenceFee: 1,
+  consequenceBigFee: 2,       // «Комиссия жильцов»
+  consequenceActions: 1,
+
+  // Самовывоз картотеки
+  raidFrom: 6,
+  raidActions: 2,
+  raidSigns: 3,               // больше подписей к броску не прибавить
+  raidCaseGain: 2,            // за каждое вынесенное дело: описи нет, полной цены тоже
+  raidThickGain: 1,           // …и ещё за толстое
+  raidFee: 3,
+  raidFewerActions: 1,        // вынесли стул начальника
+
+  // События
+  eventSeals: 1,
+  eventFewerActions: 1,
+  jubileeGain: 1,
 
   // Переселение
   moveCut: 2,
@@ -35,8 +57,15 @@ export const NUMBERS = {
   hostPerQuarter: 1,
 
   // Приписки и проверка
-  auditFrom: 6,               // бросок + папки сверх первой
+  auditFrom: 6,               // бросок + папки отчёта сверх первой
+  auditSure: 6,               // чистая 6: не отбиться печатью, и сейф найден
   auditFee: 1,
+  safeActions: 1,
+  safeCapacity: 3,
+  safeFrom: 5,                // жалоба на сейф: бросок жалобщика
+  safeFee: 3,                 // за каждую папку вскрытого сейфа
+  safeGain: 3,                // …и столько же за каждую — жалобщику
+  safeSorry: 1,               // сейф вскрыли по жалобе, а он пуст: хозяину — извинения
   complaintGain: 2,
   complaintFee: 1,
 
@@ -53,6 +82,6 @@ export const NUMBERS = {
 // Лестницы путей: сколько даёт первая, вторая… ступень; последнее число — для всех следующих.
 export const LADDERS = {
   pennants: [0, 3, 5, 7, 8],
-  contracts: [0, 0, 1, 2, 3],
-  folders: [2, 5, 8, 10, 11],
+  contracts: [1, 1, 3, 3, 2],
+  folders: [2, 6, 13, 15, 15],
 } as const;

@@ -18,6 +18,9 @@ function commit() {
 }
 
 export default defineConfig({
+  // Старый Android: системный браузер с 2020 года (Chrome 80). Новый синтаксис Vite
+  // переведёт сам, новые функции — нет: их ловит проверка типов, lib в tsconfig.json.
+  build: { target: 'chrome80' },
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
     __APP_COMMIT__:  JSON.stringify(commit()),

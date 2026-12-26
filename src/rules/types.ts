@@ -55,14 +55,16 @@ export interface District {
   planDone: number;
   streak: number;                         // вымпелов подряд
   contracts: number;
-  folders: number;
+  folders: number;                        // приписки в отчёте: видны всем
+  safe: number;                           // приписки в сейфе — тайна хозяина (view.ts)
+  doors: number;                          // сколько раз закрывал дверь с последнего вскрытия: видно всем
   forced: number;                         // удачных выездов
   veto: Partial<Record<VetoKind, number>>; // по какой квартал включительно
   fewerActions: number;                   // в следующий ход
   hosted: number;                         // принято переселений в этом квартале
 }
 
-export type Special = 'force' | 'meeting' | 'move' | 'folder' | 'complaint' | 'send';
+export type Special = 'force' | 'meeting' | 'raid' | 'move' | 'folder' | 'door' | 'complaint' | 'send';
 
 export interface Turn {
   seat: number;
@@ -78,7 +80,9 @@ export interface Turn {
 export type RollFor =
   | { for: 'risk' }
   | { for: 'force'; case: number }
-  | { for: 'meeting'; cases: number[] };
+  | { for: 'meeting'; cases: number[] }
+  | { for: 'raid'; zone: number }
+  | { for: 'safe'; target: number };      // жалоба на сейф
 
 export type Ask =
   | { kind: 'turn'; seat: number }
@@ -93,9 +97,11 @@ export type Move =
   | { kind: 'sign'; case: number }
   | { kind: 'force'; case: number }
   | { kind: 'meeting'; cases: number[] }
+  | { kind: 'raid'; zone: number }        // свои дела и все дела этой зоны
   | { kind: 'move'; case: number; to: number }
-  | { kind: 'folder' }
-  | { kind: 'complaint'; target: number }
+  | { kind: 'folder' }                    // папка в отчёт
+  | { kind: 'door'; folder: boolean }     // закрыть дверь: папка в сейф или ничего
+  | { kind: 'complaint'; target: number; safe: boolean } // на отчёт или на сейф
   | { kind: 'send'; case: number; to: number }
   | { kind: 'end' }
   | { kind: 'risk'; take: boolean }       // ответ на 'risk'
@@ -104,14 +110,14 @@ export type Move =
 
 // ── Журнал ──
 
-export type ClosedBy = 'sign' | 'force' | 'meeting' | 'move';
+export type ClosedBy = 'sign' | 'force' | 'meeting' | 'raid' | 'move';
 
 // Статьи баллов: их сумма по журналу и есть счёт участка.
 export type PointsFor =
-  | ClosedBy | 'record' | 'jubilee' | 'plan' | 'host' | 'risk' | 'court' | 'consequence'
+  | ClosedBy | 'record' | 'jubilee' | 'plan' | 'host' | 'risk' | 'court' | 'consequence' | 'raidFailed' | 'safe'
   | 'complaint' | 'audit' | 'pennant' | 'openCases' | 'seals' | 'folders' | 'contracts';
 
-export type SealsFor = 'quarter' | 'event' | 'roll' | 'audit' | 'fee' | 'consequence';
+export type SealsFor = 'quarter' | 'event' | 'roll' | 'audit' | 'fee' | 'consequence' | 'raidFailed';
 
 export type LogEntry =
   | { kind: 'quarter'; quarter: number; first: number }
@@ -129,12 +135,16 @@ export type LogEntry =
   | { kind: 'closed'; seat: number; case: Case; by: ClosedBy }
   | { kind: 'court'; seat: number; card: number; until: number; case: number; lost: boolean }
   | { kind: 'consequence'; seat: number; card: number; case: number | null }
+  | { kind: 'raidFailed'; seat: number; zone: number; seals: number }
   | { kind: 'asked'; seat: number; to: number; case: number }
   | { kind: 'consent'; seat: number; from: number; case: number; answer: ConsentAnswer }
   | { kind: 'moved'; seat: number; to: number; case: number; fee: boolean }
   | { kind: 'sent'; seat: number; to: number; case: number }
   | { kind: 'folder'; seat: number; folders: number }
-  | { kind: 'complaint'; seat: number; target: number }
+  | { kind: 'door'; seat: number }        // закрыл дверь — это видят все
+  | { kind: 'safe'; seat: number; folder: boolean; folders: number } // что за дверью: чужому — visibleLog (view.ts)
+  | { kind: 'safeOpened'; seat: number; by: number | null; lost: number }
+  | { kind: 'complaint'; seat: number; target: number; safe: boolean }
   | { kind: 'audit'; seat: number; by: number | null; die: number; folders: number }
   | { kind: 'auditResult'; seat: number; caught: boolean; lost: number }
   | { kind: 'pennant'; seat: number; streak: number }

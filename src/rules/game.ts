@@ -8,11 +8,11 @@ import { LADDERS, NUMBERS } from '../data/numbers.ts';
 import { OPTIONS, type Options } from '../data/options.ts';
 import { TABLES, type Players } from '../data/tables.ts';
 import { ladderTotal, stepGain } from './ladder.ts';
-import { whyNot } from './moves.ts';
+import { raidCases, specialCost, whyNot } from './moves.ts';
 import { below, createRandom, deck, next, rollDie, sample, shuffle } from './random.ts';
 import {
   caseValue, changeSeals, copyGame, district, findCase, gain, isEvent, isLast, isSmezhnik, isThick,
-  note, putCase, replaceCase, takeCase,
+  note, putCase, raidValue, replaceCase, takeCase,
 } from './state.ts';
 import type {
   Case, ClosedBy, ConsentAnswer, ConsequenceRule, CourtRule, DecidedBy, District, EventRule, Game,
@@ -59,7 +59,7 @@ function createDistrict(g: Game, player: boolean): District {
   const d: District = {
     bans: sample(g.random, HABIT_IDS, numbers.bansPerDistrict),
     open: [], residents: [], seals: player ? numbers.startSeals : 0, points: 0, departed: 0,
-    plan: player ? newPlan(g) : null, planDone: 0, streak: 0, contracts: 0, folders: 0, forced: 0,
+    plan: player ? newPlan(g) : null, planDone: 0, streak: 0, contracts: 0, folders: 0, safe: 0, doors: 0, forced: 0,
     veto: {}, fewerActions: 0, hosted: 0,
   };
   // На старте раздают только дела «лишних»: законные возвращаются в колоду.
@@ -130,9 +130,11 @@ function advance(g: Game): void {
 
 function runStep(g: Game, step: Step): void {
   switch (step.do) {
-    case 'audit':
-      if (district(g, step.seat).folders > 0) audit(g, step.seat, null);
+    case 'audit': {
+      const d = district(g, step.seat);
+      if (d.folders + d.doors > 0) audit(g, step.seat, null);
       return;
+    }
     case 'risk': {
       const card = g.event === null ? undefined : g.rules.events[g.event];
       if (card?.kind === 'risk') g.ask = { kind: 'risk', seat: step.seat, gain: card.gain, loss: card.loss };
@@ -179,7 +181,7 @@ function openEvent(g: Game, seats: readonly number[]): void {
       for (const seat of seats) g.queue.push({ do: 'audit', seat });
       return;
     case 'seals':
-      for (const seat of seats) changeSeals(g, seat, 1, 'event');
+      for (const seat of seats) changeSeals(g, seat, g.rules.numbers.eventSeals, 'event');
       return;
     case 'arrivals':
       for (const seat of seats) drawToDistrict(g, seat, newCase(g), null);
@@ -249,9 +251,10 @@ function close(g: Game, seat: number, c: Case, by: ClosedBy): void {
   const { numbers } = g.rules;
   const d = district(g, seat);
   note(g, { kind: 'closed', seat, case: c, by });
-  gain(g, seat, by === 'move' ? Math.max(numbers.moveMinimum, caseValue(g, c) - numbers.moveCut) : caseValue(g, c), by);
+  gain(g, seat, by === 'move' ? Math.max(numbers.moveMinimum, caseValue(g, c) - numbers.moveCut)
+    : by === 'raid' ? raidValue(g, c) : caseValue(g, c), by);
   // Переселённое дело не закрыто, а передано соседу: юбилей архива его не считает.
-  if (by !== 'move' && isThick(g, c) && isEvent(g, 'jubilee')) gain(g, seat, 1, 'jubilee');
+  if (by !== 'move' && isThick(g, c) && isEvent(g, 'jubilee')) gain(g, seat, numbers.jubileeGain, 'jubilee');
   d.departed++;
   if (d.plan && c.habits.includes(d.plan) && ++d.planDone >= numbers.planCases) {
     note(g, { kind: 'planDone', seat });
@@ -266,7 +269,8 @@ function close(g: Game, seat: number, c: Case, by: ClosedBy): void {
 function startTurn(g: Game, seat: number): void {
   const d = district(g, seat);
   for (let i = 0; i < g.rules.numbers.casesPerTurn; i++) drawCard(g, seat);
-  const actions = Math.max(0, g.rules.numbers.actionsPerTurn - d.fewerActions - (isEvent(g, 'short') ? 1 : 0));
+  const { actionsPerTurn, eventFewerActions } = g.rules.numbers;
+  const actions = Math.max(0, actionsPerTurn - d.fewerActions - (isEvent(g, 'short') ? eventFewerActions : 0));
   d.fewerActions = 0;
   g.turn = { seat, actions, signed: 0, specials: [], clean: true, refused: false };
   note(g, { kind: 'turn', seat, actions });
@@ -289,7 +293,7 @@ function endTurn(g: Game, seat: number): void {
 function spend(g: Game, kind: Special): void {
   const turn = g.turn!;
   turn.specials.push(kind);
-  if (kind !== 'folder') turn.actions--;
+  turn.actions -= specialCost(g, kind);
   if (kind !== 'complaint') turn.clean = false;
 }
 
@@ -313,7 +317,12 @@ function takeTurn(g: Game, seat: number, move: Move): void {
       return roll(g, seat, { for: 'force', case: move.case }, findCase(g, seat, move.case)!.case.signs);
     case 'meeting':
       spend(g, 'meeting');
-      return roll(g, seat, { for: 'meeting', cases: [...move.cases] }, 0);
+      return roll(g, seat, { for: 'meeting', cases: [...move.cases] },
+        signsOn(move.cases.map((id) => findCase(g, seat, id)!.case)));
+    case 'raid':
+      spend(g, 'raid');
+      return roll(g, seat, { for: 'raid', zone: move.zone },
+        Math.min(g.rules.numbers.raidSigns, signsOn(raidCases(g, seat, move.zone))));
     case 'move':
       note(g, { kind: 'asked', seat, to: move.to, case: move.case });
       if (isSmezhnik(g, move.to)) return relocate(g, seat, move.to, move.case, true);
@@ -324,10 +333,18 @@ function takeTurn(g: Game, seat: number, move: Move): void {
       const folders = ++district(g, seat).folders;
       return note(g, { kind: 'folder', seat, folders });
     }
+    case 'door': {
+      const d = district(g, seat);
+      spend(g, 'door');
+      d.doors++;
+      if (move.folder) d.safe++;
+      note(g, { kind: 'door', seat });
+      return note(g, { kind: 'safe', seat, folder: move.folder, folders: d.safe });
+    }
     case 'complaint':
       spend(g, 'complaint');
-      note(g, { kind: 'complaint', seat, target: move.target });
-      return audit(g, move.target, seat);
+      note(g, { kind: 'complaint', seat, target: move.target, safe: move.safe });
+      return move.safe ? roll(g, seat, { for: 'safe', target: move.target }, 0) : audit(g, move.target, seat);
     case 'send': {
       spend(g, 'send');
       const c = takeCase(g, seat, move.case);
@@ -362,11 +379,18 @@ function relocate(g: Game, seat: number, to: number, id: number, fee: boolean): 
 
 // ── Кубик ──
 
+const signsOn = (cases: readonly Case[]): number => cases.reduce((sum, c) => sum + c.signs, 0);
+
+export function rollFrom(g: Game, what: RollFor['for']): number {
+  const { successFrom, meetingFrom, raidFrom, safeFrom } = g.rules.numbers;
+  return what === 'meeting' ? meetingFrom : what === 'raid' ? raidFrom : what === 'safe' ? safeFrom : successFrom;
+}
+
 function roll(g: Game, seat: number, what: RollFor, bonus: number): void {
-  const { successFrom, sealsPerRoll } = g.rules.numbers;
+  const { sealsPerRoll } = g.rules.numbers;
   const die = rollDie(g.random);
   note(g, { kind: 'roll', seat, what: what.for, die, bonus });
-  const cost = successFrom - bonus - die;
+  const cost = rollFrom(g, what.for) - bonus - die;
   if (die !== 1 && cost > 0 && cost <= Math.min(sealsPerRoll, district(g, seat).seals)) {
     g.ask = { kind: 'rollSeal', seat, die, bonus, cost, roll: what };
     return;
@@ -391,6 +415,18 @@ function finishRoll(g: Game, seat: number, what: RollFor, die: number, success: 
     case 'meeting':
       if (!success) return consequence(g, seat, what.cases);
       for (const id of what.cases) close(g, seat, takeCase(g, seat, id), 'meeting');
+      return;
+    case 'raid':
+      if (!success) return raidFailed(g, seat, what.zone);
+      for (const { id } of raidCases(g, seat, what.zone)) close(g, seat, takeCase(g, seat, id), 'raid');
+      return;
+    case 'safe': {
+      const { safeGain, safeSorry } = g.rules.numbers;
+      const lost = success ? openSafe(g, what.target, seat) : 0;
+      if (lost) return gain(g, seat, safeGain * lost, 'complaint');
+      if (success) gain(g, what.target, safeSorry, 'complaint');
+      return settleComplaint(g, seat, false);
+    }
   }
 }
 
@@ -404,7 +440,7 @@ function court(g: Game, seat: number, id: number, lost: boolean): void {
   const d = district(g, seat);
   const card = openCard(g, g.rules.court);
   const { veto } = g.rules.court[card]!;
-  const until = Math.max(d.veto[veto] ?? 0, g.quarter + (lost ? 2 : 1));
+  const until = Math.max(d.veto[veto] ?? 0, g.quarter + (lost ? g.rules.numbers.vetoQuartersLost : g.rules.numbers.vetoQuarters));
   d.veto[veto] = until;
   note(g, { kind: 'court', seat, card, until, case: id, lost });
   gain(g, seat, -g.rules.numbers.courtFee, 'court');
@@ -416,53 +452,84 @@ function consequence(g: Game, seat: number, cases: readonly number[]): void {
   const d = district(g, seat);
   const card = openCard(g, g.rules.consequences);
   const { kind } = g.rules.consequences[card]!;
+  const { consequenceFee: fee, consequenceBigFee, consequenceActions, maxThickness } = g.rules.numbers;
   const best = cases.map((id) => findCase(g, seat, id)!.case).reduce((a, b) => (caseValue(g, b) > caseValue(g, a) ? b : a));
   note(g, { kind: 'consequence', seat, card, case: kind === 'thicker' ? best.id : null });
   switch (kind) {
     case 'fee1':
-      return gain(g, seat, -1, 'consequence');
+      return gain(g, seat, -fee, 'consequence');
     case 'fee2':
-      return gain(g, seat, -2, 'consequence');
+      return gain(g, seat, -consequenceBigFee, 'consequence');
     case 'seal':
-      return d.seals > 0 ? changeSeals(g, seat, -1, 'consequence') : gain(g, seat, -1, 'consequence');
+      return d.seals > 0 ? changeSeals(g, seat, -1, 'consequence') : gain(g, seat, -fee, 'consequence');
     case 'thicker':
-      return replaceCase(g, seat, { ...best, thickness: Math.min(g.rules.numbers.maxThickness, best.thickness + 1) });
+      return replaceCase(g, seat, { ...best, thickness: Math.min(maxThickness, best.thickness + 1) });
     case 'action':
-      d.fewerActions++;
+      d.fewerActions += consequenceActions;
       return;
     case 'neighbour':
-      gain(g, seat, -1, 'consequence');
-      return gain(g, (seat + 1) % g.players, 1, 'consequence');
+      gain(g, seat, -fee, 'consequence');
+      return gain(g, (seat + 1) % g.players, fee, 'consequence');
     case 'nothing':
       return;
   }
 }
 
+// Вынесли сам отдел: баллы, печати, стул начальника, сейф. Подписи на делах стёрты.
+function raidFailed(g: Game, seat: number, zone: number): void {
+  const { raidFee, raidFewerActions } = g.rules.numbers;
+  const d = district(g, seat);
+  note(g, { kind: 'raidFailed', seat, zone, seals: d.seals });
+  gain(g, seat, -raidFee, 'raidFailed');
+  changeSeals(g, seat, -d.seals, 'raidFailed');
+  d.fewerActions += raidFewerActions;
+  for (const c of raidCases(g, seat, zone)) if (c.signs) replaceCase(g, seat, { ...c, signs: 0 });
+  if (d.doors > 0) openSafe(g, seat, null);
+}
+
 // ── Проверка приписок ──
+
+// Сейф вскрыт: пропадает всё, и штраф за каждую папку. Ответ — сколько их было.
+function openSafe(g: Game, seat: number, by: number | null): number {
+  const d = district(g, seat);
+  const lost = d.safe;
+  d.safe = 0;
+  d.doors = 0;
+  note(g, { kind: 'safeOpened', seat, by, lost });
+  gain(g, seat, -g.rules.numbers.safeFee * lost, 'safe');
+  return lost;
+}
+
+function settleComplaint(g: Game, by: number, success: boolean): void {
+  const { complaintGain, complaintFee } = g.rules.numbers;
+  gain(g, by, success ? complaintGain : -complaintFee, 'complaint');
+}
 
 // by — кто нажаловался; null — ревизия или годовая сверка.
 function audit(g: Game, seat: number, by: number | null): void {
   const d = district(g, seat);
-  const { auditFrom } = g.rules.numbers;
+  const { auditFrom, auditSure } = g.rules.numbers;
   const die = rollDie(g.random);
   note(g, { kind: 'audit', seat, by, die, folders: d.folders });
-  const sum = die + d.folders - 1;
-  if (die === 1 || sum < auditFrom || d.folders < 1) return finishAudit(g, seat, by, false);
-  if (sum === auditFrom && die !== auditFrom && d.seals > 0) {
+  const sum = die + d.folders - 1, sure = die >= auditSure;
+  // Нашли сейф с папками — жалоба подтвердилась, даже если отчёт чист.
+  const found = sure && d.doors > 0 && openSafe(g, seat, by) > 0;
+  if (die === 1 || sum < auditFrom || d.folders < 1) return finishAudit(g, seat, by, false, found);
+  if (sum === auditFrom && !sure && d.seals > 0) {
     g.ask = { kind: 'auditSeal', seat, die, by };
     return;
   }
   finishAudit(g, seat, by, true);
 }
 
-function finishAudit(g: Game, seat: number, by: number | null, caught: boolean): void {
+function finishAudit(g: Game, seat: number, by: number | null, caught: boolean, found = false): void {
   const { numbers } = g.rules;
   const d = district(g, seat);
   const lost = caught ? Math.max(1, Math.floor(d.folders / 2)) : 0;
   d.folders -= lost;
   note(g, { kind: 'auditResult', seat, caught, lost });
   if (caught) gain(g, seat, -numbers.auditFee, 'audit');
-  if (by !== null) gain(g, by, caught ? numbers.complaintGain : -numbers.complaintFee, 'complaint');
+  if (by !== null) settleComplaint(g, by, caught || found);
 }
 
 // ── Конец партии ──
@@ -473,7 +540,7 @@ function finish(g: Game): void {
     const d = district(g, seat);
     gain(g, seat, -numbers.openCaseFee * d.open.length, 'openCases');
     gain(g, seat, Math.min(numbers.sealsCounted, d.seals), 'seals');
-    gain(g, seat, ladderTotal(ladders.folders, d.folders), 'folders');
+    gain(g, seat, ladderTotal(ladders.folders, d.folders + d.safe), 'folders');
     gain(g, seat, ladderTotal(ladders.contracts, d.contracts), 'contracts');
   }
   settle(g, null);
@@ -501,7 +568,7 @@ function checkInstantWin(g: Game): boolean {
   if (!win) return false;
   const reached = (d: District) =>
     d.contracts >= (win.contracts ?? Infinity) || d.streak >= (win.pennants ?? Infinity)
-    || d.folders >= (win.folders ?? Infinity) || d.forced >= (win.forced ?? Infinity);
+    || d.folders + d.safe >= (win.folders ?? Infinity) || d.forced >= (win.forced ?? Infinity);
   const seat = g.districts.findIndex((d, i) => i < g.players && reached(d));
   if (seat < 0) return false;
   settle(g, seat);

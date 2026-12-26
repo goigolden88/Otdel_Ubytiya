@@ -44,7 +44,9 @@ test('500 партий случайными ходами на каждый ст�
         assert.ok(++steps < 2000, 'партия не кончается');
         g = act(g, choose(g, r));
         for (const d of g.districts) {
-          assert.ok(d.seals >= 0 && d.seals <= 4 && d.folders >= 0);
+          assert.ok(d.seals >= 0 && d.seals <= 4 && d.folders >= 0 && d.safe >= 0 && d.safe <= 3);
+          assert.ok(d.doors >= d.safe);
+          assert.ok([...d.open, ...d.residents].every((c) => c.thickness <= 3));
           assert.ok(d.open.every((c) => !isLawful(d, c)) && d.residents.every((c) => isLawful(d, c)));
         }
         assert.ok(g.zones.every((z) => z.length <= 2));
@@ -85,10 +87,11 @@ test('одно зерно и те же ответы — одна партия; �
 function everyMove(g: Game): Move[] {
   const ids = allCases(g).map((c) => c.id), seats = g.districts.map((_, i) => i);
   return [
-    { kind: 'folder' }, { kind: 'end' }, { kind: 'risk', take: true }, { kind: 'risk', take: false },
+    { kind: 'folder' }, { kind: 'door', folder: true }, { kind: 'door', folder: false }, { kind: 'end' },
+    ...g.zones.map((_, zone): Move => ({ kind: 'raid', zone })), { kind: 'raid', zone: 9 }, { kind: 'risk', take: true }, { kind: 'risk', take: false },
     { kind: 'seal', use: true }, { kind: 'seal', use: false },
     { kind: 'consent', answer: 'accept' }, { kind: 'consent', answer: 'fee' }, { kind: 'consent', answer: 'refuse' },
-    ...seats.map((target): Move => ({ kind: 'complaint', target })),
+    ...seats.flatMap((target): Move[] => [{ kind: 'complaint', target, safe: false }, { kind: 'complaint', target, safe: true }]),
     ...ids.flatMap((id, i): Move[] => [
       { kind: 'sign', case: id }, { kind: 'force', case: id }, { kind: 'meeting', cases: [id] },
       ...ids.slice(i + 1).map((other): Move => ({ kind: 'meeting', cases: [id, other] })),

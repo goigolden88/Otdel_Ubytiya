@@ -38,6 +38,10 @@ export function isVetoed(g: Game, seat: number, kind: VetoKind): boolean {
 export const caseValue = (g: Game, c: Case): number => g.rules.numbers.caseValue[c.thickness] ?? 0;
 export const isThick = (g: Game, c: Case): boolean => c.thickness >= g.rules.numbers.thickFrom;
 
+// Вынесенное дело стоит меньше закрытого: описи при самовывозе не ведут.
+export const raidValue = (g: Game, c: Case): number =>
+  g.rules.numbers.raidCaseGain + (isThick(g, c) ? g.rules.numbers.raidThickGain : 0);
+
 // Места, где участок работает: свои открытые дела и все зоны.
 export function workplaces(g: Game, seat: number): Case[][] {
   return [district(g, seat).open, ...g.zones];

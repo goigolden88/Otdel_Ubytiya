@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { test } from 'node:test';
+import { BLUFF, DOUBT, FEAR } from '../src/data/bots.ts';
 import { CONSEQUENCES, COURT } from '../src/data/court.ts';
 import { EVENTS } from '../src/data/events.ts';
 import { HABIT_IDS } from '../src/data/habits.ts';
@@ -24,14 +25,29 @@ test('числа правил совпадают с расчётом', () => {
     ['печать в квартал', N.sealsPerQuarter, E.seal_inc], ['предел печатей', N.maxSeals, E.seal_cap],
     ['успех', N.successFrom, E.need], ['печатей на бросок', N.sealsPerRoll, E.max_seals],
     ['выезд', N.forceBonus, E.force_plus], ['суд', N.courtFee, E.court_fee],
+    ['вето', N.vetoQuarters, E.veto], ['вето, когда зверь выиграл', N.vetoQuartersLost, E.veto_lost],
+    ['собрание', N.meetingFrom, E.meet_need], ['последствие', N.consequenceFee, E.cons_fee],
+    ['комиссия', N.consequenceBigFee, E.cons_fee2], ['повестка', N.consequenceActions, E.cons_ap],
+    ['самовывоз', N.raidFrom, E.raid_need], ['действий на самовывоз', N.raidActions, E.raid_ap],
+    ['подписей к самовывозу', N.raidSigns, E.raid_signs], ['самовывоз провален', N.raidFee, E.raid_fee],
+    ['дело самовывозом', N.raidCaseGain, E.raid_val], ['толстое самовывозом', N.raidThickGain, E.raid_thick],
+    ['стул начальника', N.raidFewerActions, E.raid_cut],
+    ['печать по событию', N.eventSeals, E.ev_seal], ['совещание', N.eventFewerActions, E.ev_cut], ['юбилей', N.jubileeGain, E.jub],
     ['дел собрания', N.meetingCases, E.meet_max], ['толщина для собрания', N.meetingMaxThickness, E.meet_thick],
     ['переселение', N.moveCut, E.move_cut], ['не меньше', N.moveMinimum, E.move_val],
     ['хозяину', N.hostGain, E.host_gain], ['приём в квартал', N.hostPerQuarter, E.host_cap],
     ['проверка', N.auditFrom, E.aud], ['поймали', N.auditFee, E.found_fee], ['кляуза', N.complaintGain, E.hunter],
+    ['кляуза мимо', N.complaintFee, E.hunter_fee], ['чистая 6', N.auditSure, E.aud_sure],
+    ['действий на сейф', N.safeActions, E.safe_ap], ['мест в сейфе', N.safeCapacity, E.safe_cap],
+    ['жалоба на сейф', N.safeFrom, E.safe_need], ['папка из сейфа', N.safeFee, E.safe_fee],
+    ['папка из сейфа — жалобщику', N.safeGain, E.safe_gain], ['сейф пуст', N.safeSorry, E.sorry],
+    ['печатей в отчёт', N.sealsCounted, E.end_seals],
+    ['толще не бывает', N.maxThickness, Math.max(...Object.keys(E.val).map(Number))],
     ['план', N.planCases, E.plan_need], ['за план', N.planGain, E.plan_bonus],
     ['дел для вымпела', N.openCasesForPennant, E.slack], ['открытое дело', N.openCaseFee, E.left],
     ['вымпелы', [...LADDERS.pennants], E.pen_step], ['договоры', [...LADDERS.contracts], E.move_step],
     ['приписки', [...LADDERS.folders], E.step],
+    ['пустая дверь у ботов', BLUFF, E.k_bluff], ['…и у чужих, по их мнению', DOUBT, E.k_doubt], ['осторожность ботов', FEAR, E.k_loss],
     ['особых за ход', OPTIONS.specialsPerTurn, E.special],
   ];
   for (const [what, game, sim] of pairs) assert.deepEqual(game, sim, what);
@@ -64,7 +80,7 @@ test('колоды: 14 спокойных и 10 рисковых событий,
 });
 
 test('лестница: с нуля по ступеням, дальше последней — столько же', () => {
-  assert.deepEqual([0, 1, 2, 3, 4, 9].map((i) => stepGain(LADDERS.folders, i)), [2, 5, 8, 10, 11, 11]);
+  assert.deepEqual([0, 1, 2, 3, 4, 9].map((i) => stepGain(LADDERS.folders, i)), [2, 6, 13, 15, 15, 15]);
   assert.equal(ladderTotal(LADDERS.contracts, 0), 0);
   assert.equal(ladderTotal(LADDERS.pennants, 6), 0 + 3 + 5 + 7 + 8 + 8);
 });

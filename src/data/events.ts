@@ -4,13 +4,13 @@
 
 export type CalmEvent =
   | 'redaction'   // новая редакция: у половины участков меняется один запрет
-  | 'revision'    // ревизия папок у всех
+  | 'revision'    // ревизия отчёта и сейфа у всех
   | 'seals'       // всем печать
   | 'arrivals'    // всем по делу
-  | 'quiet'       // квартал без выездов и собраний
-  | 'short'       // −1 действие у всех
+  | 'quiet'       // квартал без выездов, собраний и самовывозов
+  | 'short'       // у всех меньше действий
   | 'amnesty'     // самая полная зона пустеет
-  | 'jubilee';    // толстые дела +1
+  | 'jubilee';    // толстые дела дороже
 
 export interface CalmCard { kind: 'calm'; event: CalmEvent; count: number; title: string; text: string }
 export interface RiskCard { kind: 'risk'; gain: number; loss: number; count: number; title: string; text: string }
