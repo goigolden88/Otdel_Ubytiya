@@ -7,7 +7,7 @@ import { ladderTotal, stepGain } from './ladder.ts';
 import { legalMoves, raidCases } from './moves.ts';
 import { below, next, type Random } from './random.ts';
 import {
-  caseValue, district, findCase, isEvent, isLast, isSmezhnik, isThick, isVetoed, raidValue, workplaces,
+  caseValue, district, findCase, isEvent, isLast, isSmezhnik, isThick, isVetoed, moveValue, raidValue, workplaces,
 } from './state.ts';
 import type { Case, Game, Move } from './types.ts';
 import { safeView } from './view.ts';
@@ -46,8 +46,22 @@ function ownRandom(g: Game): Random {
   return random;
 }
 
-function asksFee(g: Game, from: number, host: number, c: Case): boolean {
+// Попросит ли хозяин печать — бот или «Смежник». Экран показывает это до просьбы.
+export function asksFee(g: Game, from: number, host: number, c: Case): boolean {
   return isSmezhnik(g, host) || isThick(g, c) || district(g, from).contracts >= FEE_FROM_CONTRACTS;
+}
+
+// Хозяин-человек просит печать. Бот платит, если она есть и переселение с ней всё ещё
+// не хуже любого другого хода.
+export function paysFee(game: Game, style: BotStyle): boolean {
+  const { ask } = game;
+  if (ask?.kind !== 'consent' || district(game, ask.from).seals < 1) return false;
+  const { from, seat: to, case: id } = ask;
+  const g: Game = { ...game, ask: { kind: 'turn', seat: from } };
+  const score = scorer(g, from, BOTS[style]);
+  const counted = asksFee(g, from, to, findCase(g, from, id)!.case); // печать уже в оценке
+  const worth = score({ kind: 'move', case: id, to }) - (counted ? 0 : SEAL_COST);
+  return worth > 0 && legalMoves(g).every((move) => move.kind === 'move' || score(move) <= worth);
 }
 
 // Сколько в среднем принесёт бросок: чистая 1 — провал, одну недостающую купит печать.
@@ -175,7 +189,7 @@ function scorer(g: Game, seat: number, bot: Bot): (move: Move) => number {
         const { case: c, zone } = findCase(g, seat, move.case)!;
         const fee = asksFee(g, seat, move.to, c);
         if (fee && !me.seals) return -Infinity; // нет печати — нет сделки
-        return Math.max(numbers.moveMinimum, caseValue(g, c) - numbers.moveCut) + planWorth(c) + (zone === null ? 0.5 : 0)
+        return moveValue(g, c) + planWorth(c) + (zone === null ? 0.5 : 0)
           - (fee ? SEAL_COST : 0) + climb(ladders.contracts, me.contracts) - pennant;
       }
       case 'folder':

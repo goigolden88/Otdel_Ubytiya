@@ -59,19 +59,18 @@ export function suitcase(): Element {
   return svg;
 }
 
-// На месте закрытого дела до конца хода: карты под пальцем не съезжают.
-export function goneCard(c: Case, points: number, height: number, leaving: boolean): HTMLElement {
+// Дело, которого на месте больше нет. Не уезжает тот, кто выиграл дело в суде, и тот,
+// чьё дело переслали; to — участок, куда ушло дело или зверь.
+export interface Gone { how: 'left' | 'won' | 'sent'; points: number; height: number; to?: string }
+
+// Стоит на месте дела до конца хода: карты под пальцем не съезжают.
+export function goneCard(c: Case, { how, points, height, to }: Gone, leaving: boolean): HTMLElement {
+  const words = how === 'won' ? 'выиграл дело и остаётся' : how === 'sent' ? `дело переслано: ${to}`
+    : to ? `поселился: ${to}` : 'убыл с чемоданом и суточными';
   const card = el('div', leaving ? 'gone leaving' : 'gone',
     el('b', '', caseText(c).name),
-    el('span', 'road', el('b', 'gain', signed(points)), el('span', 'way'), suitcase()),
-    el('span', 'small', 'убыл с чемоданом и суточными'));
+    ...(how === 'left' ? [el('span', 'road', el('b', 'gain', signed(points)), el('span', 'way'), suitcase())] : []),
+    el('span', 'small', words));
   card.style.minHeight = `${height}px`;     // не ниже прежней карты
-  return card;
-}
-
-// Суд закрыл дело в пользу зверя: дела нет, и уезжать некому.
-export function wonCard(c: Case, height: number): HTMLElement {
-  const card = el('div', 'gone', el('b', '', caseText(c).name), el('span', 'small', 'выиграл дело и остаётся'));
-  card.style.minHeight = `${height}px`;
   return card;
 }

@@ -3,9 +3,11 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { preview } from 'vite';
-import { createParty, ME } from '../src/party.ts';
+import { createParty, ME, myConsentAsk, playOn, waitsForMe } from '../src/party.ts';
+import { asksFee, paysFee } from '../src/rules/bots.ts';
 import { act } from '../src/rules/game.ts';
 import { whyNot } from '../src/rules/moves.ts';
+import { isLawful, neighbours } from '../src/rules/state.ts';
 import { sleep } from './browser.mjs';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -61,6 +63,7 @@ function fieldNow() {
   const has = (id) => document.getElementById(id) !== null;
   return {
     report: has('places'), finished: has('report'), waiting: has('next'), mine: has('endTurn'), asking: has('endAnyway'),
+    asked: has('acceptIt'),
     toSign: document.querySelector('.case:not([disabled])')?.id ?? null,
     quarter: document.getElementById('quarter')?.innerText ?? '',
   };
@@ -68,14 +71,16 @@ function fieldNow() {
 
 export const nowOn = (game) => game.page.evaluate(fieldNow);
 
-// Играет как человек: подписывает первое, что можно, заканчивает ход, жмёт «Дальше».
+// Играет как человек: подписывает первое, что можно, заканчивает ход, жмёт «Дальше»,
+// соседям не отказывает.
 // onTurn — в начале каждого своего хода; вернул false — остановиться на нём.
 export async function playToReport(game, onTurn = async () => {}) {
   let fresh = true;
   for (let step = 0; step < 1000; step++) {
     const now = await nowOn(game);
     if (now.report) return;
-    if (now.finished) await game.click('#report');
+    if (now.asked) await game.click('#acceptIt');
+    else if (now.finished) await game.click('#report');
     else if (now.waiting) { await game.click('#next'); fresh = true; }
     else if (now.asking) await game.click('#endAnyway');
     else if (now.mine) {
@@ -129,9 +134,55 @@ export const RISKS = {
   seal:          () => seedFor(2, anyForce, (g) => g.ask?.kind === 'rollSeal'),
   meetingDone:   () => seedFor(2, anyMeeting((n) => n >= 3), won),
   meetingFailed: () => seedFor(2, anyMeeting((n) => n === 2), (g, log) => g.rules.consequences[has(log, 'consequence')?.card]?.kind === 'thicker'),
-  raidDone:      () => seedFor(2, anyRaid, won),
+  // …и с личным планом: у его строки чемодана быть не должно.
+  raidDone:      () => seedFor(2, anyRaid, (g, log) => won(g, log) && has(log, 'planDone')?.seat === ME),
   raidFailed:    () => seedFor(2, anyRaid, (_, log) => has(log, 'raidFailed')),
 };
+
+// ---------- Договор ----------
+
+// Дело человека, которое один сосед примет на условии ok, а у другого зверь и там «лишний».
+const moveTo = (ok) => (g) => {
+  for (const c of g.districts[ME].open) {
+    const [to, ...more] = neighbours(g, ME).filter((seat) => isLawful(g.districts[seat], c));
+    if (to !== undefined && !more.length && ok(g, to, asksFee(g, ME, to, c))) return { kind: 'move', case: c.id, to };
+  }
+  return null;
+};
+const anySend = (g) => {
+  for (const c of g.zones.flat()) {
+    const [to, ...more] = neighbours(g, ME).filter((seat) => !isLawful(g.districts[seat], c));
+    if (to !== undefined && !more.length) return { kind: 'send', case: c.id, to };
+  }
+  return null;
+};
+const any = () => true;
+
+// Бот просит человека сразу после его первого «Закончить ход».
+function askFor(bots, wanted) {
+  for (let seed = 1; seed <= 20_000; seed++) {
+    const { game, styles } = createParty(bots + 1, seed);
+    let g = act(game, { kind: 'end' });
+    while (!waitsForMe(g)) g = playOn(g, styles);
+    const ask = myConsentAsk(g);
+    if (ask && wanted(paysFee(g, styles[ask.from - 1]), g.districts[ask.from])) return { seed, bots };
+  }
+  throw new Error('нужная просьба не нашлась ни на одном зерне');
+}
+
+export const DEALS = {
+  move:     () => seedFor(3, moveTo((g, to, fee) => !fee), any),
+  moveFee:  () => seedFor(3, moveTo((g, to, fee) => fee), any),
+  smezhnik: () => seedFor(1, moveTo((g, to) => to === g.players), any),
+  send:     () => seedFor(3, anySend, any),
+  asked:    () => askFor(3, (pays) => pays),
+  noDeal:   () => askFor(3, (pays) => !pays),
+};
+
+export async function endTurn(game) {
+  await game.click('#endTurn');
+  await game.click('#endAnyway');
+}
 
 export const OPENER = { force: (m) => `#force-${m.case}`, meeting: () => '#meeting-0', raid: (m) => `#raid-${m.zone}` };
 
@@ -167,7 +218,7 @@ export function measure() {
     if (box.left < 0 || box.right > innerWidth) out.push(`${name} за краем окна`);
     if (el.scrollWidth > el.clientWidth + 1) out.push(`${name} шире своего места`);
     if (el.tagName === 'BUTTON' && box.height < 44) out.push(`${name} ниже 44 px`);
-    const card = el.closest('.case, .gone, .neighbour, .arrival')?.getBoundingClientRect();
+    const card = el.closest('.case, .gone, .neighbour, .arrival, .offer')?.getBoundingClientRect();
     if (card && (box.right > card.right + 1 || box.bottom > card.bottom + 1)) out.push(`${name} вылезла из своей карточки`);
   }
   // Окно поверх поля прокручивается вниз, но не вбок, и не выше экрана.
@@ -175,7 +226,7 @@ export function measure() {
   if (sheet && sheet.scrollWidth > sheet.clientWidth) out.push(`окно: прокрутка вбок на ${sheet.scrollWidth - sheet.clientWidth} px`);
   if (sheet && (sheet.getBoundingClientRect().top < 0 || sheet.getBoundingClientRect().bottom > innerHeight)) out.push('окно выше экрана');
   // Кнопки одного ряда — одной высоты.
-  for (const row of document.querySelectorAll('.bar-buttons, .choices')) {
+  for (const row of document.querySelectorAll('.bar-buttons, .choices, .answers')) {
     const heights = [...row.children].map((b) => Math.round(b.getBoundingClientRect().height));
     if (new Set(heights).size > 1) out.push(`кнопки ряда разной высоты: ${heights.join(', ')}`);
   }

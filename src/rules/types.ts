@@ -94,7 +94,8 @@ export type Ask =
   | { kind: 'auditSeal'; seat: number; die: number; by: number | null }
   | { kind: 'consent'; seat: number; from: number; case: number };
 
-export type ConsentAnswer = 'accept' | 'fee' | 'refuse';
+// noDeal — хозяин просил печать, а сосед её не дал: для партии — тот же отказ.
+export type ConsentAnswer = 'accept' | 'fee' | 'refuse' | 'noDeal';
 
 export type Move =
   | { kind: 'sign'; case: number }

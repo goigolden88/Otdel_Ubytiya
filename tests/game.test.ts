@@ -91,6 +91,7 @@ function everyMove(g: Game): Move[] {
     ...g.zones.map((_, zone): Move => ({ kind: 'raid', zone })), { kind: 'raid', zone: 9 }, { kind: 'risk', take: true }, { kind: 'risk', take: false },
     { kind: 'seal', use: true }, { kind: 'seal', use: false },
     { kind: 'consent', answer: 'accept' }, { kind: 'consent', answer: 'fee' }, { kind: 'consent', answer: 'refuse' },
+    { kind: 'consent', answer: 'noDeal' },
     ...seats.flatMap((target): Move[] => [{ kind: 'complaint', target, safe: false }, { kind: 'complaint', target, safe: true }]),
     ...ids.flatMap((id, i): Move[] => [
       { kind: 'sign', case: id }, { kind: 'force', case: id }, { kind: 'meeting', cases: [id] },

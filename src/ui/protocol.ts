@@ -104,7 +104,7 @@ export function protocol(g: Game, me = ME): Block[] {
     for (const e of all('moved')) done.push(`переселение${e.fee ? ' за печать' : ''}: ${name(e.case)} — участок ${where(e.to)}`);
     for (const e of all('consent')) {
       if (e.answer === 'refuse') done.push(`переселение: ${name(e.case)}, отказ — ${who(e.seat)}`);
-      else if (e.seat === me) aside.push('Вы приняли соседа: решено за вас');
+      if (e.answer === 'noDeal') done.push(`переселение: ${name(e.case)}, участок ${where(e.seat)} просит печать — отказ, сделки нет`);
     }
     for (const e of all('sent')) done.push(`дело из зоны переслано: ${name(e.case)} — участок ${where(e.to)}`);
     for (const e of all('folder')) done.push(`папка в отчёт, всего — ${e.folders}`);

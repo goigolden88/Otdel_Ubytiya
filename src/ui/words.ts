@@ -2,7 +2,8 @@
 
 import { CASES, NAMES } from '../data/cases.ts';
 import { CHIEFS, DISTRICTS, SMEZHNIK } from '../data/tables.ts';
-import type { Case } from '../rules/types.ts';
+import { neighbours } from '../rules/state.ts';
+import type { Case, Game } from '../rules/types.ts';
 
 // 1 бот, 2 бота, 5 ботов.
 export function plural(n: number, one: string, few: string, many: string): string {
@@ -26,6 +27,12 @@ export const chief = (seat: number, players: number): string => (isAutomat(seat,
 // «Опушка»; у «Смежника» участок — он сам.
 export const place = (seat: number, players: number): string =>
   `«${isAutomat(seat, players) ? SMEZHNIK : DISTRICTS[seat]!}»`;
+
+// С какой стороны граничит; не граничит — пусто.
+export function side(g: Game, me: number, seat: number): string {
+  const [left, right] = neighbours(g, me);
+  return seat === left ? 'сосед слева' : seat === right ? 'сосед справа' : '';
+}
 
 // Строка дела — по паре привычек; своей строки нет — только имя, по номеру дела.
 export function caseText(c: Case): { name: string; text: string } {

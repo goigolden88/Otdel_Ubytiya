@@ -6,10 +6,10 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { launch } from './browser.mjs';
 import {
-  OPENER, RISKS, ROOT, measure, nowOn, openGame, openRisk, playToReport, seeStep, serve, startParty as start, withSeed,
+  DEALS, OPENER, RISKS, ROOT, endTurn, measure, nowOn, openGame, openRisk, playToReport, seeStep, serve, startParty as start, withSeed,
 } from './play.mjs';
 
-const LIMIT_MS = 110_000;
+const LIMIT_MS = 150_000;
 const SEED = 7;                             // в адресе страницы: партии прогона всегда одни и те же
 const web = path.join(ROOT, 'dist-web', 'otdel-ubytiya.html');
 
@@ -269,8 +269,9 @@ async function risks(browser, address) {
     await game.click('#endTurn');
     for (let left = 200; !(await game.text('#quarter')).startsWith('2') || !(await nowOn(game)).mine; left--) {
       check(left, 'второй квартал не наступил');
-      const { asking, waiting } = await nowOn(game);
-      if (asking) await game.click('#endAnyway');
+      const { asking, waiting, asked } = await nowOn(game);
+      if (asked) await game.click('#acceptIt');
+      else if (asking) await game.click('#endAnyway');
       else if (waiting) await game.click('#next');
       else await game.click('#endTurn');
     }
@@ -318,6 +319,8 @@ async function risks(browser, address) {
     const promised = await number('#windowGain'), cases = (await game.all('#window .terms .term')).length;
     await throwDie('outcome');
     await game.page.waitFor('все дела ушли', () => document.querySelector('.leaver.waiting') === null);
+    same(await game.page.evaluate(() => document.querySelectorAll('.leaver .suitcase').length), cases, 'чемоданов — по числу убывших');
+    check((await game.all('.leaver')).some((row) => row.startsWith('Личный план')), 'нет строки личного плана');
     check(await number('#windowTotal') >= promised, 'дали меньше обещанного');
     await toField();
     same((await game.all('.gone')).length, cases, 'убывших после самовывоза');
@@ -342,6 +345,161 @@ async function risks(browser, address) {
     same(await number('#seals'), 0, 'печатей после провала');
     same((await game.all('#mine .case')).length, cases, 'дел на участке');
   }, { setup: () => { window.matchMedia = (query) => ({ matches: query.includes('reduce') }); } });
+}
+
+// ---------- Договор ----------
+
+async function deals(browser, address) {
+  const from = async (deal, name, action) => {
+    const { seed, bots, move } = DEALS[deal]();
+    await step(`${name} (зерно ${seed})`, async () => {
+      const context = await browser.newContext(), url = withSeed(address, seed);
+      game = await openGame(context, url);
+      await startParty(bots);
+      await action(move, async () => {
+        await game.page.close();
+        game = await openGame(context, url);
+      });
+    });
+    await game.page.close();
+    game = null;
+  };
+  const open = async ({ kind, case: id }) => {
+    await game.click(`#${kind}-${id}`);
+    await seeStep(game, kind);
+  };
+  const neighbour = (seat) => game.text(`#neighbours li:nth-child(${seat})`);
+  const says = async (selector, words) => {
+    const text = await game.text(selector);
+    check(text?.includes(words), `${selector}: нет слов «${words}», а есть «${text}»`);
+  };
+  // До своего следующего хода; другим соседям не отказывает.
+  const toMyTurn = async () => {
+    for (let left = 60; !(await nowOn(game)).mine; left--) {
+      check(left, 'свой ход не наступил');
+      await game.click((await nowOn(game)).asked ? '#acceptIt' : '#next');
+    }
+  };
+
+  await from('move', 'переселить соседу: оба соседа и итог видны заранее, «Назад» ничего не тратит', async (move) => {
+    const before = await fieldText(), points = await number('#points'), seals = await number('#seals');
+    await open(move);
+    await fits('окно переселения');
+    same((await game.all('#offers .offer')).length, 2, 'соседей в окне');
+    await why('#offers button.plain', 'зверь и там «лишний»');
+    same(await game.text(`#to-${move.to}`), 'Переселить', 'кнопка бесплатного соседа');
+    await says('#offers', 'Примет: участку +1 балл');
+    await says('#dealTerms', 'Договор № 1, в годовом отчёте ещё');
+    await goBack();
+    await windowGone();
+    same(await fieldText(), before, 'поле после «Назад»');
+    await open(move);
+    const now = await number('#dealTerms .worth');
+    await game.click(`#to-${move.to}`);
+    await windowGone();
+    same(await number('#points') >= points + now, true, 'баллы после переселения — не меньше обещанных');
+    same(`${await number('#seals')}, ${await number('#actionsLeft')}`, `${seals}, 2`, 'печати и действия');
+    await says('.gone', 'поселился');
+    await says('#mine', 'Договоров: 1, в годовой отчёт +1');
+    check(/Поселился по договору/.test(await neighbour(move.to)), 'у хозяина нет строки «Поселился»');
+    await fits('поле после переселения');
+    check(await game.has('.deal') && !(await game.has('.deal:not(:disabled)')), 'второе особое действие за ход нажимается');
+    // Причина — один раз на дело, на верхней кнопке.
+    await why('[id^="force-"]', 'особое действие уже было');
+  });
+
+  await from('moveFee', 'сосед возьмёт печать: цена на кнопке, нажатие — согласие', async (move) => {
+    const seals = await number('#seals');
+    await open(move);
+    same(await game.text(`#to-${move.to}`), 'Переселить · −1 печать', 'кнопка с ценой');
+    await game.click(`#to-${move.to}`);
+    await windowGone();
+    same(await number('#seals'), seals - 1, 'печатей после сделки');
+    await says('#turnLine', 'Договор № 1 заключён');
+  });
+
+  await from('smezhnik', '«Смежник»: без печати — причина на кнопке, с печатью — принимает', async (move) => {
+    const seals = await number('#seals');
+    const setSeals = async (n) => {         // запись партии с другим числом печатей
+      await game.page.evaluate((value) => {
+        const record = JSON.parse(localStorage.getItem('ou_game'));
+        record.value.game.districts[0].seals = value;
+        localStorage.setItem('ou_game', JSON.stringify(record));
+      }, n);
+      await game.page.reload();
+      await game.see('#mine');
+    };
+    await setSeals(0);
+    await open(move);
+    await why(`#to-${move.to}`, 'нужна печать, а её нет');
+    await fits('«Смежник» без печати');
+    await game.click('#notNow');
+    await setSeals(seals);
+    await open(move);
+    await game.click(`#to-${move.to}`);
+    await windowGone();
+    same(await number('#seals'), seals - 1, 'печатей после «Смежника»');
+    check(/Поселился по договору/.test(await neighbour(move.to)), 'у «Смежника» нет жильца');
+  });
+
+  await from('send', 'переслать дело из зоны: только туда, где зверь «лишний»', async (move) => {
+    const cases = async () => Number((await neighbour(move.to)).match(/Открытые дела (\d+)/)[1]), before = await cases();
+    await open(move);
+    await fits('окно пересылки');
+    await why('#offers button.plain', 'законен');
+    await says('#offers', 'Открытых дел там станет');
+    await says('#offers', 'Вымпел');
+    await game.click(`#to-${move.to}`);
+    await windowGone();
+    same(await cases(), before + 1, 'открытых дел у соседа');
+    await says('.gone', 'дело переслано');
+    await fits('поле после пересылки');
+  });
+
+  await from('asked', 'бот просит принять: закрыли игру — вопрос тот же; «за печать» — печать и балл', async (_, reopen) => {
+    await endTurn(game);
+    await seeStep(game, 'consent');
+    await fits('просьба соседа');
+    const question = await game.text('#window'), points = await number('#points'), seals = await number('#seals');
+    check(/договоров — \d/.test(question), 'не сказано, сколько у соседа договоров');
+    await reopen();
+    await game.click('#resume');
+    await seeStep(game, 'consent');
+    same(await game.text('#window'), question, 'вопрос после закрытия');
+    await goBack();
+    await game.click('#resume');              // «Назад» с вопроса — на титул, вопрос ждёт
+    await seeStep(game, 'consent');
+    await game.click('#feeIt');
+    await windowGone();
+    same(`${await number('#points')}, ${await number('#seals')}`, `${points + 1}, ${seals + 1}`, 'баллы и печати хозяина');
+    await says('#mine', 'Поселился по договору');
+    await toMyTurn();
+    await says('#news', 'переселение за печать');
+  });
+
+  await from('asked', 'боту отказали: он ходит дальше, отказ — в протоколе', async () => {
+    await endTurn(game);
+    await game.click('#next');              // «Дальше» просьбу не проскакивает
+    await seeStep(game, 'consent');
+    const points = await number('#points');
+    await game.click('#refuseIt');
+    await windowGone();
+    same(await number('#points'), points, 'баллы после отказа');
+    await says('#turnLine', 'Вы отказали');
+    await toMyTurn();
+    await says('#news', 'отказ — Вы');
+  });
+
+  await from('noDeal', 'бот печати не дал: сделки нет, партия идёт', async () => {
+    await endTurn(game);
+    await game.click('#next');
+    await seeStep(game, 'consent');
+    await game.click('#feeIt');
+    await windowGone();
+    await says('#turnLine', 'сделки нет');
+    await toMyTurn();
+    await says('#news', 'просит печать — отказ, сделки нет');
+  });
 }
 
 // ---------- Закрыть и продолжить ----------
@@ -484,6 +642,7 @@ async function run(browser, url) {
     await game.page.close();
     game = null;
     await risks(browser, address);
+    if (name === 'сайт') await deals(browser, address);
     await closing(browser, address);
   }
 }

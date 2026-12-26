@@ -46,6 +46,10 @@ export const jubileeValue = (g: Game, c: Case): number =>
 export const raidValue = (g: Game, c: Case): number =>
   g.rules.numbers.raidCaseGain + (isThick(g, c) ? g.rules.numbers.raidThickGain : 0);
 
+// Переселённое — тоже дешевле: остальное за дело получает договор.
+export const moveValue = (g: Game, c: Case): number =>
+  Math.max(g.rules.numbers.moveMinimum, caseValue(g, c) - g.rules.numbers.moveCut);
+
 // Места, где участок работает: свои открытые дела и все зоны.
 export function workplaces(g: Game, seat: number): Case[][] {
   return [district(g, seat).open, ...g.zones];
