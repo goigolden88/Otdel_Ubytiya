@@ -22,13 +22,23 @@ const GUARD_MS = 500;
 // Что изменила последняя подпись.
 interface Last { case: number; points: number; plan: boolean }
 
-export function gameScreen(party: Party, onProtocol: () => void, onReport: () => void): HTMLElement {
+export interface FieldDoes {
+  moved(): void;                            // партия изменилась — пора записать
+  title(): void;
+  protocol(): void;
+  report(): void;
+  ask(close: () => void): void;             // открылся вопрос; close — его закрыл «Назад»
+  answered(): void;                         // вопрос закрыло нажатие на поле
+}
+
+export function gameScreen(party: Party, does: FieldDoes): HTMLElement {
   const body = el('div', 'field-body');
   const line = el('p', 'turn-line');        // не пересоздаётся: замену читалка не объявит
   line.id = 'turnLine';
   line.setAttribute('role', 'status');
   const buttons = el('div', 'bar-buttons');
-  const screen = el('section', 'screen field', body, el('div', 'bar', line, buttons));
+  const screen = el('section', 'screen field',
+    button('leave', 'На титул', 'plain leave', does.title), body, el('div', 'bar', line, buttons));
   let laid = workplaces(party.game, ME);    // раскладка на начало хода: свои дела и зоны
   const gone = new Map<number, { points: number; height: number }>(); // закрытые в этом ходу
   let last: Last | null = null;
@@ -37,15 +47,26 @@ export function gameScreen(party: Party, onProtocol: () => void, onReport: () =>
 
   // ── Ходы ──
 
+  function become(next: Game): void {
+    party.game = next;
+    does.moved();
+  }
+
+  function answered(): void {
+    if (!asking) return;
+    asking = false;
+    does.answered();
+  }
+
   function sign(id: number): void {
     const before = party.game;
-    party.game = act(before, { kind: 'sign', case: id });
+    become(act(before, { kind: 'sign', case: id }));
     const added = party.game.log.slice(before.log.length);
     const points = added.reduce((sum, e) => (e.kind === 'points' && e.seat === ME ? sum + e.amount : sum), 0);
     const closed = added.some((e) => e.kind === 'closed');
     last = { case: id, points, plan: added.some((e) => e.kind === 'planDone') };
     if (closed) gone.set(id, { points, height: document.getElementById(`case-${id}`)?.offsetHeight ?? 0 });
-    asking = false;
+    answered();
     render();
   }
 
@@ -55,12 +76,13 @@ export function gameScreen(party: Party, onProtocol: () => void, onReport: () =>
     if (Date.now() - cameAt < GUARD_MS) return;
     if (!sure && canSign(party.game)) {
       asking = true;
+      does.ask(() => { asking = false; render(); });
       render();
       return;
     }
-    asking = false;
+    answered();
     last = null;
-    party.game = act(party.game, { kind: 'end' });
+    become(act(party.game, { kind: 'end' }));
     arrive();                               // вдвоём свой ход бывает и два раза подряд
     window.scrollTo(0, 0);                  // вести от соседей — наверху
     wait();
@@ -71,7 +93,7 @@ export function gameScreen(party: Party, onProtocol: () => void, onReport: () =>
     window.setTimeout(() => {
       // Экран сменился или «Дальше» уже нажато — эта пауза больше ничья.
       if (!screen.isConnected || isMyTurn(party.game) || party.game.result) return;
-      party.game = playOn(party.game, party.styles);
+      become(playOn(party.game, party.styles));
       arrive();
       wait();
     }, PAUSE_MS);
@@ -188,13 +210,13 @@ export function gameScreen(party: Party, onProtocol: () => void, onReport: () =>
     if (asking) {
       line.textContent = `Осталось действий: ${g.turn!.actions}. Закончить?`;
       buttons.append(button('endAnyway', 'Закончить', 'plain', () => endTurn(true)),
-        button('keepWorking', 'Ещё поработаю', 'main', () => { asking = false; render(); }));
+        button('keepWorking', 'Ещё поработаю', 'main', () => { answered(); render(); }));
       return;
     }
-    buttons.append(button('protocol', 'Протокол', 'plain', onProtocol));
+    buttons.append(button('protocol', 'Протокол', 'plain', does.protocol));
     if (g.result) {
       line.textContent = 'Год закончен, отчёты сданы';
-      buttons.append(button('report', 'Годовой отчёт', 'main', onReport));
+      buttons.append(button('report', 'Годовой отчёт', 'main', does.report));
     } else if (isMyTurn(g)) {
       line.textContent = `${last?.plan ? 'Личный план выполнен. ' : ''}${canSign(g) ? 'Ваш ход: нажмите на дело — подпишете'
         : g.turn!.actions ? 'Ваш ход: подписывать нечего' : 'Действия кончились — заканчивайте ход'}`;
@@ -202,7 +224,7 @@ export function gameScreen(party: Party, onProtocol: () => void, onReport: () =>
     } else {
       line.textContent = g.turn ? `Ходит ${chief(g.turn.seat, g.players)}` : 'Канцелярия совещается';
       buttons.append(button('next', 'Дальше', 'main', () => {
-        party.game = playToMe(party.game, party.styles);
+        become(playToMe(party.game, party.styles));
         arrive();
       }));
     }

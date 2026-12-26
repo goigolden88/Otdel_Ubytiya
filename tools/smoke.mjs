@@ -34,6 +34,9 @@ async function fits(what) {
   }
 }
 
+// «Назад» телефона и браузера.
+const goBack = () => game.page.evaluate(() => history.back());
+
 // ---------- Титул и «Новая партия» ----------
 
 async function newGame() {
@@ -55,7 +58,7 @@ async function newGame() {
     await game.see('#newGame');
     await game.click('#newGame');
     await game.see('#start');
-    await game.page.evaluate(() => history.back());
+    await goBack();
     await game.see('#newGame');
   });
 }
@@ -105,6 +108,9 @@ async function twoPlayers() {
     await game.click('#endTurn');
     check(/Осталось действий: 3/.test(await game.text('#turnLine')), 'нет вопроса об оставшихся действиях');
     await fits('вопрос о конце хода');
+    await goBack();
+    await game.see('#endTurn');               // «Назад» закрыл вопрос, а не поле
+    await game.click('#endTurn');
     await game.click('#keepWorking');
     let closed = 0;
     for (let left = 2; left >= 0; left--) {
@@ -165,6 +171,129 @@ async function manyPlayers(bots) {
   });
 }
 
+// ---------- Закрыть и продолжить ----------
+
+const titleButtons = () => game.page.evaluate(() => [...document.querySelectorAll('.actions button')].map((b) => b.id).join());
+
+// Что человек сверит глазами: счёт, дела с подписями, соседи.
+const fieldText = () => game.page.evaluate(() => ['#quarter', '#points', '#seals', '#actionsLeft', '#mine .case', '#zones .case', '#neighbours li']
+  .map((s) => [...document.querySelectorAll(s)].map((el) => `${el.innerText} ${el.querySelectorAll('.pip.signed').length}`).join('\n')).join('\n'));
+
+async function closing(browser, address) {
+  const url = withSeed(address, SEED);
+  let context;
+  const reopen = async () => {
+    check(!game.page.errors.length, `ошибки в консоли\n  ${game.page.errors.join('\n  ')}`);
+    await game.page.close();
+    game = await openGame(context, url);
+  };
+  const leave = async () => { await game.page.close(); game = null; };
+  let expected;
+
+  await step('партия без закрытий — для сравнения', async () => {
+    game = await openGame(await browser.newContext(), url);
+    same(await titleButtons(), 'newGame', 'кнопки титула без начатой партии');
+    await startParty(2);
+    await playToReport(game);
+    expected = await game.text('#places');
+  });
+  await leave();
+
+  await step('закрыли посреди хода — «Продолжить» возвращает то же поле', async () => {
+    context = await browser.newContext();
+    game = await openGame(context, url);
+    await startParty(2);
+    await playToReport(game, async ({ quarter }) => !quarter.startsWith('3'));
+    await game.click(`#${(await nowOn(game)).toSign}`);
+    const before = await fieldText(), note = `Квартал 3 из 7, баллов ${await game.text('#points')}`;
+    await reopen();
+    same(await titleButtons(), 'resume,newGame', 'кнопки титула');
+    same(await game.text('.button-note'), note, 'подпись под «Продолжить»');
+    await fits('титул с начатой партией');
+    await game.click('#resume');
+    await game.see('#mine');
+    same(await fieldText(), before, 'поле после «Продолжить»');
+    await game.page.reload();
+    await game.see('#mine');                  // браузер обновил страницу — то же поле
+    same(await fieldText(), before, 'поле после обновления страницы');
+  });
+  await step('«Назад» и кнопка с поля — на титул; отказ от новой партии ничего не стирает', async () => {
+    const before = await fieldText();
+    await goBack();
+    await game.see('#resume');
+    await game.click('#newGame');
+    same(await game.text('.question'), 'Начатая партия закроется без отчёта', 'вопрос');
+    await fits('вопрос о начатой партии');
+    await goBack();
+    await game.see('#resume');
+    await game.click('#newGame');
+    await game.click('#keepParty');
+    await game.click('#newGame');
+    await game.click('#dropParty');
+    await game.click('#back');                // передумал уже на выборе стола
+    await game.click('#resume');
+    await game.see('#mine');
+    same(await fieldText(), before, 'поле после отказа');
+    await game.click('#leave');
+    await game.click('#resume');
+    // Из вопроса о конце хода кнопка ведёт сразу на титул.
+    if ((await nowOn(game)).toSign) {
+      await game.click('#endTurn');
+      await game.see('#endAnyway');
+      await game.click('#leave');
+      await game.click('#resume');
+    }
+    same(await fieldText(), before, 'поле после титула');
+  });
+  await step('закрыли, пока ходят боты, — партия идёт так же и кончается тем же отчётом', async () => {
+    while (!(await nowOn(game)).waiting) {
+      const { toSign, asking } = await nowOn(game);
+      if (toSign) await game.click(`#${toSign}`);
+      else await game.click(asking ? '#endAnyway' : '#endTurn');
+    }
+    await reopen();
+    await game.click('#resume');
+    await game.see('#next');
+    await playToReport(game);
+    same(await game.text('#places'), expected, 'отчёт партии с закрытиями');
+    await reopen();
+    same(await titleButtons(), 'newGame', 'кнопки титула после отчёта');
+  });
+  await step('новая партия вместо начатой', async () => {
+    await startParty(1);
+    await game.click('#leave');
+    await game.click('#newGame');
+    await game.click('#dropParty');
+    await game.click('#bots4');
+    await game.click('#start');
+    await game.see('#mine');
+    await reopen();
+    same(await game.text('.button-note'), 'Квартал 1 из 6, баллов 0', 'сохранена последняя партия');
+  });
+  await step('битая запись — титул без «Продолжить», игра идёт', async () => {
+    for (const record of ['{"kind":1,"val', '{"kind":1,"value":{"game":{"players":4}}}', '{"kind":99,"value":{}}']) {
+      await game.page.evaluate((text) => localStorage.setItem('ou_game', text), record);
+      await reopen();
+      same(await titleButtons(), 'newGame', `кнопки титула при записи ${record}`);
+    }
+    await startParty(1);
+  });
+  await leave();
+  await step('хранилище закрыто браузером — игра идёт', async () => {
+    game = await openGame(await browser.newContext(), url, {
+      setup: () => Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('нет доступа', 'SecurityError'); } }),
+    });
+    check(await game.page.evaluate(() => { try { return !localStorage; } catch { return true; } }), 'хранилище открыто');
+    same(await titleButtons(), 'newGame', 'кнопки титула');
+    await startParty(1);
+    await playToReport(game, async ({ quarter }) => !quarter.startsWith('2'));
+    await game.click('#leave');
+    await game.click('#resume');              // пока страница открыта, партия цела
+    await playToReport(game);
+  });
+  await leave();
+}
+
 // ---------- Прогон ----------
 
 async function run(browser, url) {
@@ -181,6 +310,7 @@ async function run(browser, url) {
     }
     await game.page.close();
     game = null;
+    await closing(browser, address);
   }
 }
 

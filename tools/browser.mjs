@@ -143,7 +143,7 @@ async function openPage(cdp, browserContextId, { width, height, mobile = false, 
   const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
   const send = (method, params) => cdp.send(method, params, sessionId);
 
-  // Сама игра console.warn зовёт только при сбое (не записалось), поэтому и он — ошибка.
+  // Сама игра в консоль не пишет, даже когда хранилище закрыто, поэтому и console.warn — ошибка.
   const errors = [];
   let onLoad = null;
   const listener = (msg) => {

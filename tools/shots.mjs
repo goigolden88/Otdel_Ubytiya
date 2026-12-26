@@ -78,6 +78,14 @@ try {
       await shoot(game, 'protocol');
       await game.click('#back');
       await game.see('#mine');
+      await game.click('#leave');
+      await game.see('#resume');
+      await shoot(game, 'title-started');
+      await game.click('#newGame');
+      await shoot(game, 'title-question');
+      await game.click('#keepParty');
+      await game.click('#resume');
+      await game.see('#mine');
     }
     await playToReport(game);
     if (bots > 1) await shoot(game, `report-${bots + 1}`);
