@@ -7,22 +7,24 @@ import { botMove, paysFee } from './rules/bots.ts';
 import { act, newGame } from './rules/game.ts';
 import { legalMoves } from './rules/moves.ts';
 import { createRandom, sample } from './rules/random.ts';
-import type { Ask, Bet, Game, Move } from './rules/types.ts';
+import { isLast } from './rules/state.ts';
+import type { Ask, Game, Move, Venture } from './rules/types.ts';
 
 export const ME = 0;
 
 export interface Party {
   game: Game;
   styles: readonly BotStyle[];              // боты по местам, начиная с первого после человека
+  read?: number;                            // квартал, карту которого человек уже закрыл
 }
 
 // Половина ходов наугад — мерка для расчёта, а не сосед по столу.
 const STYLES: readonly BotStyle[] = (Object.keys(BOTS) as BotStyle[]).filter((style) => style !== 'novice');
 
 export function createParty(players: Players, seed: number): Party {
-  // Свой случай, не партийный: стили не сдвигают кубика.
+  // Свой случай, не партийный: стили не сдвигают кубика. Первый квартал начинает человек.
   const styles = sample(createRandom(~seed), STYLES, players - 1);
-  return { styles, game: playToMe(newGame({ players, seed }), styles) };
+  return { styles, game: openQuarter(newGame({ players, seed }), styles) };
 }
 
 // ── Партия из записи ──
@@ -42,7 +44,7 @@ function alike(value: object, pattern: object): boolean {
 // null — продолжить это нельзя: запись битая или от другой сборки правил.
 export function restoreParty(value: unknown): Party | null {
   try {
-    const { game, styles } = value as Party;
+    const { game, styles, read } = value as Party;
     const sample = createParty(game.players, 0).game;
     const good = styles.length === game.players - 1 && styles.every((style) => STYLES.includes(style))
       && alike(game, sample) && alike(game.random, sample.random)
@@ -51,7 +53,7 @@ export function restoreParty(value: unknown): Party | null {
       && game.zones.length === sample.zones.length && game.districts.length === sample.districts.length
       && game.districts.every((d) => alike(d, sample.districts[0]!))
       && (game.result !== null || legalMoves(game).length > 0);
-    return good ? { game, styles } : null;
+    return good ? { game, styles, ...(typeof read === 'number' ? { read } : {}) } : null;
   } catch {
     return null;
   }
@@ -62,11 +64,18 @@ export function restoreParty(value: unknown): Party | null {
 export const isMyTurn = (g: Game): boolean => g.ask?.kind === 'turn' && g.ask.seat === ME;
 
 // Человек бросил кубик, и вопрос о печати ждёт его самого.
-export function mySealAsk(g: Game): { die: number; bonus: number; cost: number; bet: Bet } | null {
+export function mySealAsk(g: Game): { die: number; bonus: number; cost: number; bet: Venture } | null {
   const { ask } = g;
-  if (ask?.kind !== 'rollSeal' || ask.seat !== ME || ask.roll.for === 'risk' || ask.roll.for === 'safe') return null;
+  if (ask?.kind !== 'rollSeal' || ask.seat !== ME || ask.roll.for === 'safe') return null;
   return { die: ask.die, bonus: ask.bonus, cost: ask.cost, bet: ask.roll };
 }
+
+// Рисковая карта: ввязаться или отказаться.
+export const myRiskAsk = (g: Game): boolean => g.ask?.kind === 'risk' && g.ask.seat === ME;
+
+// Квартал открыт, а карту его человек ещё не закрыл: боты ждут.
+export const cardWaits = ({ game, read }: Party): boolean =>
+  !game.result && game.quarter !== read && (game.event !== null || isLast(game));
 
 // Сосед просит принять зверя.
 export function myConsentAsk(g: Game): { from: number; case: number } | null {
@@ -74,7 +83,8 @@ export function myConsentAsk(g: Game): { from: number; case: number } | null {
   return ask?.kind === 'consent' && ask.seat === ME ? { from: ask.from, case: ask.case } : null;
 }
 
-export const waitsForMe = (g: Game): boolean => isMyTurn(g) || mySealAsk(g) !== null || myConsentAsk(g) !== null;
+export const waitsForMe = (g: Game): boolean =>
+  isMyTurn(g) || myRiskAsk(g) || mySealAsk(g) !== null || myConsentAsk(g) !== null;
 
 // Сосед, который отвечает сам, — не бот и не «Смежник».
 export const isHuman = ({ game, styles }: Party, seat: number): boolean =>
@@ -89,31 +99,41 @@ export function answerNeighbour({ game, styles }: Party, answer: 'accept' | 'fee
 // Вопросы, для которых экрана ещё нет, решаются за человека; протокол об этом пишет.
 function answerForMe(ask: Ask): Move {
   switch (ask.kind) {
-    case 'risk':
-      return { kind: 'risk', take: false };
     case 'auditSeal':
     case 'rollSeal':
       return { kind: 'seal', use: true };
+    case 'risk':
     case 'consent':
     case 'turn':
       throw new Error('Это человек решает сам');
   }
 }
 
+const answer = (g: Game, ask: Ask, styles: readonly BotStyle[]): Move =>
+  (ask.seat === ME ? answerForMe(ask) : botMove(g, styles[ask.seat - 1]!));
+
+// Начало квартала: проверки и риск соседей — до вопроса человеку или до первого хода.
+export function openQuarter(game: Game, styles: readonly BotStyle[]): Game {
+  let g = game;
+  while (g.ask && !g.turn && !waitsForMe(g)) g = act(g, answer(g, g.ask, styles));
+  return g;
+}
+
 // Чужие ходы: до конца одного хода бота, до вопроса человеку или до конца партии.
 export function playOn(game: Game, styles: readonly BotStyle[]): Game {
-  let g = game;
+  let g = openQuarter(game, styles);
+  if (g !== game) return g;
   while (g.ask && !waitsForMe(g)) {
-    const { ask } = g;
-    const move = ask.seat === ME ? answerForMe(ask) : botMove(g, styles[ask.seat - 1]!);
+    const move = answer(g, g.ask, styles);
     g = act(g, move);
-    if (move.kind === 'end') break;
+    if (move.kind === 'end') return openQuarter(g, styles);
   }
   return g;
 }
 
+// До вопроса человеку, но не дальше карты нового квартала.
 export function playToMe(game: Game, styles: readonly BotStyle[]): Game {
   let g = game;
-  while (g.ask && !waitsForMe(g)) g = playOn(g, styles);
+  while (g.ask && !waitsForMe(g) && g.quarter === game.quarter) g = playOn(g, styles);
   return g;
 }

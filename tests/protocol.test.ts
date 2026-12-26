@@ -2,18 +2,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Players } from '../src/data/tables.ts';
-import { createParty, isMyTurn, ME, myConsentAsk, playOn, playToMe, type Party } from '../src/party.ts';
+import { createParty, isMyTurn, ME, playOn, playToMe, type Party } from '../src/party.ts';
 import { act } from '../src/rules/game.ts';
 import { legalMoves } from '../src/rules/moves.ts';
 import type { Game } from '../src/rules/types.ts';
 import { arrivals, protocol, recent } from '../src/ui/protocol.ts';
-import { END, lay, play, playToTurn, withDie } from './table.ts';
+import { END, lay, play, playToTurn, reply, withDie } from './table.ts';
 
 const TABLES: Players[] = [2, 3, 4, 5, 6];
 
 // Человек подписывает, что лежит первым; каждый свой ход — на проверку.
 function toReport(party: Party, look: (g: Game) => void = () => {}): Game {
-  let g = party.game;
+  let g = playToTurn(party.game, party.styles);
   while (!g.result) {
     assert.ok(isMyTurn(g));
     look(g);
@@ -38,10 +38,11 @@ test('партия с ботами доходит до отчёта; зерно 
 
 test('один шаг — один ход бота', () => {
   const party = createParty(6, 3);
-  let g = act(party.game, END), steps = 0;
+  let g = act(playToTurn(party.game, party.styles), END), steps = 0;
   while (!isMyTurn(g)) {
     const before = protocol(g).filter((b) => b.kind === 'turn').length;
-    g = myConsentAsk(g) ? act(g, { kind: 'consent', answer: 'accept' }) : playOn(g, party.styles);
+    const answer = reply(g);
+    g = answer ? act(g, answer) : playOn(g, party.styles);
     const after = protocol(g).filter((b) => b.kind === 'turn').length;
     assert.ok(after - before <= 1);
     steps++;
@@ -72,8 +73,9 @@ test('протокол: ход — одна-две строки, дела наз
 test('ответы, которых человек не давал, названы в протоколе', () => {
   let all = '';
   for (let seed = 1; seed <= 40; seed++) all += text(toReport(createParty(4, seed)));
-  assert.doesNotMatch(all, /Вы приняли соседа/, 'о переселении человека спрашивают');
-  assert.match(all, /Вы в риск не ввязались: решено за вас/);
+  assert.doesNotMatch(all, /решено за вас/, 'о переселении и о риске человека спрашивают');
+  assert.match(all, /Отказ: Вы/);
+  assert.match(all, /Рискуют: \S+ [+−]\d/);
   // Папок у человека пока нет — проверку раскладываем руками.
   const g = lay(4, (t) => { t.districts[ME]!.folders = 4; });
   const asked = withDie(play(g, END), { kind: 'complaint', target: ME, safe: false }, 3, (after) => after.ask?.kind === 'auditSeal');

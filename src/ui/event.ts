@@ -1,0 +1,42 @@
+// Окно карты квартала: перед ходами — само, потом — по кнопке на поле до конца квартала.
+// Рисковая карта сначала вопрос (risk.ts), а здесь её только перечитывают.
+
+import type { Party } from '../party.ts';
+import { button, el } from './dom.ts';
+import { quarterCard } from './quarter.ts';
+import { late, type Sheet } from './sheet.ts';
+
+export interface EventWindow {
+  open(): void;                             // карта нового квартала
+  reread(): void;
+}
+
+export function eventWindow(party: Party, sheet: Sheet, does: { closed(): void; title(): void }): EventWindow {
+  function show(back: () => void): void {
+    const g = party.game, card = quarterCard(g)!;
+    const rule = el('p', 'rule', card.rule);
+    rule.id = 'cardRule';
+    const details = el('ul', 'losses', ...card.details.map((line) => el('li', '', line)));
+    details.id = 'cardDetails';
+    sheet.show('card', card.title, back,
+      el('p', 'small', `Квартал ${g.quarter} из ${g.rules.quarters}`),
+      el('p', 'card-text', card.text),
+      el('h3', '', 'Что меняется'), rule,
+      ...(card.details.length ? [details] : []),
+      el('div', 'bar', el('div', 'bar-buttons', late(button('closeCard', 'К участку', 'main', close)))));
+  }
+
+  function close(): void {
+    sheet.close();
+    does.closed();
+  }
+
+  return {
+    // Непрочитанная карта ждёт, как вопрос: «Назад» ведёт на титул.
+    open: () => show(does.title),
+    reread() {
+      show(close);
+      sheet.hold();
+    },
+  };
+}

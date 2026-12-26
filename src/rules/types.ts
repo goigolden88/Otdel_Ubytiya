@@ -86,6 +86,8 @@ export type RollFor =
 
 // Броски, которые закрывают дела.
 export type Bet = Extract<RollFor, { for: 'force' | 'meeting' | 'raid' }>;
+// …и вместе с ними — рисковая карта квартала.
+export type Venture = Bet | Extract<RollFor, { for: 'risk' }>;
 
 export type Ask =
   | { kind: 'turn'; seat: number }
@@ -128,7 +130,8 @@ export type LogEntry =
   | { kind: 'quarter'; quarter: number; first: number }
   | { kind: 'event'; card: number }       // номер карты в таблице событий
   | { kind: 'finalAudit' }
-  | { kind: 'redaction'; seat: number; removed: Habit; added: Habit }
+  // extra — стали «лишними», lawful — стали законными; в партии, записанной прежней сборкой, их нет
+  | { kind: 'redaction'; seat: number; removed: Habit; added: Habit; extra?: number[]; lawful?: number[] }
   | { kind: 'amnesty'; zone: number; cases: number[] }
   // zone — куда легло; crowded — зона полна, дело приехало на участок
   | { kind: 'drawn'; seat: number; case: Case; zone: number | null; crowded: number | null; settled: boolean }

@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { launch, sleep } from './browser.mjs';
 import {
-  DEALS, RISKS, ROOT, endTurn, measure, nowOn, openGame, openRisk, playToReport, seeStep, serve, startParty, withSeed,
+  DEALS, QUARTERS, RISKS, ROOT, endTurn, measure, nowOn, openGame, openRisk, playToReport, readCard, seeStep, serve, startParty,
+  withSeed,
 } from './play.mjs';
 
 const DIR    = path.join(ROOT, 'shots');
@@ -43,7 +44,7 @@ async function field(game, bots) {
   await game.click(`#bots${bots}`);
   await game.click('#start');
   await game.see('#mine');
-  await playToReport(game, async ({ quarter }) => !quarter.startsWith('3'));
+  await playToReport(game, async (now) => !now.quarter.startsWith('3'));
   while (!(await game.has('.gone'))) {
     const { toSign } = await nowOn(game);
     if (!toSign) break;
@@ -120,6 +121,38 @@ async function deal(context, url, what, name, after) {
   await game.page.close();
 }
 
+const openQuarter = async (context, url, what) => {
+  const { seed, bots, ...found } = QUARTERS[what]();
+  const game = await openGame(context, withSeed(url, seed));
+  await startParty(game, bots, { unread: true });
+  return { game, found };
+};
+
+// Карта квартала: окно (у рисковой — вопрос), итог риска и поле после неё.
+async function quarter(context, url, what, names) {
+  const { game, found } = await openQuarter(context, url, what);
+  if (what === 'redaction') {               // карта второго квартала
+    await readCard(game);
+    await endTurn(game);
+    await game.click('#next');
+    await game.see('#closeCard');
+  }
+  if (names.card) await shootWindow(game, names.card);
+  if (names.outcome || names.seal) {
+    await game.click('#takeRisk');
+    await seeStep(game, names.seal ? 'seal' : 'outcome');
+    await shootWindow(game, names.seal ?? names.outcome);
+    if (names.after) await game.click('#closeWindow');
+  } else if (names.after) await readCard(game);
+  for (const id of found.signs ?? []) await game.click(`#case-${id}`);
+  if (names.after) {
+    await sleep(1200);
+    await shoot(game, names.after);
+  }
+  problems.push(...game.page.errors.map((e) => `консоль: ${e}`));
+  await game.page.close();
+}
+
 let server, browser;
 try {
   fs.rmSync(DIR, { recursive: true, force: true });
@@ -179,6 +212,19 @@ try {
     ['move', 'deal-move', 'field-moved'], ['moveFee', 'deal-fee'], ['smezhnik', 'deal-smezhnik'],
     ['send', 'deal-send', 'field-sent'], ['asked', 'deal-asked'],
   ]) await deal(await browser.newContext(), server.url, what, name, after);
+
+  for (const [what, names] of Object.entries({
+    redaction: { card: 'card-redaction', after: 'field-redaction' },
+    risk:      { card: 'card-risk', outcome: 'card-risk-done', after: 'field-risk' },
+    riskSeal:  { seal: 'card-risk-seal' },
+    riskLost:  { outcome: 'card-risk-failed' },
+    seals:     { card: 'card-seals', after: 'field-seals' },
+    short:     { card: 'card-short', after: 'field-short' },
+    arrivals:  { card: 'card-arrivals', after: 'field-arrivals' },
+    amnesty:   { card: 'card-amnesty', after: 'field-amnesty' },
+    jubilee:   { card: 'card-jubilee', after: 'field-jubilee' },
+    plan:      { after: 'field-plan' },
+  })) await quarter(await browser.newContext(), server.url, what, names);
 
   if (problems.length) throw new Error(`снимки готовы, но:\n  ${problems.join('\n  ')}`);
   console.log('\n✓ Снимки — в shots/');
