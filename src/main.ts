@@ -1,9 +1,12 @@
 // Запуск и переходы между экранами. Экран — запись в истории браузера: «Назад»
-// телефона, браузера и кнопка на экране делают одно и то же.
+// телефона, браузера и кнопка на экране делают одно и то же. Открытый вопрос — тоже
+// запись, поэтому «Назад» закрывает его первым.
 import { App } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import type { Players } from './data/tables.ts';
-import { createParty, type Party } from './party.ts';
+import { createParty, restoreParty, type Party } from './party.ts';
+import type { Game } from './rules/types.ts';
+import { erase, load, save } from './save.ts';
 import { fill } from './ui/dom.ts';
 import { gameScreen } from './ui/game.ts';
 import { newGameScreen } from './ui/new-game.ts';
@@ -15,7 +18,10 @@ type Screen = 'title' | 'new-game' | 'game' | 'protocol' | 'report';
 
 const root = document.querySelector<HTMLElement>('#app')!;
 
-let party: Party | null = null;             // живёт до закрытия страницы
+let party: Party | null = restoreParty(load()); // начатая: до годового отчёта
+let report: Game | null = null;             // последняя сданная в этом запуске
+let drawn: Screen = 'title';                // что на экране: от истории отстаёт на миг
+let closeQuestion: (() => void) | null = null;
 let fieldScroll = 0;                        // где стояло поле, когда открыли протокол
 
 // Прогон и разбор ошибок задают зерно в адресе: ?seed=7, следующая партия — 8.
@@ -26,26 +32,70 @@ function takeSeed(): number {
   return nextSeed === null ? Math.floor(Math.random() * 2 ** 32) : nextSeed++;
 }
 
-function start(players: Players, replace: boolean): void {
+// ── Партия ──
+
+// Поле встаёт на место «Новой партии» или отчёта: «Назад» с него — титул.
+function start(players: Players): void {
   party = createParty(players, takeSeed());
+  save(party);
   fieldScroll = 0;
-  open('game', replace);
+  open('game', true);
 }
 
+function finish(): void {
+  report = party!.game;
+  party = null;
+  erase();
+  open('report', true);
+}
+
+// ── Экраны ──
+
+const back = (): void => history.back();
+const toTitle = (): void => history.go(-depth());
+
+const question = {
+  ask(close: () => void): void {
+    closeQuestion = close;
+    history.pushState({ screen: drawn, depth: depth() + 1, question: true }, '');
+  },
+  answered(): void {
+    closeQuestion = null;
+    history.back();
+  },
+};
+
 function build(screen: Screen): HTMLElement {
-  const back = () => history.back();
-  if (screen === 'new-game') return newGameScreen((players) => start(players, false), back);
-  if (screen === 'title' || !party) return titleScreen(() => open('new-game'));
-  const { game } = party;
-  if (screen === 'protocol') return protocolScreen(game, back);
-  if (screen === 'report' && game.result) return reportScreen(game, () => start(game.players, true), () => history.go(-depth()));
-  return gameScreen(party, () => { fieldScroll = window.scrollY; open('protocol'); }, () => open('report', true));
+  if (screen === 'new-game') return newGameScreen(start, back);
+  if (screen === 'report' && report) {
+    const { players } = report;
+    return reportScreen(report, () => start(players), toTitle);
+  }
+  if (screen === 'title' || !party) {
+    return titleScreen(party && party.game, {
+      ...question,
+      resume: () => { fieldScroll = 0; open('game'); },
+      newGame: () => open('new-game', closeQuestion !== null),
+    });
+  }
+  if (screen === 'protocol') return protocolScreen(party.game, back);
+  return gameScreen(party, {
+    ...question,
+    moved: () => save(party),
+    title: toTitle,
+    protocol: () => { fieldScroll = window.scrollY; open('protocol'); },
+    report: finish,
+  });
 }
 
 function draw(screen: Screen, scroll = 0): void {
+  drawn = screen;
+  closeQuestion = null;
   fill(root, build(screen));
   window.scrollTo(0, scroll);
 }
+
+// ── История ──
 
 const depth = (): number => history.state?.depth ?? 0;   // сколько записей до титула
 
@@ -55,26 +105,43 @@ function open(screen: Screen, replace = false): void {
   draw(screen);
 }
 
-// Партии в памяти нет (страницу перезагрузили) — остаётся титул.
+// Партии уже нет или отчёт остался в прошлом запуске — показывать нечего, кроме титула.
 function current(): Screen {
   const screen: Screen = history.state?.screen ?? 'title';
+  if (screen === 'report') return report ? screen : 'title';
   return party || screen === 'new-game' ? screen : 'title';
+}
+
+// Записи, за которыми ничего нет, — вопрос до перезагрузки или экран закрытой партии:
+// с ними «Назад» пришлось бы нажимать лишний раз.
+function skipEmpty(): boolean {
+  const extra = history.state?.question ? 1 : current() === 'title' ? depth() : 0;
+  if (extra) history.go(-extra);
+  return extra > 0;
 }
 
 history.scrollRestoration = 'manual';
 window.addEventListener('popstate', () => {
+  if (skipEmpty()) return;
   const screen = current();
-  draw(screen, screen === 'game' ? fieldScroll : 0);
+  if (screen !== drawn) return draw(screen, screen === 'game' ? fieldScroll : 0);
+  // Экран тот же — «Назад» закрыл вопрос, а если его закрыла кнопка, всё уже сделано.
+  const close = closeQuestion;
+  closeQuestion = null;
+  close?.();
 });
+
+const atRoot = (): boolean => current() === 'title' && !closeQuestion;
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && !e.repeat && current() !== 'title') history.back();
+  if (e.key === 'Escape' && !e.repeat && !atRoot()) history.back();
 });
 // Титул — корень: «назад» уводит приложение в фон.
 if (Capacitor.isNativePlatform()) {
   void App.addListener('backButton', () => {
-    if (current() === 'title') void App.minimizeApp();
+    if (atRoot()) void App.minimizeApp();
     else history.back();
   });
 }
 
 draw(current());
+skipEmpty();

@@ -18,8 +18,8 @@ export async function serve() {
   };
 }
 
-export async function openGame(context, url, { width = 390, height = 844, mobile = true } = {}) {
-  const page = await context.newPage({ width, height, mobile });
+export async function openGame(context, url, { width = 390, height = 844, mobile = true, setup } = {}) {
+  const page = await context.newPage({ width, height, mobile, setup });
   await page.goto(url);
   const game = {
     page,
@@ -98,7 +98,7 @@ export function measure() {
   const out  = [];
   const root = document.documentElement;
   if (root.scrollWidth > root.clientWidth) out.push(`прокрутка вбок на ${root.scrollWidth - root.clientWidth} px`);
-  for (const el of document.querySelectorAll('button, p, h1, h2, h3, li, .cell, .chips, .chip, .case-row, .gone, .fact, .side, .place-name')) {
+  for (const el of document.querySelectorAll('button, p, h1, h2, h3, li, .cell, .chips, .chip, .case-row, .gone, .fact, .side, .place-name, .button-note')) {
     if (el.getClientRects().length === 0) continue;
     const box  = el.getBoundingClientRect();
     const name = `«${el.innerText.trim().slice(0, 40) || el.id}»`;
