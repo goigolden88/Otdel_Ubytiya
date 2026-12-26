@@ -2,12 +2,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Players } from '../src/data/tables.ts';
-import { createParty, isMyTurn, ME, playOn, playToMe, type Party } from '../src/party.ts';
+import { createParty, isMyTurn, ME, myConsentAsk, playOn, playToMe, type Party } from '../src/party.ts';
 import { act } from '../src/rules/game.ts';
 import { legalMoves } from '../src/rules/moves.ts';
 import type { Game } from '../src/rules/types.ts';
 import { arrivals, protocol, recent } from '../src/ui/protocol.ts';
-import { END, lay, play, withDie } from './table.ts';
+import { END, lay, play, playToTurn, withDie } from './table.ts';
 
 const TABLES: Players[] = [2, 3, 4, 5, 6];
 
@@ -18,7 +18,7 @@ function toReport(party: Party, look: (g: Game) => void = () => {}): Game {
     assert.ok(isMyTurn(g));
     look(g);
     for (let sign; (sign = legalMoves(g).find((m) => m.kind === 'sign')); ) g = act(g, sign);
-    g = playToMe(act(g, END), party.styles);
+    g = playToTurn(act(g, END), party.styles);
   }
   return g;
 }
@@ -41,7 +41,7 @@ test('один шаг — один ход бота', () => {
   let g = act(party.game, END), steps = 0;
   while (!isMyTurn(g)) {
     const before = protocol(g).filter((b) => b.kind === 'turn').length;
-    g = playOn(g, party.styles);
+    g = myConsentAsk(g) ? act(g, { kind: 'consent', answer: 'accept' }) : playOn(g, party.styles);
     const after = protocol(g).filter((b) => b.kind === 'turn').length;
     assert.ok(after - before <= 1);
     steps++;
@@ -72,7 +72,7 @@ test('протокол: ход — одна-две строки, дела наз
 test('ответы, которых человек не давал, названы в протоколе', () => {
   let all = '';
   for (let seed = 1; seed <= 40; seed++) all += text(toReport(createParty(4, seed)));
-  assert.match(all, /Вы приняли соседа: решено за вас/);
+  assert.doesNotMatch(all, /Вы приняли соседа/, 'о переселении человека спрашивают');
   assert.match(all, /Вы в риск не ввязались: решено за вас/);
   // Папок у человека пока нет — проверку раскладываем руками.
   const g = lay(4, (t) => { t.districts[ME]!.folders = 4; });

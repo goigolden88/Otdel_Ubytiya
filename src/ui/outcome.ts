@@ -11,7 +11,8 @@ import type { Bet, Case, Game, LogEntry, Move, Numbers, PointsFor } from '../rul
 import { THICKNESS } from './case.ts';
 import { caseText, chief, count, plural, points, until } from './words.ts';
 
-export interface Term { label: string; amount: number; plan?: boolean }     // слагаемое; plan — личный план
+// Слагаемое: beast — за убывшего зверя, plan — за личный план.
+export interface Term { label: string; amount: number; beast?: boolean; plan?: boolean }
 
 export const total = (terms: readonly Term[]): number => terms.reduce((sum, t) => sum + t.amount, 0);
 
@@ -210,9 +211,11 @@ function collect(entries: readonly LogEntry[], out: Outcome): void {
       out.gone.set(now.id, 0);
     } else if (e.kind === 'points' && e.seat === ME && now) {
       out.gone.set(now.id, out.gone.get(now.id)! + e.amount);
-      const label = e.why === 'jubilee' ? JUBILEE : e.why === 'plan' ? 'Личный план' : e.why === 'record' ? RECORD
-        : `${caseText(now).name}, ${THICKNESS[now.thickness]}`;
-      out.terms.push({ label, amount: e.amount, plan: e.why === 'plan' });
+      const extra = e.why === 'jubilee' ? JUBILEE : e.why === 'plan' ? 'Личный план' : e.why === 'record' ? RECORD : null;
+      out.terms.push({
+        label: extra ?? `${caseText(now).name}, ${THICKNESS[now.thickness]}`,
+        amount: e.amount, beast: extra === null, plan: e.why === 'plan',
+      });
     }
   }
 }

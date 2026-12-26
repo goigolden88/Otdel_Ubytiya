@@ -3,7 +3,7 @@
 
 import { BOTS, type BotStyle } from './data/bots.ts';
 import type { Players } from './data/tables.ts';
-import { botMove } from './rules/bots.ts';
+import { botMove, paysFee } from './rules/bots.ts';
 import { act, newGame } from './rules/game.ts';
 import { legalMoves } from './rules/moves.ts';
 import { createRandom, sample } from './rules/random.ts';
@@ -68,20 +68,35 @@ export function mySealAsk(g: Game): { die: number; bonus: number; cost: number; 
   return { die: ask.die, bonus: ask.bonus, cost: ask.cost, bet: ask.roll };
 }
 
-export const waitsForMe = (g: Game): boolean => isMyTurn(g) || mySealAsk(g) !== null;
+// Сосед просит принять зверя.
+export function myConsentAsk(g: Game): { from: number; case: number } | null {
+  const { ask } = g;
+  return ask?.kind === 'consent' && ask.seat === ME ? { from: ask.from, case: ask.case } : null;
+}
+
+export const waitsForMe = (g: Game): boolean => isMyTurn(g) || mySealAsk(g) !== null || myConsentAsk(g) !== null;
+
+// Сосед, который отвечает сам, — не бот и не «Смежник».
+export const isHuman = ({ game, styles }: Party, seat: number): boolean =>
+  seat < game.players && seat !== ME && !styles[seat - 1];
+
+// Ответ соседу. Просить печать можно всегда, а дать её или нет, решает сосед.
+export function answerNeighbour({ game, styles }: Party, answer: 'accept' | 'fee' | 'refuse'): Game {
+  const paid = answer !== 'fee' || paysFee(game, styles[myConsentAsk(game)!.from - 1]!);
+  return act(game, { kind: 'consent', answer: paid ? answer : 'noDeal' });
+}
 
 // Вопросы, для которых экрана ещё нет, решаются за человека; протокол об этом пишет.
 function answerForMe(ask: Ask): Move {
   switch (ask.kind) {
-    case 'consent':
-      return { kind: 'consent', answer: 'accept' };
     case 'risk':
       return { kind: 'risk', take: false };
     case 'auditSeal':
     case 'rollSeal':
       return { kind: 'seal', use: true };
+    case 'consent':
     case 'turn':
-      throw new Error('Ход человека никто за него не делает');
+      throw new Error('Это человек решает сам');
   }
 }
 

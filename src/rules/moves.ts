@@ -20,6 +20,8 @@ export function specialCost(g: Game, kind: Special): number {
   return kind === 'folder' ? 0 : kind === 'raid' ? raidActions : kind === 'door' ? safeActions : 1;
 }
 
+export const VETOED = 'вето суда';
+
 // Каждое особое действие — раз за ход, даже когда их число не ограничено (У-02):
 // иначе приписка, которая ничего не стоит, не кончалась бы. Переселений — сколько
 // примут соседи.
@@ -34,10 +36,10 @@ export function whyNotSpecial(g: Game, turn: Turn, kind: Special): string | null
     case 'raid':
       if (isEvent(g, 'quiet')) return 'в этом квартале ни выездов, ни сборов';
       // Самовывоз — тоже сбор: вето на собрания закрывает и его.
-      return isVetoed(g, turn.seat, kind === 'raid' ? 'meeting' : kind) ? 'вето суда' : null;
+      return isVetoed(g, turn.seat, kind === 'raid' ? 'meeting' : kind) ? VETOED : null;
     case 'move':
       if (turn.refused) return 'сосед уже отказал в этом ходу';
-      return isVetoed(g, turn.seat, 'move') ? 'вето суда' : null;
+      return isVetoed(g, turn.seat, 'move') ? VETOED : null;
     case 'folder':
     case 'door':
     case 'complaint':
@@ -144,7 +146,7 @@ export function whyNot(g: Game, move: Move): string | null {
     case 'auditSeal':
       return move.kind === 'seal' && typeof move.use === 'boolean' ? null : 'сначала ответ о печати';
     case 'consent':
-      if (move.kind !== 'consent' || !['accept', 'fee', 'refuse'].includes(move.answer)) return 'сначала ответ соседу';
+      if (move.kind !== 'consent' || !['accept', 'fee', 'refuse', 'noDeal'].includes(move.answer)) return 'сначала ответ соседу';
       return move.answer === 'fee' && district(g, ask.from).seals < 1 ? 'у соседа нет печати' : null;
   }
 }
@@ -219,7 +221,7 @@ export function legalMoves(g: Game): Move[] {
     case 'consent': {
       const out: Move[] = [{ kind: 'consent', answer: 'accept' }];
       if (district(g, ask.from).seals > 0) out.push({ kind: 'consent', answer: 'fee' });
-      out.push({ kind: 'consent', answer: 'refuse' });
+      out.push({ kind: 'consent', answer: 'refuse' }, { kind: 'consent', answer: 'noDeal' });
       return out;
     }
   }

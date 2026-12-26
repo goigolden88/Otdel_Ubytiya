@@ -1,7 +1,9 @@
 // Общее для тестов партии: разложить стол руками и подобрать нужный случай.
 import assert from 'node:assert/strict';
+import type { BotStyle } from '../src/data/bots.ts';
 import type { Habit } from '../src/data/habits.ts';
 import type { Players } from '../src/data/tables.ts';
+import { myConsentAsk, playToMe } from '../src/party.ts';
 import { act, newGame, type Setup } from '../src/rules/game.ts';
 import type { Case, Game, Move } from '../src/rules/types.ts';
 
@@ -45,5 +47,12 @@ export function withDie(g: Game, move: Move, die: number, wanted: (after: Game) 
 export const play = (g: Game, ...moves: Move[]): Game => moves.reduce(act, g);
 export const END: Move = { kind: 'end' };
 
-export const allCases = (g: Game): Case[] => [...g.districts.flatMap((d) => [...d.open, ...d.residents]), ...g.zones.flat()];
+// До своего хода или конца партии; соседям человек не отказывает.
+export function playToTurn(game: Game, styles: readonly BotStyle[]): Game {
+  let g = playToMe(game, styles);
+  while (myConsentAsk(g)) g = playToMe(act(g, { kind: 'consent', answer: 'accept' }), styles);
+  return g;
+}
+
+export const allCases =(g: Game): Case[] => [...g.districts.flatMap((d) => [...d.open, ...d.residents]), ...g.zones.flat()];
 export const added = (before: Game, after: Game) => after.log.slice(before.log.length);

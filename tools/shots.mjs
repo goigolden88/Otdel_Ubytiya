@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { launch, sleep } from './browser.mjs';
 import {
-  RISKS, ROOT, measure, nowOn, openGame, openRisk, playToReport, seeStep, serve, startParty, withSeed,
+  DEALS, RISKS, ROOT, endTurn, measure, nowOn, openGame, openRisk, playToReport, seeStep, serve, startParty, withSeed,
 } from './play.mjs';
 
 const DIR    = path.join(ROOT, 'shots');
@@ -97,6 +97,29 @@ async function risk(context, url, what, names) {
   await game.page.close();
 }
 
+// Договор: окно и поле после него.
+async function deal(context, url, what, name, after) {
+  const { seed, bots, move } = DEALS[what]();
+  const game = await openGame(context, withSeed(url, seed));
+  await startParty(game, bots);
+  if (move) {
+    await game.click(`#${move.kind}-${move.case}`);
+    await seeStep(game, move.kind);
+  } else {
+    await endTurn(game);
+    await game.click('#next');
+    await seeStep(game, 'consent');
+  }
+  await shootWindow(game, name);
+  if (after) {
+    await game.click(move ? `#to-${move.to}` : '#acceptIt');
+    await sleep(1200);
+    await shoot(game, after);
+  }
+  problems.push(...game.page.errors.map((e) => `консоль: ${e}`));
+  await game.page.close();
+}
+
 let server, browser;
 try {
   fs.rmSync(DIR, { recursive: true, force: true });
@@ -151,6 +174,11 @@ try {
     raidDone:      { stakes: 'risk-raid', outcome: 'risk-raid-done' },
     raidFailed:    { outcome: 'risk-raid-failed' },
   })) await risk(await browser.newContext(), server.url, what, names);
+
+  for (const [what, name, after] of [
+    ['move', 'deal-move', 'field-moved'], ['moveFee', 'deal-fee'], ['smezhnik', 'deal-smezhnik'],
+    ['send', 'deal-send', 'field-sent'], ['asked', 'deal-asked'],
+  ]) await deal(await browser.newContext(), server.url, what, name, after);
 
   if (problems.length) throw new Error(`снимки готовы, но:\n  ${problems.join('\n  ')}`);
   console.log('\n✓ Снимки — в shots/');

@@ -12,7 +12,7 @@ import { raidCases, specialCost, whyNot } from './moves.ts';
 import { below, createRandom, deck, DIE_FACES, next, rollDie, sample, shuffle } from './random.ts';
 import {
   caseValue, changeSeals, copyGame, district, findCase, gain, isEvent, isLast, isSmezhnik,
-  jubileeValue, note, putCase, raidValue, replaceCase, takeCase,
+  jubileeValue, moveValue, note, putCase, raidValue, replaceCase, takeCase,
 } from './state.ts';
 import type {
   Case, ClosedBy, ConsentAnswer, ConsequenceRule, CourtRule, DecidedBy, District, EventRule, Game,
@@ -253,8 +253,7 @@ function close(g: Game, seat: number, c: Case, by: ClosedBy): void {
   const { numbers } = g.rules;
   const d = district(g, seat);
   note(g, { kind: 'closed', seat, case: c, by });
-  gain(g, seat, by === 'move' ? Math.max(numbers.moveMinimum, caseValue(g, c) - numbers.moveCut)
-    : by === 'raid' ? raidValue(g, c) : caseValue(g, c), by);
+  gain(g, seat, by === 'move' ? moveValue(g, c) : by === 'raid' ? raidValue(g, c) : caseValue(g, c), by);
   // Переселённое дело не закрыто, а передано соседу: юбилей архива его не считает.
   if (by !== 'move') gain(g, seat, jubileeValue(g, c), 'jubilee');
   d.departed++;
@@ -358,7 +357,7 @@ function takeTurn(g: Game, seat: number, move: Move): void {
 
 function answerNeighbour(g: Game, seat: number, to: number, id: number, answer: ConsentAnswer): void {
   note(g, { kind: 'consent', seat: to, from: seat, case: id, answer });
-  if (answer === 'refuse') g.turn!.refused = true;
+  if (answer === 'refuse' || answer === 'noDeal') g.turn!.refused = true;
   else relocate(g, seat, to, id, answer === 'fee');
 }
 

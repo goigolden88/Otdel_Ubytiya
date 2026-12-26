@@ -8,23 +8,20 @@ import { act } from '../rules/game.ts';
 import { specialCost } from '../rules/moves.ts';
 import { district, findCase } from '../rules/state.ts';
 import type { Bet, Case, Game } from '../rules/types.ts';
-import { suitcase, THICKNESS } from './case.ts';
+import { suitcase } from './case.ts';
 import { button, el, fill } from './dom.ts';
 import { outcome, rollWords, stakes, toMove, total, type Outcome } from './outcome.ts';
-import { caseText, count, place, signed } from './words.ts';
+import { caseFacts, GUARD_MS, late, term, type Sheet } from './sheet.ts';
+import { count, place, signed } from './words.ts';
 
 const ROLL_MS = 900;
 const FACE_MS = 90;
 const LEAVE_MS = 350;                       // между делами самовывоза…
 const LEAVE_ALL_MS = 1800;                  // …но все вместе — не дольше
-// Кнопка следующего окна встаёт под палец: второе быстрое нажатие её не нажмёт.
-const GUARD_MS = 400;
 
 export interface RiskDoes {
   become(next: Game): void;                 // партия изменилась
   closed(result: Outcome | null): void;     // окно закрыто; null — бросать не стали
-  ask(close: () => void): void;             // окно закрывает и «Назад»
-  answered(): void;
   title(): void;
 }
 
@@ -68,9 +65,8 @@ const signsRow = (n: number): HTMLElement[] =>
   (n ? [el('span', 'small signs', 'подписи ', ...Array.from({ length: n }, () => el('b', 'plus', '+1')))] : []);
 
 const facts = (c: Case, amount: number): (HTMLElement | string)[] =>
-  [el('b', '', caseText(c).name), el('span', 'small', `№ ${c.id}, ${THICKNESS[c.thickness] ?? ''}`), ...signsRow(c.signs), el('b', 'worth', signed(amount))];
+  [...caseFacts(c), ...signsRow(c.signs), el('b', 'worth', signed(amount))];
 
-const term = (label: string, amount: number): HTMLElement => el('li', 'term', el('span', '', label), el('b', 'worth', signed(amount)));
 const list = (id: string, rows: readonly string[]): HTMLElement => {
   const node = el('ul', 'losses', ...rows.map((row) => el('li', '', row)));
   node.id = id;
@@ -85,56 +81,16 @@ function chance(id: string, label: string, value: string): HTMLElement {
 
 // ── Окно ──
 
-export function riskWindow(screen: HTMLElement, party: Party, does: RiskDoes): RiskWindow {
-  const sheet = el('div', 'sheet');
-  sheet.id = 'window';
-  sheet.setAttribute('role', 'dialog');
-  sheet.setAttribute('aria-modal', 'true');
-  sheet.setAttribute('aria-labelledby', 'windowTitle');
-  const shade = el('div', 'shade', sheet);
-
-  let held = false;                         // «Назад» сейчас закрывает окно, а не поле
-  let onBack: () => void = () => {};
+export function riskWindow(screen: HTMLElement, party: Party, sheet: Sheet, does: RiskDoes): RiskWindow {
+  const { show, hold } = sheet;
   let hurry: (() => void) | null = null;    // нажатие в любом месте ускоряет
   // Раньше кнопок окна: нажатие, открывшее шаг, не ускоряет его же.
-  shade.addEventListener('click', () => hurry?.(), true);
-
-  function hold(): void {
-    if (held) return;
-    held = true;
-    does.ask(() => { held = false; onBack(); });
-  }
-
-  function show(name: string, title: string, back: () => void, ...children: (Node | string)[]): void {
-    if (!shade.parentNode) {
-      for (const node of screen.children) node.setAttribute('inert', '');
-      screen.append(shade);
-    }
-    sheet.dataset.step = name;
-    onBack = back;
-    const heading = el('h2', '', title);
-    heading.id = 'windowTitle';
-    heading.tabIndex = -1;
-    fill(sheet, heading, ...children);
-    sheet.scrollTop = 0;
-    window.setTimeout(() => heading.focus({ preventScroll: true }));
-  }
+  sheet.shade.addEventListener('click', () => hurry?.(), true);
 
   function close(result: Outcome | null): void {
     hurry?.();
-    shade.remove();
-    for (const node of screen.children) node.removeAttribute('inert');
-    if (held) {
-      held = false;
-      does.answered();
-    }
+    sheet.close();
     does.closed(result);
-  }
-
-  function late(node: HTMLButtonElement): HTMLButtonElement {
-    node.disabled = true;
-    window.setTimeout(() => { node.disabled = false; }, GUARD_MS);
-    return node;
   }
 
   // ── Что на кону ──
@@ -275,7 +231,7 @@ export function riskWindow(screen: HTMLElement, party: Party, does: RiskDoes): R
     sum.id = 'windowTotal';
     const byOne = o.bet.for === 'raid';
     const rows = o.terms.map((t) => (byOne
-      ? el('li', 'term leaver', el('span', '', t.label), el('span', 'way'), suitcase(), el('b', 'worth', signed(t.amount)))
+      ? el('li', 'term leaver', el('span', '', t.label), ...(t.beast ? [el('span', 'way'), suitcase()] : []), el('b', 'worth', signed(t.amount)))
       : term(t.label, t.amount)));
     if (byOne && !calm()) oneByOne(rows, o, sum);
     const node = el('ul', 'terms', ...rows, el('li', 'term total', el('span', '', 'Итого'), sum));
