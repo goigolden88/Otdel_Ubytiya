@@ -79,9 +79,6 @@ h3 { margin: 0; font-size: 1rem; }
 button:disabled { cursor: default; }
 .gain { color: var(--stamp); font-weight: 700; }
 
-.field { max-width: 46rem; padding: 0.5rem 0.75rem 0; gap: 0.5rem; }
-.leave { align-self: flex-start; }
-.field-body { display: flex; flex-direction: column; gap: 0.75rem; }
 .head, .bar { position: sticky; z-index: 1; background: var(--sheet); }
 .head {
   top: 0;
