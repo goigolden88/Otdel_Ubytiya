@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { launch, sleep } from './browser.mjs';
 import {
-  DEALS, RISKS, ROOT, endTurn, measure, nowOn, openGame, openRisk, playToReport, seeStep, serve, startParty, withSeed,
+  DEALS, RISKS, ROOT, endTurn, hurryOn, measure, nowOn, openGame, openRisk, playToReport, seeStep, serve, startParty, withSeed,
 } from './play.mjs';
 
 const DIR    = path.join(ROOT, 'shots');
@@ -107,7 +107,7 @@ async function deal(context, url, what, name, after) {
     await seeStep(game, move.kind);
   } else {
     await endTurn(game);
-    await game.click('#next');
+    await hurryOn(game);
     await seeStep(game, 'consent');
   }
   await shootWindow(game, name);
