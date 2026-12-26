@@ -71,7 +71,7 @@ export function board(does: BoardDoes): Board {
       ...l.zones.map((spot, z) => zoneNode(g, z, spot, chosen)),
       ...l.districts.map((spot, seat) => (seat === ME ? ownNode(g, spot, chosen, beast) : rivalNode(g, seat, spot, chosen, beast))),
       ...pawns(g, l));
-    tighten(live);
+    tighten(node);
   }
 
   // Выбран зверь — видно, к кому из соседей его можно поселить: дорога светится.
@@ -174,7 +174,7 @@ export function board(does: BoardDoes): Board {
       hit(`place-d${seat}`, 0, 0, RIVAL.width, RIVAL.height, `Участок ${place(seat, g.players)}, ${chief(seat, g.players)}: баллы ${count(d.points)}, открытых дел ${d.open.length}`, () => does.pick(id, null)),
       ...shown.map((one, i) => piece(g, one, 18 + i * step, 102, 0.72, id, chosen)),
       ...(more ? [moreTag(18 + shown.length * step, 90, more)] : []),
-      ...(good ? [tag(54, 57, 'примут')] : []));
+      ...(good ? [tag(54, 57, 'примут', Math.max(1, 1 / spot.scale))] : []));
     node.setAttribute('class', seatClass(seat, automat));
     return node;
   }
@@ -229,8 +229,8 @@ const round = (x: number, y: number, w: number, h: number, r: number): string =>
 const huts = (residents: number, spots: readonly [number, number][], scale: number): SVGGElement[] =>
   (scale > 1.4 ? spots.slice(0, residents) : []).map(([x, y]) => at(x, y, 0.9, hut()));
 
-const tag = (x: number, y: number, words: string): SVGGElement => at(x, y, 1, group('tag',
-  svg('path', { class: 'tag-fill', d: round(-27, -9.6, 54, 19, 9) }), text('label strong', 0, 4.6, 13.6, words, 'middle')));
+const tag = (x: number, y: number, words: string, scale: number): SVGGElement => at(x, y, scale, group('tag',
+  svg('path', { class: 'tag-fill', d: round(-27, -9.6, 54, 19, 9) }), fit('label strong', 0, 4.6, LABEL, words, 50, 'middle')));
 
 const moreTag = (x: number, y: number, more: number): SVGGElement => at(x, y, 1, ...strokes([['manila', 'M-14 12V-9H-5L-3 -12H14V12Z']]), text('label strong', 0, 6, 16, `+${more}`, 'middle'));
 
@@ -311,7 +311,7 @@ function frame(l: Layout): SVGGElement {
     }
     if (i % 5 === 0) {
       const p = point(i * step);
-      numbers.push(text('label track-number', p.x, p.y + 4.6, l.wide ? 14 : LABEL, String(i), 'middle'));
+      numbers.push(fit('label track-number', p.x, p.y + 4.6, l.wide ? 14 : LABEL, String(i), m - 1, 'middle'));
     }
   }
   return group('frame',
@@ -330,7 +330,8 @@ function pawns(g: Game, l: Layout): SVGGElement[] {
   }
   return [...cells].flatMap(([cell, seats]) => seats.map((seat, i) => {
     const p = point(cell * step + (i - (seats.length - 1) / 2) * 11.5 * size);
-    const node = at(p.x, p.y, size, ...(district(g, seat).points >= LAPS ? [svg('path', { class: 'lap', d: oval(0, 0, 9) })] : []), pawn(seat));
+    const rim = 9.4 * size, within = (v: number, to: number): number => Math.min(to - rim, Math.max(rim, v));   // за край не выглядывает
+    const node = at(within(p.x, l.width), within(p.y, l.height), size, ...(district(g, seat).points >= LAPS ? [svg('path', { class: 'lap', d: oval(0, 0, 9) })] : []), pawn(seat));
     node.append(svg('title', {}, `${chief(seat, g.players)}: ${count(district(g, seat).points)}`));
     return node;
   }));
