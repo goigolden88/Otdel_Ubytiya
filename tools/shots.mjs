@@ -38,6 +38,37 @@ async function shoot(game, name) {
   console.log(`✓ ${name}`);
 }
 
+// Подсказка — как она видна в окне телефона, а не на странице целиком; замер — на всех ширинах.
+async function shootHint(game, name) {
+  await game.see('.hinted');
+  for (const [width, height, mobile] of [...WIDTHS, ...SHOTS, [320, 640, true], [390, 844, true]]) {
+    await game.page.resize(width, height, mobile);
+    await game.page.evaluate(() => document.getElementById('hint').scrollIntoView({ block: 'center' }));
+    await fits(game, name, width);
+    if (mobile && (width === 320 || width === 390)) await game.page.screenshot(path.join(DIR, `${name}-${width}.png`));
+  }
+  console.log(`✓ ${name}`);
+}
+
+// Первая партия: подсказки по очереди. И «Правила» — свёрнутые и раскрытые.
+async function firstParty(context, url) {
+  const game = await openGame(context, withSeed(url, SEED));
+  await game.click('#rules');
+  await shoot(game, 'rules');
+  for (const id of ['actions', 'die', 'paths', 'end']) await game.click(`#rules-${id} summary`);
+  await shoot(game, 'rules-open');
+  await game.click('#back');
+  await startParty(game, 3);
+  await shootHint(game, 'hint-first');
+  await game.click('#mine h2');
+  for (const name of ['hint-sign', 'hint-zone']) {
+    await game.click(`#${(await nowOn(game)).toSign}`);
+    await shootHint(game, name);
+  }
+  problems.push(...game.page.errors.map((e) => `консоль: ${e}`));
+  await game.page.close();
+}
+
 // Поле посреди партии: свой ход третьего квартала, подписи — до первого убывшего.
 async function field(game, bots) {
   await game.click('#newGame');
@@ -260,6 +291,8 @@ try {
   }
 
   problems.push(...game.page.errors.map((e) => `консоль: ${e}`));
+
+  await firstParty(await browser.newContext(), server.url);
 
   for (const [what, names] of Object.entries({
     forceDone:     { stakes: 'risk-force', outcome: 'risk-force-done' },

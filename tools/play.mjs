@@ -418,15 +418,21 @@ export function measure() {
   const out  = [];
   const root = document.documentElement;
   if (root.scrollWidth > root.clientWidth) out.push(`прокрутка вбок на ${root.scrollWidth - root.clientWidth} px`);
-  for (const el of document.querySelectorAll('button, p, h1, h2, h3, li, .cell, .chips, .chip, .case-row, .gone, .fact, .side, .place-name, .button-note, .verdict, .term span, .articles span, .articles b')) {
+  for (const el of document.querySelectorAll('button, p, h1, h2, h3, li, summary, th, td, .hint, .cell, .chips, .chip, .case-row, .gone, .fact, .side, .place-name, .button-note, .verdict, .term span, .articles span, .articles b')) {
     if (el.getClientRects().length === 0) continue;
     const box  = el.getBoundingClientRect();
     const name = `«${el.innerText.trim().slice(0, 40) || el.id}»`;
     if (box.left < 0 || box.right > innerWidth) out.push(`${name} за краем окна`);
     if (el.scrollWidth > el.clientWidth + 1) out.push(`${name} шире своего места`);
-    if (el.tagName === 'BUTTON' && box.height < 44) out.push(`${name} ниже 44 px`);
+    if ((el.tagName === 'BUTTON' || el.tagName === 'SUMMARY') && box.height < 44) out.push(`${name} ниже 44 px`);
     const card = el.closest('.case, .gone, .neighbour, .arrival, .offer, .check, .papers, .places > li')?.getBoundingClientRect();
     if (card && (box.right > card.right + 1 || box.bottom > card.bottom + 1)) out.push(`${name} вылезла из своей карточки`);
+  }
+  // Подсказка не заслоняет то, о чём говорит.
+  const hint = document.getElementById('hint')?.getBoundingClientRect();
+  const aim = document.querySelector('.hinted')?.getBoundingClientRect();
+  if (hint && aim && hint.left < aim.right && aim.left < hint.right && hint.top < aim.bottom && aim.top < hint.bottom) {
+    out.push('подсказка заслоняет то, о чём говорит');
   }
   // Окно поверх поля прокручивается вниз, но не вбок, и не выше экрана.
   const sheet = document.getElementById('window');

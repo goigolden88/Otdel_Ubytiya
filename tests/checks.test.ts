@@ -19,7 +19,7 @@ import { installDom, show } from './dom.ts';
 import { added, END, lay, play, playToTurn, reply, withDie } from './table.ts';
 
 installDom();
-const NOTHING: FieldDoes = { moved() {}, title() {}, protocol() {}, report() {}, ask() {}, answered() {} };
+const NOTHING: FieldDoes = { moved() {}, title() {}, protocol() {}, rules() {}, report() {}, ask() {}, answered() {} };
 const STYLES: BotStyle[] = ['paper', 'paper'];
 const REPORT: Move = { kind: 'folder' };
 const HIDE: Move = { kind: 'door', folder: true };

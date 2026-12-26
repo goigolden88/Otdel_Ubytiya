@@ -6,6 +6,7 @@ import { COURT } from '../data/court.ts';
 import { HABITS } from '../data/habits.ts';
 import { RISK_TEXTS } from '../data/risk.ts';
 import { TABLES } from '../data/tables.ts';
+import type { Hints } from '../hints.ts';
 import {
   cardWaits, ME, isMyTurn, myAuditAsk, myRiskAsk, mySafeAsk, mySealAsk, openQuarter, playOn, playToMe, waitsForMe,
   type Party,
@@ -21,6 +22,7 @@ import { checkWindow } from './check.ts';
 import { DEAL_TEXTS, dealWindow, type Deal, type Done } from './deal.ts';
 import { button, el, fill } from './dom.ts';
 import { eventWindow } from './event.ts';
+import { hintGuide } from './hints.ts';
 import { toMove, total, type Outcome } from './outcome.ts';
 import { papers, type Papers } from './papers.ts';
 import { arrivals, blockRows, protocol, recent } from './protocol.ts';
@@ -42,19 +44,26 @@ export interface FieldDoes {
   moved(): void;                            // партия изменилась — пора записать
   title(): void;
   protocol(): void;
+  rules(): void;
   report(): void;
   ask(close: () => void): void;             // открылся вопрос; close — его закрыл «Назад»
   answered(): void;                         // вопрос закрыло нажатие на поле
 }
 
-export function gameScreen(party: Party, does: FieldDoes): HTMLElement {
+// hints — память о подсказках; нет её — поле без них.
+export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = null): HTMLElement {
   const body = el('div', 'field-body');
   const line = el('p', 'turn-line');        // не пересоздаётся: замену читалка не объявит
   line.id = 'turnLine';
   line.setAttribute('role', 'status');
   const buttons = el('div', 'bar-buttons');
+  const barHint = el('div', 'hint-slot');
+  const rules = button('rules', 'Правила', 'plain', does.rules);
   const screen = el('section', 'screen field',
-    button('leave', 'На титул', 'plain leave', does.title), body, el('div', 'bar', line, buttons));
+    button('leave', 'На титул', 'plain leave', does.title), body,
+    el('div', 'bar', barHint, el('div', 'turn-row', line, rules), buttons));
+  const guide = hintGuide(screen, hints);
+  let placed = false;                       // поле уже стояло: дальше к подсказке можно прокрутить
   let laid = workplaces(party.game, ME);    // раскладка на начало хода: свои дела и зоны
   const gone = new Map<number, Gone>();     // закрытые в этом ходу
   let last: Last | null = null;
@@ -65,7 +74,7 @@ export function gameScreen(party: Party, does: FieldDoes): HTMLElement {
   let trace: Traces = traces(party.game);   // что на поле изменила карта квартала
   let reading = false;                      // карту перечитывают: боты ждут
   let timer = 0;                            // пауза перед ходом бота
-  const sheet = sheetWindow(screen, does);
+  const sheet = sheetWindow(screen, does, guide.inWindow);
   const event = eventWindow(party, sheet, { closed: cardClosed, title: does.title });
   const risk = riskWindow(screen, party, sheet, { become, closed: riskClosed, decided: riskDecided, title: does.title });
   const deal = dealWindow(party, sheet, { become, closed: dealClosed, title: does.title, replied: (words) => { arrive(words); wait(); } });
@@ -182,6 +191,7 @@ export function gameScreen(party: Party, does: FieldDoes): HTMLElement {
     become(openQuarter(act(party.game, { kind: 'end' }), party.styles));
     arrive();                               // вдвоём свой ход бывает и два раза подряд
     window.scrollTo(0, 0);                  // вести от соседей — наверху
+    guide.point(true);                      // …а подсказка, если есть, — на виду
     wait();
   }
 
@@ -416,7 +426,8 @@ export function gameScreen(party: Party, does: FieldDoes): HTMLElement {
       el('ul', 'bans', ...me.bans.map((h) => el('li', '', el('b', '', `× ${HABITS[h].short}`), ` — ${HABITS[h].full}`,
         ...(h === added ? [' ', el('span', 'chip mark', 'новый запрет')] : [])))),
       ...changed(ME), ...vetoes(g, ME),
-      cases(g, 0), ...placeRisks(g, 0), ...paperButtons(g), ...myPapers(g, trail), ...safeOpened(trail, ME), ...settled(g, ME),
+      cases(g, 0), ...guide.at('cases-0'), ...placeRisks(g, 0), ...guide.at('risks-0'), ...paperButtons(g), ...guide.at('papers'),
+      ...myPapers(g, trail), ...safeOpened(trail, ME), ...settled(g, ME),
       el('p', 'small', `Договоров: ${me.contracts}, в годовой отчёт ${signed(forContracts(g, ME))}${me.streak ? `. Вымпелов подряд: ${me.streak}` : ''}`));
     part.id = 'mine';
     return part;
@@ -428,7 +439,7 @@ export function gameScreen(party: Party, does: FieldDoes): HTMLElement {
       el('h2', '', 'Нейтральные зоны'),
       el('p', 'small', 'Здесь «лишние» все; подписать может любой участок.'),
       el('div', 'zones', ...g.zones.map((_, z) => el('div', 'zone', el('h3', '', TABLES[g.players].zones[z]!),
-        ...emptied(z), cases(g, z + 1), ...placeRisks(g, z + 1)))));
+        ...emptied(z), cases(g, z + 1), ...guide.at(`cases-${z + 1}`), ...placeRisks(g, z + 1), ...guide.at(`risks-${z + 1}`)))));
     part.id = 'zones';
     return part;
   }
@@ -441,7 +452,7 @@ export function gameScreen(party: Party, does: FieldDoes): HTMLElement {
       ['Договоры', d.contracts], ['За договоры в отчёт', forContracts(g, seat)], ['Папки в отчёте', d.folders], ['Дверь закрывали', doors],
       ...(folders === null ? [] : [['В сейфе', folders] as [string, number]]),
     ];
-    return el('li', g.turn?.seat === seat ? 'neighbour moving' : 'neighbour',
+    const node = el('li', g.turn?.seat === seat ? 'neighbour moving' : 'neighbour',
       el('p', '', el('b', '', chief(seat, g.players)), ...(automat ? [] : [` — ${place(seat, g.players)}`]),
         ...(at ? [' ', el('span', 'side', at)] : [])),
       el('p', '', 'Запреты: ', el('b', '', d.bans.map((h) => HABITS[h].short).join(', '))),
@@ -450,16 +461,20 @@ export function gameScreen(party: Party, does: FieldDoes): HTMLElement {
         : el('p', 'facts', ...facts.map(([label, n]) => el('span', 'fact', `${label} `, el('b', '', count(n)),
           ...(label === 'Печати' && seals ? [' ', el('b', 'gain', signed(seals))] : [])))),
       ...safeOpened(trail, seat), ...settled(g, seat));
+    node.id = `neighbour-${seat}`;
+    return node;
   }
 
   function rivals(g: Game, trail: Papers): HTMLElement {
     const list = el('ul', 'neighbours', ...g.districts.slice(1).map((_, i) => neighbour(g, i + 1, trail)));
     list.id = 'neighbours';
-    return el('section', 'part', el('h2', '', 'Соседи'), list);
+    return el('section', 'part', el('h2', '', 'Соседи'), ...guide.at('rivals'), list);
   }
 
   function bar(g: Game): void {
     fill(buttons);
+    fill(barHint, ...guide.at('bar'));
+    rules.hidden = asking;                  // посреди вопроса о конце хода уходить некуда
     if (asking) {
       line.textContent = `Осталось действий: ${g.turn!.actions}. Закончить?`;
       buttons.append(button('endAnyway', 'Закончить', 'plain', () => endTurn(true)),
@@ -496,12 +511,17 @@ export function gameScreen(party: Party, does: FieldDoes): HTMLElement {
     const focused = screen.contains(document.activeElement) ? document.activeElement!.id : '';
     trace = traces(g);
     const trail = papers(g);
+    // Подсказки поля — только в свой ход, когда поверх ничего не ждёт.
+    guide.frame(!asking && isMyTurn(g) && !cardWaits(party) ? g : null);
     fill(body, head(g), ...quarterRow(g), ...news(g), ...arrived(g), mine(g, trail), zones(g), rivals(g, trail));
     bar(g);
     if (focused) document.getElementById(focused)?.focus({ preventScroll: true });
+    // Вернулись на поле — оно стоит там же, где было: к подсказке не тянем.
+    guide.point(placed);
   }
 
   render();
+  placed = true;
   resume();
   wait();
   return screen;

@@ -200,6 +200,7 @@ export function riskWindow(screen: HTMLElement, party: Party, sheet: Sheet, does
       el('p', '', 'Доплатите — удастся: ', el('b', 'gain', signed(sum)), '. Нет — сорвётся:'),
       list('windowLosses', losses),
       el('div', 'bar',
+        ...sheet.hint('seal'),
         el('p', 'small', `Стоит печатей — ${cost}, у вас — ${district(g, ME).seals}`),
         el('div', 'bar-buttons', late(button('skipSeal', 'Не доплачивать', 'plain', answer(false))),
           late(button('paySeal', 'Доплатить', 'main', answer(true))))));

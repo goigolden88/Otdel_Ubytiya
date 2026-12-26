@@ -838,6 +838,112 @@ async function quarters(browser, address) {
   });
 }
 
+// ---------- Подсказки первой партии и «Правила» ----------
+
+const hintNow = () => game.page.evaluate(() => document.getElementById('hint')?.dataset.hint ?? null);
+const scrolled = () => game.page.evaluate(() => Math.round(window.scrollY));
+
+// Следит за подсказками в странице: какие закрывали и не показали ли закрытую снова.
+function watchHints() {
+  window.hintsClosed = [];
+  window.hintsAgain = [];
+  const now = () => document.getElementById('hint')?.dataset.hint;
+  addEventListener('click', () => { if (now()) window.hintsClosed.push(now()); }, true);
+  new MutationObserver(() => {
+    if (window.hintsClosed.includes(now())) window.hintsAgain.push(now());
+  }).observe(document, { childList: true, subtree: true });
+}
+
+async function readRules(where) {
+  await game.see('#rules-goal');
+  same((await game.all('details.rules-part[open]')).length, 0, `${where}: раскрытых частей`);
+  await says('#rules-goal', 'Побеждает лучший годовой отчёт');
+  await says('#rules-turn', 'одно за ход');
+  await fits(`«Правила», ${where}`);
+  for (const id of ['actions', 'die', 'paths', 'end']) await game.click(`#rules-${id} summary`);
+  same((await game.all('#rules-actions tbody tr')).length, 8, 'действий в таблице');
+  await says('#rules-paths', '0, 3, 5, 7, дальше по 8');
+  await fits(`«Правила» раскрытые, ${where}`);
+}
+
+async function hints(browser, address) {
+  const context = await browser.newContext(), url = withSeed(address, SEED);
+  game = await openGame(context, url, { setup: watchHints });
+
+  await step('«Правила» с титула и назад', async () => {
+    await game.click('#rules');
+    await readRules('с титула');
+    check(!(await game.has('#hintsBack')), 'возвращать ещё нечего');
+    await game.click('#back');
+    await game.see('#newGame');
+  });
+  await step('первая партия: подсказка на своём месте, уходит с любым нажатием и не возвращается', async () => {
+    await startParty(1);
+    await game.page.waitFor('дело подсвечено', () => document.querySelector('.case')?.closest('#mine')
+      && document.querySelector('.hinted') !== null);
+    same(await hintNow(), 'extra', 'первая подсказка');
+    check(await game.has('#hintsOff'), 'в первой подсказке нет «Без подсказок»');
+    await fits('поле с первой подсказкой');
+    await game.click('#mine h2');
+    same(await hintNow(), null, 'подсказка после нажатия');
+    check(!(await game.has('.hinted')), 'подсветка осталась');
+    await game.click(`#${(await nowOn(game)).toSign}`);
+    same(await hintNow(), 'sign', 'вторая подсказка');
+    check(!(await game.has('#hintsOff')), '«Без подсказок» не только в первой');
+    await fits('поле со второй подсказкой');
+  });
+  await step('«Правила» из партии — и назад на то же место', async () => {
+    await game.page.resize(390, 844, true);
+    await game.page.evaluate(() => window.scrollTo(0, 300));
+    const before = await fieldText(), at = await scrolled();
+    check(at > 0, 'поле не прокрутилось');
+    await game.click('#rules');
+    await readRules('из партии');
+    await game.click('#back');
+    await game.see('#mine');
+    same(await scrolled(), at, 'поле на том же месте');
+    same(await fieldText(), before, 'поле после «Правил»');
+    await game.click('#rules');
+    await game.see('#rules-goal');
+    await goBack();
+    await game.see('#mine');
+  });
+  await step('первая партия — до отчёта: каждая подсказка один раз', async () => {
+    await playToReport(game);
+    const seen = await game.page.evaluate(() => ({ closed: [...new Set(window.hintsClosed)], again: window.hintsAgain }));
+    same(seen.again.join(), '', 'подсказки, показанные снова');
+    for (const id of ['extra', 'sign', 'zone', 'special', 'folders']) check(seen.closed.includes(id), `не было подсказки ${id}: ${seen.closed}`);
+    check(seen.closed.length <= 10, `подсказок больше десяти: ${seen.closed}`);
+  });
+  await step('вторая партия — без подсказок, в том числе после закрытия игры', async () => {
+    await game.click('#again');
+    await game.see('#mine');
+    await readCard(game);
+    same(await hintNow(), null, 'подсказка во второй партии');
+    await playToReport(game, async () => { same(await hintNow(), null, 'подсказка во второй партии'); });
+    await game.page.close();
+    game = await openGame(context, url);
+    await startParty(2);
+    same(await hintNow(), null, 'подсказка после нового запуска');
+  });
+  await step('вернуть подсказки в «Правилах»; «Без подсказок» отключает их сразу', async () => {
+    await game.click('#rules');
+    await game.click('#hintsBack');
+    await says('.rules', 'Подсказки вернулись');
+    await game.click('#back');
+    await game.see('#mine');
+    same(await hintNow(), 'extra', 'подсказка после возврата');
+    await game.click('#hintsOff');
+    same(await hintNow(), null, 'после «Без подсказок»');
+    await game.click(`#${(await nowOn(game)).toSign}`);
+    same(await hintNow(), null, 'после подписи');
+    await game.click('#rules');
+    check(await game.has('#hintsBack'), 'отключённые подсказки не вернуть');
+  });
+  await game.page.close();
+  game = null;
+}
+
 // ---------- Закрыть и продолжить ----------
 
 const titleButtons = () => game.page.evaluate(() => [...document.querySelectorAll('.actions button')].map((b) => b.id).join());
@@ -859,7 +965,7 @@ async function closing(browser, address) {
 
   await step('партия без закрытий — для сравнения', async () => {
     game = await openGame(await browser.newContext(), url);
-    same(await titleButtons(), 'newGame', 'кнопки титула без начатой партии');
+    same(await titleButtons(), 'newGame,rules', 'кнопки титула без начатой партии');
     await startParty(2);
     await playToReport(game);
     expected = await game.text('#places');
@@ -874,7 +980,7 @@ async function closing(browser, address) {
     await game.click(`#${(await nowOn(game)).toSign}`);
     const before = await fieldText(), note = `Квартал 3 из 7, баллов ${await game.text('#points')}`;
     await reopen();
-    same(await titleButtons(), 'resume,newGame', 'кнопки титула');
+    same(await titleButtons(), 'resume,newGame,rules', 'кнопки титула');
     same(await game.text('.button-note'), note, 'подпись под «Продолжить»');
     await fits('титул с начатой партией');
     await game.click('#resume');
@@ -924,7 +1030,7 @@ async function closing(browser, address) {
     await playToReport(game);
     same(await game.text('#places'), expected, 'отчёт партии с закрытиями');
     await reopen();
-    same(await titleButtons(), 'newGame', 'кнопки титула после отчёта');
+    same(await titleButtons(), 'newGame,rules', 'кнопки титула после отчёта');
   });
   await step('новая партия вместо начатой', async () => {
     await startParty(1);
@@ -941,7 +1047,7 @@ async function closing(browser, address) {
     for (const record of ['{"kind":1,"val', '{"kind":1,"value":{"game":{"players":4}}}', '{"kind":99,"value":{}}']) {
       await game.page.evaluate((text) => localStorage.setItem('ou_game', text), record);
       await reopen();
-      same(await titleButtons(), 'newGame', `кнопки титула при записи ${record}`);
+      same(await titleButtons(), 'newGame,rules', `кнопки титула при записи ${record}`);
     }
     await startParty(1);
   });
@@ -951,8 +1057,9 @@ async function closing(browser, address) {
       setup: () => Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('нет доступа', 'SecurityError'); } }),
     });
     check(await game.page.evaluate(() => { try { return !localStorage; } catch { return true; } }), 'хранилище открыто');
-    same(await titleButtons(), 'newGame', 'кнопки титула');
+    same(await titleButtons(), 'newGame,rules', 'кнопки титула');
     await startParty(1);
+    same(await hintNow(), 'extra', 'подсказка без хранилища');
     await playToReport(game, async ({ quarter }) => !quarter.startsWith('2'));
     await game.click('#leave');
     await game.click('#resume');              // пока страница открыта, партия цела
@@ -981,6 +1088,7 @@ async function run(browser, url) {
     if (name === 'сайт') await deals(browser, address);
     if (name === 'сайт') await papers(browser, address);
     if (name === 'сайт') await quarters(browser, address);
+    await hints(browser, address);
     await closing(browser, address);
   }
 }

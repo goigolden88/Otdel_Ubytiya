@@ -19,9 +19,10 @@ export interface Sheet {
   show(step: string, title: string, back: () => void, ...children: (Node | string)[]): void;
   hold(): void;                             // «Назад» закрывает окно, а не поле
   close(): void;
+  hint(id: 'seal' | 'consent'): HTMLElement[]; // подсказка первой партии, в панели окна
 }
 
-export function sheetWindow(screen: HTMLElement, does: SheetDoes): Sheet {
+export function sheetWindow(screen: HTMLElement, does: SheetDoes, hint: Sheet['hint']): Sheet {
   const sheet = el('div', 'sheet');
   sheet.id = 'window';
   sheet.setAttribute('role', 'dialog');
@@ -34,6 +35,7 @@ export function sheetWindow(screen: HTMLElement, does: SheetDoes): Sheet {
 
   return {
     shade,
+    hint,
     hold() {
       if (held) return;
       held = true;
