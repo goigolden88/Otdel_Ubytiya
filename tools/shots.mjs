@@ -3,7 +3,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { launch, sleep } from './browser.mjs';
-import { ROOT, measure, nowOn, openGame, playToReport, serve, withSeed } from './play.mjs';
+import {
+  RISKS, ROOT, measure, nowOn, openGame, openRisk, playToReport, seeStep, serve, startParty, withSeed,
+} from './play.mjs';
 
 const DIR    = path.join(ROOT, 'shots');
 const SHOTS  = [[360, 740, true], [390, 844, true], [1280, 800, false]];
@@ -51,6 +53,50 @@ async function field(game, bots) {
   await shoot(game, `field-${bots + 1}`);
 }
 
+// Окно поверх поля: на снимке — целиком, даже если на телефоне оно прокручивается.
+async function shootWindow(game, name) {
+  await game.page.evaluate(() => document.fonts.ready.then(() => null));
+  await sleep(600);                         // чемоданы доехали, кнопки ожили
+  for (const [width, height, mobile] of [...WIDTHS, ...SHOTS]) {
+    await game.page.resize(width, height, mobile);
+    await fits(game, name, width);
+  }
+  for (const [width, height, mobile] of SHOTS) {
+    await game.page.resize(width, height, mobile);
+    const all = await game.page.evaluate(() => document.getElementById('window').scrollHeight + 40);
+    await game.page.resize(width, Math.max(height, all), mobile);
+    await game.page.screenshot(path.join(DIR, `${name}-${width}.png`));
+  }
+  await game.page.resize(390, 844, true);
+  console.log(`✓ ${name}`);
+}
+
+// Рискованный ход: окно до броска, вопрос о печати (если есть) и итог.
+async function risk(context, url, what, names) {
+  const { seed, bots, move } = RISKS[what]();
+  const game = await openGame(context, withSeed(url, seed));
+  await startParty(game, bots);
+  await openRisk(game, move);
+  if (names.stakes) await shootWindow(game, names.stakes);
+  await game.click('#throw');
+  if (names.seal) {
+    await seeStep(game, 'seal');
+    await shootWindow(game, names.seal);
+  }
+  if (names.outcome) {
+    await seeStep(game, 'outcome');
+    await game.page.waitFor('дела ушли', () => document.querySelector('.leaver.waiting') === null);
+    await shootWindow(game, names.outcome);
+  }
+  if (names.after) {
+    await game.click('#closeWindow');
+    await sleep(1200);
+    await shoot(game, names.after);
+  }
+  problems.push(...game.page.errors.map((e) => `консоль: ${e}`));
+  await game.page.close();
+}
+
 let server, browser;
 try {
   fs.rmSync(DIR, { recursive: true, force: true });
@@ -94,6 +140,18 @@ try {
   }
 
   problems.push(...game.page.errors.map((e) => `консоль: ${e}`));
+
+  for (const [what, names] of Object.entries({
+    forceDone:     { stakes: 'risk-force', outcome: 'risk-force-done' },
+    seal:          { seal: 'risk-seal' },
+    court:         { outcome: 'risk-court', after: 'field-veto' },
+    lost:          { outcome: 'risk-lost' },
+    meetingDone:   { stakes: 'risk-meeting', outcome: 'risk-meeting-done' },
+    meetingFailed: { outcome: 'risk-consequence' },
+    raidDone:      { stakes: 'risk-raid', outcome: 'risk-raid-done' },
+    raidFailed:    { outcome: 'risk-raid-failed' },
+  })) await risk(await browser.newContext(), server.url, what, names);
+
   if (problems.length) throw new Error(`снимки готовы, но:\n  ${problems.join('\n  ')}`);
   console.log('\n✓ Снимки — в shots/');
 } catch (e) {

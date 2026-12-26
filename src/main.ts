@@ -54,13 +54,19 @@ function finish(): void {
 const back = (): void => history.back();
 const toTitle = (): void => history.go(-depth());
 
+// Закрытый вопрос уходит из истории не сразу. Открылся следующий — его запись ждёт этого.
+let leaving = false;
+const pushQuestion = (): void => history.pushState({ screen: drawn, depth: depth() + 1, question: true }, '');
+
 const question = {
   ask(close: () => void): void {
     closeQuestion = close;
-    history.pushState({ screen: drawn, depth: depth() + 1, question: true }, '');
+    if (!leaving) pushQuestion();
   },
   answered(): void {
     closeQuestion = null;
+    if (leaving) return;                    // записи этого вопроса ещё нет
+    leaving = true;
     history.back();
   },
 };
@@ -122,10 +128,17 @@ function skipEmpty(): boolean {
 
 history.scrollRestoration = 'manual';
 window.addEventListener('popstate', () => {
+  const left = leaving;
+  leaving = false;
   if (skipEmpty()) return;
   const screen = current();
   if (screen !== drawn) return draw(screen, screen === 'game' ? fieldScroll : 0);
-  // Экран тот же — «Назад» закрыл вопрос, а если его закрыла кнопка, всё уже сделано.
+  // Экран тот же: вопрос закрыла кнопка — в истории место следующему, если он уже открыт.
+  if (left) {
+    if (closeQuestion) pushQuestion();
+    return;
+  }
+  // …или его закрыл «Назад».
   const close = closeQuestion;
   closeQuestion = null;
   close?.();

@@ -7,7 +7,7 @@ import { botMove } from './rules/bots.ts';
 import { act, newGame } from './rules/game.ts';
 import { legalMoves } from './rules/moves.ts';
 import { createRandom, sample } from './rules/random.ts';
-import type { Ask, Game, Move } from './rules/types.ts';
+import type { Ask, Bet, Game, Move } from './rules/types.ts';
 
 export const ME = 0;
 
@@ -59,7 +59,16 @@ export function restoreParty(value: unknown): Party | null {
 
 // ── Ходы ──
 
-export const isMyTurn =(g: Game): boolean => g.ask?.kind === 'turn' && g.ask.seat === ME;
+export const isMyTurn = (g: Game): boolean => g.ask?.kind === 'turn' && g.ask.seat === ME;
+
+// Человек бросил кубик, и вопрос о печати ждёт его самого.
+export function mySealAsk(g: Game): { die: number; bonus: number; cost: number; bet: Bet } | null {
+  const { ask } = g;
+  if (ask?.kind !== 'rollSeal' || ask.seat !== ME || ask.roll.for === 'risk' || ask.roll.for === 'safe') return null;
+  return { die: ask.die, bonus: ask.bonus, cost: ask.cost, bet: ask.roll };
+}
+
+export const waitsForMe = (g: Game): boolean => isMyTurn(g) || mySealAsk(g) !== null;
 
 // Вопросы, для которых экрана ещё нет, решаются за человека; протокол об этом пишет.
 function answerForMe(ask: Ask): Move {
@@ -76,10 +85,10 @@ function answerForMe(ask: Ask): Move {
   }
 }
 
-// Чужие ходы: до конца одного хода бота, до хода человека или до конца партии.
+// Чужие ходы: до конца одного хода бота, до вопроса человеку или до конца партии.
 export function playOn(game: Game, styles: readonly BotStyle[]): Game {
   let g = game;
-  while (g.ask && !isMyTurn(g)) {
+  while (g.ask && !waitsForMe(g)) {
     const { ask } = g;
     const move = ask.seat === ME ? answerForMe(ask) : botMove(g, styles[ask.seat - 1]!);
     g = act(g, move);
@@ -90,6 +99,6 @@ export function playOn(game: Game, styles: readonly BotStyle[]): Game {
 
 export function playToMe(game: Game, styles: readonly BotStyle[]): Game {
   let g = game;
-  while (g.ask && !isMyTurn(g)) g = playOn(g, styles);
+  while (g.ask && !waitsForMe(g)) g = playOn(g, styles);
   return g;
 }

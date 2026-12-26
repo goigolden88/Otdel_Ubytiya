@@ -5,7 +5,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { launch } from './browser.mjs';
-import { ROOT, measure, nowOn, openGame, playToReport, serve, withSeed } from './play.mjs';
+import {
+  OPENER, RISKS, ROOT, measure, nowOn, openGame, openRisk, playToReport, seeStep, serve, startParty as start, withSeed,
+} from './play.mjs';
 
 const LIMIT_MS = 110_000;
 const SEED = 7;                             // в адресе страницы: партии прогона всегда одни и те же
@@ -73,12 +75,7 @@ async function secretKept(where) {
   check(!leak, `${where}: видно, что за дверью — «${leak?.[0]}»`);
 }
 
-async function startParty(bots) {
-  await game.click('#newGame');
-  await game.click(`#bots${bots}`);
-  await game.click('#start');
-  await game.see('#mine');
-}
+const startParty = (bots) => start(game, bots);
 
 async function wholeParty(bots) {
   let turns = 0, farthest = 0;
@@ -119,6 +116,7 @@ async function twoPlayers() {
       const before = await number('#points'), gone = (await game.all('.gone')).length;
       await game.click(`#${toSign}`);
       same(await number('#actionsLeft'), left, 'осталось действий после подписи');
+      if (left === 1) check(/стоит 2 действия, осталось 1/.test(await game.text('#raid-0')), 'самовывоз не говорит, что действий мало');
       if ((await game.all('.gone')).length > gone) {
         closed++;
         check(await number('#points') > before, 'дело закрыто, а баллов не прибавилось');
@@ -169,6 +167,181 @@ async function manyPlayers(bots) {
     await game.click('#toTitle');
     await game.see('#newGame');
   });
+}
+
+// ---------- Рискнуть ----------
+
+const windowGone = () => game.page.waitFor('окно закрылось', () => document.getElementById('window') === null);
+const why = async (selector, reason) => {
+  check(await game.has(`${selector}:disabled`), `${selector}: нажимается, хотя нельзя`);
+  check((await game.text(selector)).includes(reason), `${selector}: не говорит «${reason}», а «${await game.text(selector)}»`);
+};
+
+// Бросить и дождаться следующего окна — не дольше полутора секунд.
+async function throwDie(step) {
+  await game.click('#throw');
+  const from = Date.now();
+  await seeStep(game, step);
+  const took = Date.now() - from;
+  check(took <= 1500, `итог броска — через ${took} мс`);
+  await fits(`окно «${await game.text('#windowTitle')}»`);
+}
+
+async function toField() {
+  await game.click('#closeWindow');
+  await windowGone();
+}
+
+async function risks(browser, address) {
+  const from = async (risk, name, action, options) => {
+    const { seed, bots, move } = RISKS[risk]();
+    await step(`${name} (зерно ${seed})`, async () => {
+      const context = await browser.newContext(), url = withSeed(address, seed);
+      game = await openGame(context, url, options);
+      await startParty(bots);
+      await action(move, async () => {
+        await game.page.close();
+        game = await openGame(context, url, options);
+      });
+    });
+    await game.page.close();
+    game = null;
+  };
+
+  await from('seal', 'не хватило одного: закрыли игру на вопросе — вопрос и бросок те же, печать спасает', async (move, reopen) => {
+    await openRisk(game, move);
+    await throwDie('seal');
+    const question = await game.text('#window'), seals = await number('#seals');
+    await reopen();
+    await game.click('#resume');
+    await seeStep(game, 'seal');
+    same(await game.text('#window'), question, 'вопрос после закрытия');
+    await goBack();
+    await game.click('#resume');              // «Назад» с вопроса — на титул, вопрос ждёт
+    await seeStep(game, 'seal');
+    await game.page.reload();
+    await seeStep(game, 'seal');
+    await game.click('#paySeal');
+    await seeStep(game, 'outcome');
+    check(await game.has('#windowTotal'), 'печать заплачена, а дело не закрыто');
+    await goBack();                           // окно закрыл «Назад», поле осталось
+    await windowGone();
+    same(await number('#seals'), seals - 1, 'печатей после доплаты');
+    check(await game.has('.gone'), 'на поле нет убывшего');
+  });
+  if (address.startsWith('file:')) return;
+
+  await from('forceDone', 'выезд: шансы, выход без потерь, успех, второе особое закрыто', async (move) => {
+    const before = await fieldText();
+    await openRisk(game, move);
+    same(`${await game.text('#chanceFrom')}, ${await game.text('#chancePlain')}, ${await game.text('#chanceSealed')}`, 'с 5, 33 %, 50 %', 'шансы голого выезда');
+    await fits('окно выезда');
+    await game.click('#notNow');
+    await windowGone();
+    await openRisk(game, move);
+    await goBack();
+    await windowGone();
+    await openRisk(game, move);
+    await game.page.press('Escape');
+    await windowGone();
+    same(await fieldText(), before, 'поле после отказа от броска');
+    const promised = (await openRisk(game, move), await number('#windowGain'));
+    await throwDie('outcome');
+    check(/За рекордный срок/.test(await game.text('#windowTerms')), 'нет слагаемого «за рекордный срок»');
+    same(await number('#windowTotal'), promised, 'баллы против обещанных');
+    await toField();
+    same(await number('#actionsLeft'), 2, 'действий после выезда');
+    check(await game.has('.gone.leaving'), 'на поле нет убывшего');
+    await why('#raid-0', 'особое действие уже было');
+    for (const id of await game.page.evaluate(() => [...document.querySelectorAll('[id^="force-"], [id^="meeting-"]')].map((b) => b.id))) {
+      await why(`#${id}`, 'особое действие уже было');
+    }
+  });
+
+  await from('court', 'проигранный выезд: суд, вето видно на поле и закрывает собрание с самовывозом', async (move) => {
+    await openRisk(game, move);
+    await throwDie('outcome');
+    check(/Зайцева/.test(await game.text('#verdict')), 'на суде говорит не активистка');
+    check(/Вето на сборы — до конца квартала 2/.test(await game.text('#windowChanges')), 'не сказано, какое вето и до какого квартала');
+    await toField();
+    check(/Вето на сборы/.test(await game.text('#mine .vetoes')), 'вето не видно на участке');
+    await fits('поле с вето');
+    await game.click('#endTurn');
+    for (let left = 200; !(await game.text('#quarter')).startsWith('2') || !(await nowOn(game)).mine; left--) {
+      check(left, 'второй квартал не наступил');
+      const { asking, waiting } = await nowOn(game);
+      if (asking) await game.click('#endAnyway');
+      else if (waiting) await game.click('#next');
+      else await game.click('#endTurn');
+    }
+    await why('#raid-0', 'вето суда');
+    if (await game.has('#meeting-0')) await why('#meeting-0', 'вето суда');
+    check(/выезд без бумаг не удался \(выпало \d\)/.test(await game.text('#news')), 'в новостях нет итога броска');
+  });
+
+  await from('lost', 'чистая 1: вопроса о печати нет, зверь выиграл дело', async (move) => {
+    await openRisk(game, move);
+    await game.click('#throw');
+    await game.click('#hurry');
+    // Уже на следующем шаге: нажатие остановило кубик, ждать его не пришлось.
+    same(await game.page.evaluate(() => document.getElementById('window').dataset.step), 'outcome', 'шаг после «Не ждать»');
+    same(await game.text('#windowTitle'), 'Зверь выиграл дело', 'итог');
+    await toField();
+    check(/выиграл дело и остаётся/.test(await game.text('.gone')), 'на поле зверь уехал, а он выиграл');
+  });
+
+  await from('meetingDone', 'собрание: дела выбирает человек, не больше двух', async (move) => {
+    await game.click(OPENER.meeting(move));
+    await seeStep(game, 'stakes');
+    check(await game.has('#throw:disabled'), 'собрание без дел');
+    for (const id of move.cases) await game.click(`#pick-${id}`);
+    check(await game.has('.pick:disabled'), 'третье дело выбирается');
+    await fits('окно собрания');
+    const promised = await number('#windowGain');
+    await throwDie('outcome');
+    check(await number('#windowTotal') >= promised, 'дали меньше обещанного');
+    await toField();
+    same((await game.all('.gone')).length, 2, 'убывших после собрания');
+  });
+
+  await from('meetingFailed', 'собрание не удалось: карта последствия и что изменилось', async (move) => {
+    await openRisk(game, move);
+    await throwDie('outcome');
+    check(/дело теперь/.test(await game.text('#windowChanges')), 'не сказано, что изменилось');
+    await toField();
+    same((await game.all('.gone')).length, 0, 'убывших после неудачного собрания');
+  });
+
+  await from('raidDone', 'самовывоз удался: дела уходят по одному', async (move) => {
+    await openRisk(game, move);
+    await fits('окно самовывоза');
+    const promised = await number('#windowGain'), cases = (await game.all('#window .terms .term')).length;
+    await throwDie('outcome');
+    await game.page.waitFor('все дела ушли', () => document.querySelector('.leaver.waiting') === null);
+    check(await number('#windowTotal') >= promised, 'дали меньше обещанного');
+    await toField();
+    same((await game.all('.gone')).length, cases, 'убывших после самовывоза');
+    same(await number('#actionsLeft'), 1, 'действий после самовывоза');
+    same((await game.all('#mine .case')).length, 0, 'дел на участке');
+  });
+
+  await from('raidFailed', 'самовывоз не удался: «Вынесли отдел», анимации в телефоне отключены', async (move) => {
+    const cases = (await game.all('#mine .case')).length;
+    await openRisk(game, move);
+    await game.page.waitFor('можно бросить', () => !document.getElementById('throw').disabled);
+    const at = await game.page.evaluate(() => {
+      document.getElementById('throw').click();
+      return document.getElementById('window').dataset.step;
+    });
+    check(at !== 'roll', 'кубик крутится при отключённых анимациях');
+    if (at === 'seal') await game.click('#skipSeal');
+    await seeStep(game, 'outcome');
+    same(await game.text('#windowTitle'), 'Вынесли отдел', 'итог');
+    await fits('«Вынесли отдел»');
+    await toField();
+    same(await number('#seals'), 0, 'печатей после провала');
+    same((await game.all('#mine .case')).length, cases, 'дел на участке');
+  }, { setup: () => { window.matchMedia = (query) => ({ matches: query.includes('reduce') }); } });
 }
 
 // ---------- Закрыть и продолжить ----------
@@ -310,6 +483,7 @@ async function run(browser, url) {
     }
     await game.page.close();
     game = null;
+    await risks(browser, address);
     await closing(browser, address);
   }
 }

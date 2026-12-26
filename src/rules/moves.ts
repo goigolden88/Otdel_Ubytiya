@@ -24,9 +24,10 @@ export function specialCost(g: Game, kind: Special): number {
 // иначе приписка, которая ничего не стоит, не кончалась бы. Переселений — сколько
 // примут соседи.
 export function whyNotSpecial(g: Game, turn: Turn, kind: Special): string | null {
-  if (turn.actions < specialCost(g, kind)) return kind === 'raid' && turn.actions > 0 ? `самовывоз стоит ${g.rules.numbers.raidActions} действия` : 'действия кончились';
-  if (turn.specials.length >= g.rules.options.specialsPerTurn) return 'особое действие в этом ходу уже было';
+  if (turn.specials.length >= g.rules.options.specialsPerTurn) return 'особое действие уже было';
   if (kind !== 'move' && turn.specials.includes(kind)) return 'такое действие в этом ходу уже было';
+  const cost = specialCost(g, kind);
+  if (turn.actions < cost) return turn.actions > 0 ? `стоит ${cost} действия, осталось ${turn.actions}` : 'действия кончились';
   switch (kind) {
     case 'force':
     case 'meeting':

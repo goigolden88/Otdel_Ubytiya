@@ -15,6 +15,12 @@ export function plural(n: number, one: string, few: string, many: string): strin
 export const count = (n: number): string => String(n).replace('-', '−');
 export const signed = (n: number): string => (n > 0 ? `+${n}` : count(n));
 
+export const points = (n: number): string => `${signed(n)} ${plural(Math.abs(n), 'балл', 'балла', 'баллов')}`;
+
+// По какой квартал включительно; дальше последнего партия не идёт.
+export const until = (quarter: number, quarters: number): string =>
+  (quarter >= quarters ? 'до конца года' : `до конца квартала ${quarter}`);
+
 export const isAutomat = (seat: number, players: number): boolean => seat >= players;
 export const chief = (seat: number, players: number): string => (isAutomat(seat, players) ? SMEZHNIK : CHIEFS[seat]!);
 // «Опушка»; у «Смежника» участок — он сам.

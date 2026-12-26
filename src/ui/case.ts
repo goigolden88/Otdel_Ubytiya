@@ -6,7 +6,7 @@ import type { Case } from '../rules/types.ts';
 import { el } from './dom.ts';
 import { caseText, signed } from './words.ts';
 
-const THICKNESS = ['', 'тонкое', 'среднее', 'толстое'];
+export const THICKNESS =['', 'тонкое', 'среднее', 'толстое'];
 
 export function habitChips(c: Case, bans: readonly Habit[]): HTMLElement {
   return el('span', 'chips', ...c.habits.map((h) => {
@@ -46,7 +46,7 @@ export function caseCard(c: Case, bans: readonly Habit[], value: number, onSign:
 
 const SVG = 'http://www.w3.org/2000/svg';
 
-function suitcase(): Element {
+export function suitcase(): Element {
   const svg = document.createElementNS(SVG, 'svg');
   svg.setAttribute('viewBox', '0 0 32 26');
   svg.setAttribute('class', 'suitcase');
@@ -66,5 +66,12 @@ export function goneCard(c: Case, points: number, height: number, leaving: boole
     el('span', 'road', el('b', 'gain', signed(points)), el('span', 'way'), suitcase()),
     el('span', 'small', 'убыл с чемоданом и суточными'));
   card.style.minHeight = `${height}px`;     // не ниже прежней карты
+  return card;
+}
+
+// Суд закрыл дело в пользу зверя: дела нет, и уезжать некому.
+export function wonCard(c: Case, height: number): HTMLElement {
+  const card = el('div', 'gone', el('b', '', caseText(c).name), el('span', 'small', 'выиграл дело и остаётся'));
+  card.style.minHeight = `${height}px`;
   return card;
 }

@@ -3,6 +3,9 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { preview } from 'vite';
+import { createParty, ME } from '../src/party.ts';
+import { act } from '../src/rules/game.ts';
+import { whyNot } from '../src/rules/moves.ts';
 import { sleep } from './browser.mjs';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -92,13 +95,72 @@ export async function playToReport(game, onTurn = async () => {}) {
   throw new Error('партия не дошла до отчёта');
 }
 
+// ---------- Бросок первым же ходом ----------
+
+// Зерно, с которым первый ход человека кончается как нужно. Ищется, а не вписано: правка
+// колод и чисел прогон не роняет. wanted получает партию после хода и что добавилось в журнал.
+function seedFor(bots, choose, wanted) {
+  for (let seed = 1; seed <= 20_000; seed++) {
+    const { game } = createParty(bots + 1, seed);
+    const move = choose(game);
+    if (!move || whyNot(game, move)) continue;
+    const after = act(game, move);
+    if (wanted(after, after.log.slice(game.log.length))) return { seed, bots, move };
+  }
+  throw new Error('нужный бросок не нашёлся ни на одном зерне');
+}
+
+const anyForce = (g) => (g.districts[ME].open[0] ? { kind: 'force', case: g.districts[ME].open[0].id } : null);
+// Дела собранию: участок, где подходящих ровно столько или больше.
+const anyMeeting = (enough) => (g) => {
+  const fit = g.districts[ME].open.filter((c) => c.thickness <= g.rules.numbers.meetingMaxThickness);
+  return enough(fit.length) ? { kind: 'meeting', cases: [fit[0].id, fit[fit.length - 1].id] } : null;
+};
+const anyRaid = () => ({ kind: 'raid', zone: 0 });
+const has = (log, kind) => log.find((e) => e.kind === kind);
+const won = (_, log) => has(log, 'rollResult')?.success === true;
+const nextQuiet = (g) => { const card = g.rules.events[g.deck[1]]; return card.kind === 'calm' && ['quiet', 'short'].includes(card.event); };
+
+export const RISKS = {
+  forceDone:     () => seedFor(2, anyForce, won),
+  // Вето на сборы, и следующий квартал — обычный: видно, что закрыты и собрание, и самовывоз.
+  court:         () => seedFor(2, anyForce, (g, log) => has(log, 'court')?.lost === false && g.districts[ME].veto.meeting && !nextQuiet(g)),
+  lost:          () => seedFor(2, anyForce, (_, log) => has(log, 'court')?.lost === true),
+  seal:          () => seedFor(2, anyForce, (g) => g.ask?.kind === 'rollSeal'),
+  meetingDone:   () => seedFor(2, anyMeeting((n) => n >= 3), won),
+  meetingFailed: () => seedFor(2, anyMeeting((n) => n === 2), (g, log) => g.rules.consequences[has(log, 'consequence')?.card]?.kind === 'thicker'),
+  raidDone:      () => seedFor(2, anyRaid, won),
+  raidFailed:    () => seedFor(2, anyRaid, (_, log) => has(log, 'raidFailed')),
+};
+
+export const OPENER = { force: (m) => `#force-${m.case}`, meeting: () => '#meeting-0', raid: (m) => `#raid-${m.zone}` };
+
+export async function startParty(game, bots) {
+  await game.click('#newGame');
+  await game.click(`#bots${bots}`);
+  await game.click('#start');
+  await game.see('#mine');
+}
+
+// С поля — до окна «что на кону»; дела собрания выбраны.
+export async function openRisk(game, move) {
+  await game.click(OPENER[move.kind](move));
+  await seeStep(game, 'stakes');
+  if (move.kind !== 'meeting') return;
+  for (const id of move.cases) {
+    if (!(await game.has(`#pick-${id}[aria-pressed="true"]`))) await game.click(`#pick-${id}`);
+  }
+}
+
+export const seeStep = (game, step) => game.see(`#window[data-step="${step}"]`);
+
 // Что вылезло: прокрутка вбок, край окна, надпись шире кнопки, кнопка мельче пальца.
 // Выполняется в странице.
 export function measure() {
   const out  = [];
   const root = document.documentElement;
   if (root.scrollWidth > root.clientWidth) out.push(`прокрутка вбок на ${root.scrollWidth - root.clientWidth} px`);
-  for (const el of document.querySelectorAll('button, p, h1, h2, h3, li, .cell, .chips, .chip, .case-row, .gone, .fact, .side, .place-name, .button-note')) {
+  for (const el of document.querySelectorAll('button, p, h1, h2, h3, li, .cell, .chips, .chip, .case-row, .gone, .fact, .side, .place-name, .button-note, .verdict, .term span')) {
     if (el.getClientRects().length === 0) continue;
     const box  = el.getBoundingClientRect();
     const name = `«${el.innerText.trim().slice(0, 40) || el.id}»`;
@@ -108,6 +170,10 @@ export function measure() {
     const card = el.closest('.case, .gone, .neighbour, .arrival')?.getBoundingClientRect();
     if (card && (box.right > card.right + 1 || box.bottom > card.bottom + 1)) out.push(`${name} вылезла из своей карточки`);
   }
+  // Окно поверх поля прокручивается вниз, но не вбок, и не выше экрана.
+  const sheet = document.getElementById('window');
+  if (sheet && sheet.scrollWidth > sheet.clientWidth) out.push(`окно: прокрутка вбок на ${sheet.scrollWidth - sheet.clientWidth} px`);
+  if (sheet && (sheet.getBoundingClientRect().top < 0 || sheet.getBoundingClientRect().bottom > innerHeight)) out.push('окно выше экрана');
   // Кнопки одного ряда — одной высоты.
   for (const row of document.querySelectorAll('.bar-buttons, .choices')) {
     const heights = [...row.children].map((b) => Math.round(b.getBoundingClientRect().height));
