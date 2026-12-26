@@ -7,7 +7,8 @@ import { HABITS } from '../data/habits.ts';
 import { RISK_TEXTS } from '../data/risk.ts';
 import { TABLES } from '../data/tables.ts';
 import {
-  cardWaits, ME, isMyTurn, myConsentAsk, myRiskAsk, mySealAsk, openQuarter, playOn, playToMe, waitsForMe, type Party,
+  cardWaits, ME, isMyTurn, myAuditAsk, myRiskAsk, mySafeAsk, mySealAsk, openQuarter, playOn, playToMe, waitsForMe,
+  type Party,
 } from '../party.ts';
 import { act } from '../rules/game.ts';
 import { ladderTotal } from '../rules/ladder.ts';
@@ -16,10 +17,12 @@ import { caseValue, district, isVetoed, jubileeValue, workplaces } from '../rule
 import type { Bet, Case, Game } from '../rules/types.ts';
 import { safeView } from '../rules/view.ts';
 import { caseCard, goneCard, habitChips, type Gone } from './case.ts';
+import { checkWindow } from './check.ts';
 import { DEAL_TEXTS, dealWindow, type Deal, type Done } from './deal.ts';
 import { button, el, fill } from './dom.ts';
 import { eventWindow } from './event.ts';
 import { toMove, total, type Outcome } from './outcome.ts';
+import { papers, type Papers } from './papers.ts';
 import { arrivals, blockRows, protocol, recent } from './protocol.ts';
 import { quarterCard, traces, type Traces } from './quarter.ts';
 import { riskWindow } from './risk.ts';
@@ -66,6 +69,7 @@ export function gameScreen(party: Party, does: FieldDoes): HTMLElement {
   const event = eventWindow(party, sheet, { closed: cardClosed, title: does.title });
   const risk = riskWindow(screen, party, sheet, { become, closed: riskClosed, decided: riskDecided, title: does.title });
   const deal = dealWindow(party, sheet, { become, closed: dealClosed, title: does.title, replied: (words) => { arrive(words); wait(); } });
+  const check = checkWindow(screen, party, sheet, { become, closed: checkClosed, title: does.title, replied: (words) => { arrive(words); wait(); } });
 
   // ── Ходы ──
 
@@ -142,6 +146,11 @@ export function gameScreen(party: Party, does: FieldDoes): HTMLElement {
     windowClosed();
   }
 
+  function checkClosed(points: number | null, words: string): void {
+    if (points !== null) last = { cases: [], points, plan: 0, words };
+    windowClosed();
+  }
+
   function windowClosed(): void {
     render();
     const from = document.getElementById(opener) as HTMLButtonElement | null;
@@ -204,6 +213,7 @@ export function gameScreen(party: Party, does: FieldDoes): HTMLElement {
   function resume(): void {
     risk.resume();
     deal.resume();
+    check.resume();
     if (cardWaits(party) && (isMyTurn(party.game) || !waitsForMe(party.game))) event.open();
   }
 
@@ -340,6 +350,46 @@ export function gameScreen(party: Party, does: FieldDoes): HTMLElement {
     return nodes.length ? [el('div', 'risks', ...nodes)] : [];
   }
 
+  // ── Приписки и кляуза ──
+
+  function paperButtons(g: Game): HTMLElement[] {
+    if (g.turn?.seat !== ME) return [];
+    const make = (id: 'folder' | 'complaint', label: string) => {
+      const node = button(id, label, 'risk', () => {
+        opener = id;
+        last = null;
+        answered();
+        check[id]();
+      });
+      const why = whyNotSpecial(g, g.turn!, id);
+      if (why) node.append(' ', el('span', 'button-note', why));
+      node.disabled = why !== null;
+      return node;
+    };
+    return [el('div', 'risks', make('folder', 'Приписать'), make('complaint', 'Кляуза'))];
+  }
+
+  // Свои папки — с записями, и сейф целиком: это поле видит только хозяин.
+  function myPapers(g: Game, trail: Papers): HTMLElement[] {
+    const { folders, safe, doors } = district(g, ME), { report, safe: hidden } = trail.piles[ME]!;
+    if (!folders && !doors) return [];
+    const pile = (title: string, list: Papers['folders']) => [
+      el('p', '', title), ...(list.length ? [el('ul', 'records', ...list.map((f) => el('li', '', f.text)))] : []),
+    ];
+    const part = el('div', 'papers',
+      el('h3', '', `Приписки: в годовой отчёт ${signed(ladderTotal(g.rules.ladders.folders, folders + safe))}`),
+      ...(folders ? pile(`В отчёте, на виду — ${folders}`, report) : []),
+      ...(doors ? pile(`В сейфе — ${safe} из ${g.rules.numbers.safeCapacity}. Соперники видят: дверь закрывали — ${doors}`, hidden) : []));
+    part.id = 'papers';
+    return [part];
+  }
+
+  // Сейф вскрыли, и дверь с тех пор не закрывали: что в нём было, видели все.
+  function safeOpened(trail: Papers, seat: number): HTMLElement[] {
+    const opened = trail.piles[seat]?.opened;
+    return opened ? [el('p', 'trace', `Сейф вскрыли в квартале ${opened.quarter}, папок там было — ${opened.entry.lost}`)] : [];
+  }
+
   function vetoes(g: Game, seat: number): HTMLElement[] {
     const { veto } = district(g, seat);
     const active = COURT.filter((card) => isVetoed(g, seat, card.veto));
@@ -359,14 +409,14 @@ export function gameScreen(party: Party, does: FieldDoes): HTMLElement {
   // Что карта квартала сделала с участком.
   const changed = (seat: number): HTMLElement[] => trace.district(seat).lines.map((line) => el('p', 'trace', line));
 
-  function mine(g: Game): HTMLElement {
+  function mine(g: Game, trail: Papers): HTMLElement {
     const me = district(g, ME), { added } = trace.district(ME);
     const part = el('section', 'part',
       el('h2', '', `Ваш участок ${place(ME, g.players)}`),
       el('ul', 'bans', ...me.bans.map((h) => el('li', '', el('b', '', `× ${HABITS[h].short}`), ` — ${HABITS[h].full}`,
         ...(h === added ? [' ', el('span', 'chip mark', 'новый запрет')] : [])))),
       ...changed(ME), ...vetoes(g, ME),
-      cases(g, 0), ...placeRisks(g, 0), ...settled(g, ME),
+      cases(g, 0), ...placeRisks(g, 0), ...paperButtons(g), ...myPapers(g, trail), ...safeOpened(trail, ME), ...settled(g, ME),
       el('p', 'small', `Договоров: ${me.contracts}, в годовой отчёт ${signed(forContracts(g, ME))}${me.streak ? `. Вымпелов подряд: ${me.streak}` : ''}`));
     part.id = 'mine';
     return part;
@@ -383,7 +433,7 @@ export function gameScreen(party: Party, does: FieldDoes): HTMLElement {
     return part;
   }
 
-  function neighbour(g: Game, seat: number): HTMLElement {
+  function neighbour(g: Game, seat: number, trail: Papers): HTMLElement {
     const d = district(g, seat), { doors, folders } = safeView(g, ME, seat), { seals } = trace.district(seat);
     const at = side(g, ME, seat), automat = isAutomat(seat, g.players);
     const facts: [string, number][] = [
@@ -399,11 +449,11 @@ export function gameScreen(party: Party, does: FieldDoes): HTMLElement {
       automat ? el('p', 'small', 'Автомат: принимает за печать, сам не ходит')
         : el('p', 'facts', ...facts.map(([label, n]) => el('span', 'fact', `${label} `, el('b', '', count(n)),
           ...(label === 'Печати' && seals ? [' ', el('b', 'gain', signed(seals))] : [])))),
-      ...settled(g, seat));
+      ...safeOpened(trail, seat), ...settled(g, seat));
   }
 
-  function rivals(g: Game): HTMLElement {
-    const list = el('ul', 'neighbours', ...g.districts.slice(1).map((_, i) => neighbour(g, i + 1)));
+  function rivals(g: Game, trail: Papers): HTMLElement {
+    const list = el('ul', 'neighbours', ...g.districts.slice(1).map((_, i) => neighbour(g, i + 1, trail)));
     list.id = 'neighbours';
     return el('section', 'part', el('h2', '', 'Соседи'), list);
   }
@@ -416,8 +466,9 @@ export function gameScreen(party: Party, does: FieldDoes): HTMLElement {
         button('keepWorking', 'Ещё поработаю', 'main', () => { answered(); render(); }));
       return;
     }
-    if (mySealAsk(g) || myConsentAsk(g) || myRiskAsk(g)) { // ответ — в окне поверх поля
-      line.textContent = mySealAsk(g) ? 'Кубик брошен: решите о печати'
+    if (waitsForMe(g) && !isMyTurn(g)) {    // ответ — в окне поверх поля
+      line.textContent = mySealAsk(g) || mySafeAsk(g) ? 'Кубик брошен: решите о печати'
+        : myAuditAsk(g) ? 'Ваш отчёт проверяют: решите о печати'
         : myRiskAsk(g) ? 'Карта квартала: рискнёте или нет?' : 'Сосед ждёт ответа';
       return;
     }
@@ -444,7 +495,8 @@ export function gameScreen(party: Party, does: FieldDoes): HTMLElement {
     const g = party.game;
     const focused = screen.contains(document.activeElement) ? document.activeElement!.id : '';
     trace = traces(g);
-    fill(body, head(g), ...quarterRow(g), ...news(g), ...arrived(g), mine(g), zones(g), rivals(g));
+    const trail = papers(g);
+    fill(body, head(g), ...quarterRow(g), ...news(g), ...arrived(g), mine(g, trail), zones(g), rivals(g, trail));
     bar(g);
     if (focused) document.getElementById(focused)?.focus({ preventScroll: true });
   }

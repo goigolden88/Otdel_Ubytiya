@@ -70,17 +70,20 @@ test('протокол: ход — одна-две строки, дела наз
   }
 });
 
-test('ответы, которых человек не давал, названы в протоколе', () => {
+test('за человека не отвечает никто: печать против проверки — его вопрос', () => {
   let all = '';
   for (let seed = 1; seed <= 40; seed++) all += text(toReport(createParty(4, seed)));
-  assert.doesNotMatch(all, /решено за вас/, 'о переселении и о риске человека спрашивают');
   assert.match(all, /Отказ: Вы/);
   assert.match(all, /Рискуют: \S+ [+−]\d/);
-  // Папок у человека пока нет — проверку раскладываем руками.
+  const styles = ['paper', 'paper', 'paper'] as const;
   const g = lay(4, (t) => { t.districts[ME]!.folders = 4; });
   const asked = withDie(play(g, END), { kind: 'complaint', target: ME, safe: false }, 3, (after) => after.ask?.kind === 'auditSeal');
-  const answered = playOn(asked, ['paper', 'paper', 'paper']);
-  assert.match(text(playToMe(answered, ['paper', 'paper', 'paper'])), /Вы отбились печатью: решено за вас/);
+  assert.equal(playOn(asked, styles), asked);
+  assert.equal(playToMe(asked, styles), asked);
+  const answer = (use: boolean) => text(playToMe(act(asked, { kind: 'seal', use }), styles));
+  assert.match(answer(true), /кляуза на отчёт \(выпало 3\): Вы — мимо/i);
+  assert.match(answer(true), /Вы отбились печатью/);
+  assert.match(answer(false), /кляуза на отчёт \(выпало 3\): Вы — поймали, папок −2/i);
 });
 
 test('за чужой дверью: папка или пусто — протокол один и тот же до конца партии', () => {

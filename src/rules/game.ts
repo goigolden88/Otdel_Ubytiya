@@ -532,17 +532,42 @@ function settleComplaint(g: Game, by: number, success: boolean): void {
   gain(g, by, success ? complaintGain : -complaintFee, 'complaint');
 }
 
+// Что скажет проверка отчёта на этой грани; close — ещё можно отбиться печатью.
+function auditSays(g: Game, folders: number, die: number): 'clean' | 'close' | 'caught' {
+  const { auditFrom, auditSure } = g.rules.numbers, sum = die + folders - 1;
+  if (die === 1 || sum < auditFrom || folders < 1) return 'clean';
+  return sum === auditFrom && die < auditSure ? 'close' : 'caught';
+}
+
+export interface AuditOdds {
+  from: number | null;                      // с какого числа ловят; null — ловить не на чем
+  plain: number;                            // доля граней
+  sealed: number;                           // …если хозяин отобьётся печатью
+}
+
+export function auditOdds(g: Game, folders: number): AuditOdds {
+  const says = Array.from({ length: DIE_FACES }, (_, i) => auditSays(g, folders, i + 1));
+  const first = says.findIndex((word) => word !== 'clean');
+  return {
+    from: first < 0 ? null : first + 1,
+    plain: says.filter((word) => word !== 'clean').length / DIE_FACES,
+    sealed: says.filter((word) => word === 'caught').length / DIE_FACES,
+  };
+}
+
+// Сколько папок изымут из отчёта, если поймают.
+export const auditLoss = (folders: number): number => Math.max(1, Math.floor(folders / 2));
+
 // by — кто нажаловался; null — ревизия или годовая сверка.
 function audit(g: Game, seat: number, by: number | null): void {
   const d = district(g, seat);
-  const { auditFrom, auditSure } = g.rules.numbers;
   const die = rollDie(g.random);
   note(g, { kind: 'audit', seat, by, die, folders: d.folders });
-  const sum = die + d.folders - 1, sure = die >= auditSure;
+  const says = auditSays(g, d.folders, die);
   // Нашли сейф с папками — жалоба подтвердилась, даже если отчёт чист.
-  const found = sure && d.doors > 0 && openSafe(g, seat, by) > 0;
-  if (die === 1 || sum < auditFrom || d.folders < 1) return finishAudit(g, seat, by, false, found);
-  if (sum === auditFrom && !sure && d.seals > 0) {
+  const found = die >= g.rules.numbers.auditSure && d.doors > 0 && openSafe(g, seat, by) > 0;
+  if (says === 'clean') return finishAudit(g, seat, by, false, found);
+  if (says === 'close' && d.seals > 0) {
     g.ask = { kind: 'auditSeal', seat, die, by };
     return;
   }
@@ -552,7 +577,7 @@ function audit(g: Game, seat: number, by: number | null): void {
 function finishAudit(g: Game, seat: number, by: number | null, caught: boolean, found = false): void {
   const { numbers } = g.rules;
   const d = district(g, seat);
-  const lost = caught ? Math.max(1, Math.floor(d.folders / 2)) : 0;
+  const lost = caught ? auditLoss(d.folders) : 0;
   d.folders -= lost;
   note(g, { kind: 'auditResult', seat, caught, lost });
   if (caught) gain(g, seat, -numbers.auditFee, 'audit');

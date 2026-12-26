@@ -2,7 +2,10 @@
 // Рисковая карта сначала вопрос (risk.ts), а здесь её только перечитывают.
 
 import type { Party } from '../party.ts';
+import { checkList } from './check.ts';
+import { checkRows } from './checks.ts';
 import { button, el } from './dom.ts';
+import { opening } from './log.ts';
 import { quarterCard } from './quarter.ts';
 import { late, type Sheet } from './sheet.ts';
 
@@ -12,8 +15,9 @@ export interface EventWindow {
 }
 
 export function eventWindow(party: Party, sheet: Sheet, does: { closed(): void; title(): void }): EventWindow {
-  function show(back: () => void): void {
-    const g = party.game, card = quarterCard(g)!;
+  // first — карту открывают впервые: участки сверки встают по одному.
+  function show(back: () => void, first: boolean): void {
+    const g = party.game, card = quarterCard(g)!, checked = checkRows(g, opening(g));
     const rule = el('p', 'rule', card.rule);
     rule.id = 'cardRule';
     const details = el('ul', 'losses', ...card.details.map((line) => el('li', '', line)));
@@ -22,7 +26,7 @@ export function eventWindow(party: Party, sheet: Sheet, does: { closed(): void; 
       el('p', 'small', `Квартал ${g.quarter} из ${g.rules.quarters}`),
       el('p', 'card-text', card.text),
       el('h3', '', 'Что меняется'), rule,
-      ...(card.details.length ? [details] : []),
+      ...(checked.length ? [el('h3', '', 'Проверка — по участкам'), checkList(checked, g.players, first)] : card.details.length ? [details] : []),
       el('div', 'bar', el('div', 'bar-buttons', late(button('closeCard', 'К участку', 'main', close)))));
   }
 
@@ -33,9 +37,9 @@ export function eventWindow(party: Party, sheet: Sheet, does: { closed(): void; 
 
   return {
     // Непрочитанная карта ждёт, как вопрос: «Назад» ведёт на титул.
-    open: () => show(does.title),
+    open: () => show(does.title, true),
     reread() {
-      show(close);
+      show(close, false);
       sheet.hold();
     },
   };

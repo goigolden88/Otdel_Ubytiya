@@ -18,6 +18,8 @@ export const signed = (n: number): string => (n > 0 ? `+${n}` : count(n));
 
 export const points = (n: number): string => `${signed(n)} ${plural(Math.abs(n), 'балл', 'балла', 'баллов')}`;
 
+export const percent = (share: number): string => `${Math.round(share * 100)} %`;
+
 // По какой квартал включительно; дальше последнего партия не идёт.
 export const until = (quarter: number, quarters: number): string =>
   (quarter >= quarters ? 'до конца года' : `до конца квартала ${quarter}`);
