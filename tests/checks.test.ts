@@ -72,6 +72,7 @@ test('приписать: обещанная прибавка, цена раск
 
   const full = writeAll(lay(3), HIDE, HIDE, HIDE, EMPTY);
   assert.deepEqual([folderOffers(full).safe.why, folderOffers(full).empty.why], ['сейф полон', null]);
+  assert.equal(folderOffers(full).safe.loss, 'Вскроют: весь сейф — папок −3, и −9 баллов, по −3 за каждую');
   assert.equal(papers(full).piles[ME]!.doors, 4);
 });
 

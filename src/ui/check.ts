@@ -120,7 +120,7 @@ export function checkWindow(screen: HTMLElement, party: Party, sheet: Sheet, doe
     return el('li', 'offer',
       el('p', '', el('b', '', chief(seat, g.players)), ` — ${place(seat, g.players)}`),
       el('p', '', report.words), ...(safe.words ? [el('p', '', safe.words)] : []),
-      el('div', 'pair', onReport,node('onSafe', 'На сейф', true, safe)));
+      el('div', 'pair', onReport, node('onSafe', 'На сейф', true, safe)));
   }
 
   function complaint(): void {

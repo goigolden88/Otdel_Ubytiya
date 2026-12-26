@@ -55,7 +55,7 @@ export function folderOffers(g: Game): FolderOffers {
     },
     safe: {
       record: nextRecord(g, trail, ME, 'safe'),
-      loss: safeLoss(g, safe + 1),
+      loss: safeLoss(g, Math.min(safe + 1, numbers.safeCapacity)), // полон — больше не станет
       why: whyNot(g, { kind: 'door', folder: true }),
     },
     empty: { loss: safeLoss(g, safe), why: whyNot(g, { kind: 'door', folder: false }) },

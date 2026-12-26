@@ -250,7 +250,7 @@ button:disabled { cursor: default; }
 
 /* ---------- Годовой отчёт ---------- */
 .articles, .safe-open { grid-column: 1 / -1; }
-.articles { padding: 0.25rem 0 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr)); gap: 0 1rem; line-height: 1.4; }
+.articles { padding: 0.25rem 0 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr)); gap: 0 1rem; line-height: 1.4; }
 .places .articles li { display: flex; justify-content: space-between; gap: 0.5rem; padding: 0; border: 0; border-bottom: 1px solid var(--line); }
 .places .articles .nothing { color: var(--ink-soft); }
 .places { margin: 0; gap: 0.5rem; }
