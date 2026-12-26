@@ -6,8 +6,8 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { launch } from './browser.mjs';
 import {
-  DEALS, OPENER, QUARTERS, RISKS, ROOT, askToEnd, endTurn, measure, nowOn, openGame, openRisk, playToReport, readCard, seeStep, serve,
-  startParty as start, withSeed,
+  DEALS, OPENER, QUARTERS, RISKS, ROOT, askToEnd, endTurn, hurryOn, measure, nowOn, openGame, openRisk, playToReport, readCard, seeStep,
+  serve, startParty as start, withSeed,
 } from './play.mjs';
 
 const LIMIT_MS = 240_000;
@@ -82,9 +82,12 @@ const myTurn = async () => { const now = await nowOn(game); return now.mine && !
 
 // До своего следующего хода: карты читает, другим соседям не отказывает.
 async function toMyTurn() {
-  for (let left = 60; !(await myTurn()); left--) {
+  for (let left = 60; ; left--) {
+    const { mine, window: shown } = await nowOn(game);
+    if (mine && !shown) return;
     check(left, 'свой ход не наступил');
-    await game.click(`#${(await nowOn(game)).window ?? 'next'}`);
+    if (shown) await game.click(`#${shown}`);
+    else await hurryOn(game);
   }
 }
 
@@ -294,7 +297,7 @@ async function risks(browser, address) {
       const { asking, waiting, window: shown } = await nowOn(game);
       if (shown) await game.click(`#${shown}`);
       else if (asking) await game.click('#endAnyway');
-      else if (waiting) await game.click('#next');
+      else if (waiting) await hurryOn(game);
       else await game.click('#endTurn');
     }
     await why('#raid-0', 'вето суда');
@@ -489,7 +492,7 @@ async function deals(browser, address) {
 
   await from('asked', 'боту отказали: он ходит дальше, отказ — в протоколе', async () => {
     await endTurn(game);
-    await game.click('#next');              // «Дальше» просьбу не проскакивает
+    await hurryOn(game);                    // «Дальше» просьбу не проскакивает
     await seeStep(game, 'consent');
     const points = await number('#points');
     await game.click('#refuseIt');
@@ -502,7 +505,7 @@ async function deals(browser, address) {
 
   await from('noDeal', 'бот печати не дал: сделки нет, партия идёт', async () => {
     await endTurn(game);
-    await game.click('#next');
+    await hurryOn(game);
     await seeStep(game, 'consent');
     await game.click('#feeIt');
     await windowGone();

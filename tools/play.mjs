@@ -36,9 +36,11 @@ export async function openGame(context, url, { width = 390, height = 844, mobile
     see:  (selector) => page.waitFor(`на экране ${selector}`, (s) => document.querySelector(s) !== null, selector),
 
     // Нажатие мышью в середину кнопки: закрытая чем-то кнопка не нажмётся, как и у человека.
-    click: async (selector) => {
-      const at = await page.waitFor(`можно нажать ${selector}`, (s) => {
+    // gone: кнопка могла уйти сама — тогда нажимать нечего, и это не ошибка.
+    click: async (selector, { gone = false } = {}) => {
+      const at = await page.waitFor(`можно нажать ${selector}`, (s, mayBeGone) => {
         const el = document.querySelector(s);
+        if (!el && mayBeGone) return { gone: true };
         if (!el || el.disabled) return null;
         const middle = () => {
           const box = el.getBoundingClientRect();
@@ -49,8 +51,8 @@ export async function openGame(context, url, { width = 390, height = 844, mobile
         if (at) return at;
         el.scrollIntoView({ block: 'center', behavior: 'instant' });
         return middle();
-      }, selector);
-      await page.mouseClick(at.x, at.y);
+      }, selector, gone);
+      if (!at.gone) await page.mouseClick(at.x, at.y);
     },
   };
   await game.see('#newGame');
@@ -74,6 +76,9 @@ function fieldNow() {
 
 export const nowOn = (game) => game.page.evaluate(fieldNow);
 
+// «Дальше» торопит соседей, но они ходят и сами: пока палец тянется, кнопка бывает уже не нужна.
+export const hurryOn = (game) => game.click('#next', { gone: true });
+
 // Играет как человек: читает карту квартала, подписывает первое, что можно, заканчивает
 // ход, жмёт «Дальше», соседям не отказывает, в риск не ввязывается.
 // onTurn — в начале каждого своего хода; вернул false — остановиться на нём.
@@ -84,7 +89,7 @@ export async function playToReport(game, onTurn = async () => {}) {
     if (now.report) return;
     if (now.window) await game.click(`#${now.window}`);
     else if (now.finished) await game.click('#report');
-    else if (now.waiting) await game.click('#next');
+    else if (now.waiting) await hurryOn(game);
     else if (now.asking) await game.click('#endAnyway');
     else if (now.mine) {
       if (now.quarter !== turn && await onTurn(now) === false) return;
