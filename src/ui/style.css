@@ -199,7 +199,7 @@ button:disabled { cursor: default; }
 .window-body, .terms, .losses, .picks { display: grid; gap: 0.375rem; }
 .terms { padding: 0; list-style: none; }
 .term { display: flex; flex-wrap: wrap; align-items: center; gap: 0 0.5rem; padding-bottom: 0.25rem; border-bottom: 1px solid var(--line); }
-.term.total { border-bottom: 0; font-weight: 700; }
+.term.total { justify-content: space-between; border-bottom: 0; font-weight: 700; }
 .losses { padding-left: 1.125rem; }
 .plus { color: var(--stamp); }
 .signs { display: inline-flex; gap: 0.25rem; }

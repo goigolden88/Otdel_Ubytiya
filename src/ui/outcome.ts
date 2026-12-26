@@ -3,7 +3,7 @@
 
 import { CASE_LOST, CONSEQUENCES, COURT, RAID, type ConsequenceKind } from '../data/court.ts';
 import { RISK_TEXTS } from '../data/risk.ts';
-import { ME } from '../party.ts';
+import { ME, mySealAsk } from '../party.ts';
 import { rollBonus, rollChance, rollFrom } from '../rules/game.ts';
 import { raidCases } from '../rules/moves.ts';
 import { caseValue, district, findCase, jubileeValue, raidValue } from '../rules/state.ts';
@@ -73,8 +73,9 @@ function losses(g: Game, bet: Bet, cases: readonly Case[]): string[] {
       return [
         points(-n.courtFee),
         ...(signs ? [`Подписи на деле сгорят — ${signs}`] : []),
-        `Суд — по карте: ${COURT.map((c) => c.title.toLowerCase()).join(', ')} — ${veto(n.vetoQuarters)}`,
-        `Выпадет 1 — зверь выиграл дело: баллов за него нет, вето — ${veto(n.vetoQuartersLost)}`,
+        `Суд, что-то одно: ${COURT.map((c) => c.title.toLowerCase()).join(', ')} — ${veto(n.vetoQuarters)}`,
+        // Кубик уже остановился, и на нём не 1.
+        ...(mySealAsk(g) ? [] : [`Выпадет 1 — зверь выиграл дело: баллов за него нет, вето — ${veto(n.vetoQuartersLost)}`]),
       ];
     case 'meeting':
       return [`Карта последствия, одна из ${CONSEQUENCES.reduce((sum, c) => sum + c.count, 0)}: `

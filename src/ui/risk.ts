@@ -68,7 +68,7 @@ const signsRow = (n: number): HTMLElement[] =>
   (n ? [el('span', 'small signs', 'подписи ', ...Array.from({ length: n }, () => el('b', 'plus', '+1')))] : []);
 
 const facts = (c: Case, amount: number): (HTMLElement | string)[] =>
-  [el('b', '', caseText(c).name), el('span', 'small', THICKNESS[c.thickness] ?? ''), ...signsRow(c.signs), el('b', 'worth', signed(amount))];
+  [el('b', '', caseText(c).name), el('span', 'small', `№ ${c.id}, ${THICKNESS[c.thickness] ?? ''}`), ...signsRow(c.signs), el('b', 'worth', signed(amount))];
 
 const term = (label: string, amount: number): HTMLElement => el('li', 'term', el('span', '', label), el('b', 'worth', signed(amount)));
 const list = (id: string, rows: readonly string[]): HTMLElement => {

@@ -116,7 +116,7 @@ async function twoPlayers() {
       const before = await number('#points'), gone = (await game.all('.gone')).length;
       await game.click(`#${toSign}`);
       same(await number('#actionsLeft'), left, 'осталось действий после подписи');
-      if (left === 1) check(/стоит действий — 2, осталось — 1/.test(await game.text('#raid-0')), 'самовывоз не говорит, что действий мало');
+      if (left === 1) check(/стоит 2 действия, осталось 1/.test(await game.text('#raid-0')), 'самовывоз не говорит, что действий мало');
       if ((await game.all('.gone')).length > gone) {
         closed++;
         check(await number('#points') > before, 'дело закрыто, а баллов не прибавилось');

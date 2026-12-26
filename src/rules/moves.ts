@@ -27,7 +27,7 @@ export function whyNotSpecial(g: Game, turn: Turn, kind: Special): string | null
   if (turn.specials.length >= g.rules.options.specialsPerTurn) return 'особое действие уже было';
   if (kind !== 'move' && turn.specials.includes(kind)) return 'такое действие в этом ходу уже было';
   const cost = specialCost(g, kind);
-  if (turn.actions < cost) return turn.actions > 0 ? `стоит действий — ${cost}, осталось — ${turn.actions}` : 'действия кончились';
+  if (turn.actions < cost) return turn.actions > 0 ? `стоит ${cost} действия, осталось ${turn.actions}` : 'действия кончились';
   switch (kind) {
     case 'force':
     case 'meeting':
