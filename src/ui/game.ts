@@ -1,12 +1,14 @@
 // Поле. Рисуется заново от состояния партии после каждого хода; ходы — у правил,
 // чужой сейф — только через safeView. Ходы ботов идут сами, по одному, с паузой;
-// «Дальше» — сразу до хода человека.
+// «Дальше» — сразу до хода человека или до карты нового квартала.
 
 import { COURT } from '../data/court.ts';
 import { HABITS } from '../data/habits.ts';
 import { RISK_TEXTS } from '../data/risk.ts';
 import { TABLES } from '../data/tables.ts';
-import { ME, isMyTurn, myConsentAsk, mySealAsk, playOn, playToMe, waitsForMe, type Party } from '../party.ts';
+import {
+  cardWaits, ME, isMyTurn, myConsentAsk, myRiskAsk, mySealAsk, openQuarter, playOn, playToMe, waitsForMe, type Party,
+} from '../party.ts';
 import { act } from '../rules/game.ts';
 import { ladderTotal } from '../rules/ladder.ts';
 import { legalMoves, VETOED, whyNot, whyNotSpecial } from '../rules/moves.ts';
@@ -16,8 +18,10 @@ import { safeView } from '../rules/view.ts';
 import { caseCard, goneCard, habitChips, type Gone } from './case.ts';
 import { DEAL_TEXTS, dealWindow, type Deal, type Done } from './deal.ts';
 import { button, el, fill } from './dom.ts';
+import { eventWindow } from './event.ts';
 import { toMove, total, type Outcome } from './outcome.ts';
 import { arrivals, blockRows, protocol, recent } from './protocol.ts';
+import { quarterCard, traces, type Traces } from './quarter.ts';
 import { riskWindow } from './risk.ts';
 import { sheetWindow } from './sheet.ts';
 import { caseText, chief, count, isAutomat, place, side, signed, until } from './words.ts';
@@ -25,10 +29,11 @@ import { caseText, chief, count, isAutomat, place, side, signed, until } from '.
 const PAUSE_MS = 1400;                      // между ходами ботов
 // «Закончить ход» встаёт на место «Дальше»: второе быстрое нажатие не должно съесть ход.
 const GUARD_MS = 500;
-const PLAN_DONE = 'Личный план выполнен. ';
+const planWords = (gain: number): string => (gain ? `Личный план выполнен: ${signed(gain)}. ` : '');
 
-// Что изменил последний ход: каких дел больше нет, сколько это дало и что сказать внизу.
-interface Last { cases: readonly number[]; points: number; words: string }
+// Что изменил последний ход: каких дел больше нет, сколько это дало (и сколько из этого —
+// личный план) и что сказать внизу.
+interface Last { cases: readonly number[]; points: number; plan: number; words: string }
 
 export interface FieldDoes {
   moved(): void;                            // партия изменилась — пора записать
@@ -54,8 +59,12 @@ export function gameScreen(party: Party, does: FieldDoes): HTMLElement {
   let cameAt = -Infinity;
   let opener = '';                          // кнопка, открывшая окно
   let replied = '';                         // чем кончился ответ соседу
+  let trace: Traces = traces(party.game);   // что на поле изменила карта квартала
+  let reading = false;                      // карту перечитывают: боты ждут
+  let timer = 0;                            // пауза перед ходом бота
   const sheet = sheetWindow(screen, does);
-  const risk = riskWindow(screen, party, sheet, { become, closed: riskClosed, title: does.title });
+  const event = eventWindow(party, sheet, { closed: cardClosed, title: does.title });
+  const risk = riskWindow(screen, party, sheet, { become, closed: riskClosed, decided: riskDecided, title: does.title });
   const deal = dealWindow(party, sheet, { become, closed: dealClosed, title: does.title, replied: (words) => { arrive(words); wait(); } });
 
   // ── Ходы ──
@@ -83,8 +92,10 @@ export function gameScreen(party: Party, does: FieldDoes): HTMLElement {
   // Что дал мне ход без кубика — из журнала.
   function result(before: Game, cases: readonly number[], words = ''): { points: number; closed: boolean } {
     const added = party.game.log.slice(before.log.length);
-    const points = added.reduce((sum, e) => (e.kind === 'points' && e.seat === ME ? sum + e.amount : sum), 0);
-    last = { cases, points, words: `${words}${added.some((e) => e.kind === 'planDone') ? PLAN_DONE : ''}` };
+    const mine = added.flatMap((e) => (e.kind === 'points' && e.seat === ME ? [e] : []));
+    const sum = (list: typeof mine) => list.reduce((all, e) => all + e.amount, 0);
+    const points = sum(mine), plan = sum(mine.filter((e) => e.why === 'plan'));
+    last = { cases, points, plan, words: `${words}${planWords(plan)}` };
     return { points, closed: added.some((e) => e.kind === 'closed') };
   }
 
@@ -97,9 +108,29 @@ export function gameScreen(party: Party, does: FieldDoes): HTMLElement {
     if (o) {
       o.gone.forEach((points, id) => leave(id, 'left', points));
       if (o.lost && o.bet.for === 'force') leave(o.bet.case, 'won');
-      last = { cases: [...o.gone.keys()], points: total(o.terms), words: o.terms.some((t) => t.plan) ? PLAN_DONE : '' };
+      const plan = total(o.terms.filter((t) => t.plan));
+      last = { cases: [...o.gone.keys()], points: total(o.terms), plan, words: planWords(plan) };
     }
     windowClosed();
+  }
+
+  // Ответ на рисковую карту дан: квартал открыт, дальше — ходы.
+  function riskDecided(o: Outcome | null): void {
+    last = o && { cases: [], points: total(o.terms), plan: 0, words: '' };
+    arrive();
+    focusField();
+    wait();
+  }
+
+  function cardClosed(): void {
+    reading = false;
+    if (cardWaits(party)) {
+      party.read = party.game.quarter;
+      does.moved();
+      arrive();
+      focusField();
+    } else windowClosed();
+    wait();
   }
 
   function dealClosed(done: Done | null): void {
@@ -114,7 +145,12 @@ export function gameScreen(party: Party, does: FieldDoes): HTMLElement {
   function windowClosed(): void {
     render();
     const from = document.getElementById(opener) as HTMLButtonElement | null;
-    (from && !from.disabled ? from : document.getElementById('endTurn'))?.focus({ preventScroll: true });
+    if (from && !from.disabled) from.focus({ preventScroll: true });
+    else focusField();
+  }
+
+  function focusField(): void {
+    (document.getElementById('endTurn') ?? document.getElementById('next'))?.focus({ preventScroll: true });
   }
 
   const canSign = (g: Game) => isMyTurn(g) && legalMoves(g).some((m) => m.kind === 'sign');
@@ -134,17 +170,21 @@ export function gameScreen(party: Party, does: FieldDoes): HTMLElement {
     }
     answered();
     last = null;
-    become(act(party.game, { kind: 'end' }));
+    become(openQuarter(act(party.game, { kind: 'end' }), party.styles));
     arrive();                               // вдвоём свой ход бывает и два раза подряд
     window.scrollTo(0, 0);                  // вести от соседей — наверху
     wait();
   }
 
+  // Боты ждут и моего ответа, и пока я читаю карту квартала.
+  const paused = (): boolean => reading || cardWaits(party) || waitsForMe(party.game) || party.game.result !== null;
+
   function wait(): void {
-    if (waitsForMe(party.game) || party.game.result) return;
-    window.setTimeout(() => {
-      // Экран сменился или «Дальше» уже нажато — эта пауза больше ничья.
-      if (!screen.isConnected || waitsForMe(party.game) || party.game.result) return;
+    window.clearTimeout(timer);
+    if (paused()) return;
+    timer = window.setTimeout(() => {
+      if (!screen.isConnected || paused()) return; // экран сменился — эта пауза больше ничья
+      last = null;
       become(playOn(party.game, party.styles));
       arrive();
       wait();
@@ -157,24 +197,62 @@ export function gameScreen(party: Party, does: FieldDoes): HTMLElement {
     laid = workplaces(party.game, ME);
     gone.clear();
     render();
-    deal.resume();                          // бот остановился на просьбе к человеку
+    resume();
+  }
+
+  // Партия остановилась на вопросе к человеку или на новой карте — окно открывается само.
+  function resume(): void {
+    risk.resume();
+    deal.resume();
+    if (cardWaits(party) && (isMyTurn(party.game) || !waitsForMe(party.game))) event.open();
   }
 
   // ── Части поля ──
 
   function head(g: Game): HTMLElement {
     const me = district(g, ME);
-    const cell = (label: string, id: string, value: string, added = 0) => {
+    // event — что прибавила или отняла карта квартала: стоит рядом с подписью.
+    const cell = (label: string, id: string, value: string, added = 0, event = 0) => {
       const box = el('b', added ? 'bump' : '', value);
       box.id = id;
       // Прибавка — на месте подписи: шапка не меняет высоты, карты не съезжают.
-      return el('span', 'cell', box, added ? el('b', 'gain', signed(added)) : el('span', 'small', label));
+      return el('span', 'cell', box, added ? el('b', 'gain', signed(added))
+        : el('span', 'small', label, ...(event ? [' ', el('b', 'gain', signed(event))] : [])));
     };
     return el('div', 'head',
       cell('квартал', 'quarter', `${g.quarter} из ${g.rules.quarters}`),
       cell('баллы', 'points', count(me.points), last?.points),
-      cell('печати', 'seals', String(me.seals)),
-      cell('действия', 'actionsLeft', String(g.turn?.seat === ME ? g.turn.actions : 0)));
+      cell('печати', 'seals', String(me.seals), 0, trace.district(ME).seals),
+      cell('действия', 'actionsLeft', String(g.turn?.seat === ME ? g.turn.actions : 0), 0, -trace.fewerActions),
+      ...plan(g));
+  }
+
+  // Личный план — в прижатой шапке, поэтому виден всегда.
+  function plan(g: Game): HTMLElement[] {
+    const { plan: habit, planDone } = district(g, ME), { planCases, planGain } = g.rules.numbers;
+    if (!habit) return [];
+    const name = el('b', '', `«${HABITS[habit].short}»`);
+    // Не длиннее обычной строки: шапка не меняет высоты и здесь.
+    const row = last?.plan
+      ? el('p', 'plan', el('b', 'gain', `План ${signed(last.plan)}`), '. Новый: ', name, ` — ${planDone} из ${planCases}`)
+      : el('p', 'plan', 'План: ', name, ` — убыли ${planDone} из ${planCases}, даст ${signed(planGain)}`);
+    row.id = 'plan';
+    row.title = `Привычка «${HABITS[habit].full}»: убыть можно любым способом`;
+    return [row];
+  }
+
+  function quarterRow(g: Game): HTMLElement[] {
+    const card = quarterCard(g);
+    if (!card) return [];
+    const node = button('quarterCard', '', 'quarter-card', () => {
+      opener = 'quarterCard';
+      answered();
+      reading = true;
+      event.reread();
+    });
+    node.title = 'Перечитать карту квартала';
+    node.append(el('b', '', `Карта квартала: «${card.title}»`), el('span', 'small', card.rule));
+    return [node];
   }
 
   function news(g: Game): HTMLElement[] {
@@ -187,13 +265,13 @@ export function gameScreen(party: Party, does: FieldDoes): HTMLElement {
 
   function arrived(g: Game): HTMLElement[] {
     if (!isMyTurn(g)) return [];
-    const bans = district(g, ME).bans;
+    const { bans, plan } = district(g, ME);
     const rows = arrivals(g).map(({ case: c, zone, crowded, settled }) => {
       const zoneName = (z: number) => `«${TABLES[g.players].zones[z]!}»`;
       const home = settled ? 'законен — поселился у вас' : '«лишний» — к вам на стол';
       const to = zone !== null ? `в зону ${zoneName(zone)}`
         : crowded !== null ? `зона ${zoneName(crowded)} полна; ${home}` : home;
-      return el('li', 'arrival', el('b', '', caseText(c).name), habitChips(c, bans), el('span', '', to));
+      return el('li', 'arrival', el('b', '', caseText(c).name), habitChips(c, bans, settled ? null : plan), el('span', '', to));
     });
     const list = el('ul', 'arrivals', ...rows);
     list.id = 'arrivals';
@@ -206,12 +284,12 @@ export function gameScreen(party: Party, does: FieldDoes): HTMLElement {
     const own = g.turn?.seat === ME;
     const shown: readonly Case[] = own ? laid[at]! : [...now.values()];
     if (!shown.length) return el('p', 'empty', at ? 'Пусто' : 'Открытых дел нет');
-    const { bans } = district(g, ME);
+    const { bans, plan } = district(g, ME);
     const can = new Set(isMyTurn(g) ? legalMoves(g).flatMap((m) => (m.kind === 'sign' ? [m.case] : [])) : []);
     return el('ul', 'cases', ...shown.map((was) => {
       const c = now.get(was.id), left = gone.get(was.id);
       if (!c) return el('li', '', goneCard(was, left ?? { how: 'left', points: 0, height: 0 }, last?.cases.includes(was.id) ?? false));
-      return el('li', '', caseCard(c, bans, caseValue(g, c) + jubileeValue(g, c), can.has(c.id) ? () => sign(c.id) : null),
+      return el('li', '', caseCard(c, { bans, plan, marks: trace.marks(c) }, caseValue(g, c) + jubileeValue(g, c), can.has(c.id) ? () => sign(c.id) : null),
         ...(own ? [riskButton(`force-${c.id}`, { for: 'force', case: c.id }), dealButton('move', c),
           ...(at ? [dealButton('send', c)] : [])] : []));
     }));
@@ -278,12 +356,16 @@ export function gameScreen(party: Party, does: FieldDoes): HTMLElement {
     return names.length ? [el('p', 'settled', `${names.length > 1 ? 'Поселились' : 'Поселился'} по договору: ${names.join(', ')}`)] : [];
   }
 
+  // Что карта квартала сделала с участком.
+  const changed = (seat: number): HTMLElement[] => trace.district(seat).lines.map((line) => el('p', 'trace', line));
+
   function mine(g: Game): HTMLElement {
-    const me = district(g, ME);
+    const me = district(g, ME), { added } = trace.district(ME);
     const part = el('section', 'part',
       el('h2', '', `Ваш участок ${place(ME, g.players)}`),
-      el('ul', 'bans', ...me.bans.map((h) => el('li', '', el('b', '', `× ${HABITS[h].short}`), ` — ${HABITS[h].full}`))),
-      ...vetoes(g, ME),
+      el('ul', 'bans', ...me.bans.map((h) => el('li', '', el('b', '', `× ${HABITS[h].short}`), ` — ${HABITS[h].full}`,
+        ...(h === added ? [' ', el('span', 'chip mark', 'новый запрет')] : [])))),
+      ...changed(ME), ...vetoes(g, ME),
       cases(g, 0), ...placeRisks(g, 0), ...settled(g, ME),
       el('p', 'small', `Договоров: ${me.contracts}, в годовой отчёт ${signed(forContracts(g, ME))}${me.streak ? `. Вымпелов подряд: ${me.streak}` : ''}`));
     part.id = 'mine';
@@ -291,16 +373,18 @@ export function gameScreen(party: Party, does: FieldDoes): HTMLElement {
   }
 
   function zones(g: Game): HTMLElement {
+    const emptied = (z: number) => { const line = trace.zone(z); return line ? [el('p', 'trace', line)] : []; };
     const part = el('section', 'part',
       el('h2', '', 'Нейтральные зоны'),
       el('p', 'small', 'Здесь «лишние» все; подписать может любой участок.'),
-      el('div', 'zones', ...g.zones.map((_, z) => el('div', 'zone', el('h3', '', TABLES[g.players].zones[z]!), cases(g, z + 1), ...placeRisks(g, z + 1)))));
+      el('div', 'zones', ...g.zones.map((_, z) => el('div', 'zone', el('h3', '', TABLES[g.players].zones[z]!),
+        ...emptied(z), cases(g, z + 1), ...placeRisks(g, z + 1)))));
     part.id = 'zones';
     return part;
   }
 
   function neighbour(g: Game, seat: number): HTMLElement {
-    const d = district(g, seat), { doors, folders } = safeView(g, ME, seat);
+    const d = district(g, seat), { doors, folders } = safeView(g, ME, seat), { seals } = trace.district(seat);
     const at = side(g, ME, seat), automat = isAutomat(seat, g.players);
     const facts: [string, number][] = [
       ['Баллы', d.points], ['Печати', d.seals], ['Открытые дела', d.open.length], ['Вымпелы подряд', d.streak],
@@ -311,9 +395,10 @@ export function gameScreen(party: Party, does: FieldDoes): HTMLElement {
       el('p', '', el('b', '', chief(seat, g.players)), ...(automat ? [] : [` — ${place(seat, g.players)}`]),
         ...(at ? [' ', el('span', 'side', at)] : [])),
       el('p', '', 'Запреты: ', el('b', '', d.bans.map((h) => HABITS[h].short).join(', '))),
-      ...vetoes(g, seat),
+      ...changed(seat), ...vetoes(g, seat),
       automat ? el('p', 'small', 'Автомат: принимает за печать, сам не ходит')
-        : el('p', 'facts', ...facts.map(([label, n]) => el('span', 'fact', `${label} `, el('b', '', count(n))))),
+        : el('p', 'facts', ...facts.map(([label, n]) => el('span', 'fact', `${label} `, el('b', '', count(n)),
+          ...(label === 'Печати' && seals ? [' ', el('b', 'gain', signed(seals))] : [])))),
       ...settled(g, seat));
   }
 
@@ -331,8 +416,9 @@ export function gameScreen(party: Party, does: FieldDoes): HTMLElement {
         button('keepWorking', 'Ещё поработаю', 'main', () => { answered(); render(); }));
       return;
     }
-    if (mySealAsk(g) || myConsentAsk(g)) {  // ответ — в окне поверх поля
-      line.textContent = mySealAsk(g) ? 'Кубик брошен: решите о печати' : 'Сосед ждёт ответа';
+    if (mySealAsk(g) || myConsentAsk(g) || myRiskAsk(g)) { // ответ — в окне поверх поля
+      line.textContent = mySealAsk(g) ? 'Кубик брошен: решите о печати'
+        : myRiskAsk(g) ? 'Карта квартала: рискнёте или нет?' : 'Сосед ждёт ответа';
       return;
     }
     buttons.append(button('protocol', 'Протокол', 'plain', does.protocol));
@@ -346,8 +432,10 @@ export function gameScreen(party: Party, does: FieldDoes): HTMLElement {
     } else {
       line.textContent = `${replied}${g.turn ? `Ходит ${chief(g.turn.seat, g.players)}` : 'Канцелярия совещается'}`;
       buttons.append(button('next', 'Дальше', 'main', () => {
+        last = null;
         become(playToMe(party.game, party.styles));
         arrive();
+        wait();                             // новый квартал: боты ждут, пока карту не закроют
       }));
     }
   }
@@ -355,14 +443,14 @@ export function gameScreen(party: Party, does: FieldDoes): HTMLElement {
   function render(): void {
     const g = party.game;
     const focused = screen.contains(document.activeElement) ? document.activeElement!.id : '';
-    fill(body, head(g), ...news(g), ...arrived(g), mine(g), zones(g), rivals(g));
+    trace = traces(g);
+    fill(body, head(g), ...quarterRow(g), ...news(g), ...arrived(g), mine(g), zones(g), rivals(g));
     bar(g);
     if (focused) document.getElementById(focused)?.focus({ preventScroll: true });
   }
 
   render();
-  risk.resume();
-  deal.resume();
+  resume();
   wait();
   return screen;
 }

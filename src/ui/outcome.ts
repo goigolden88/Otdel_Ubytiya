@@ -2,13 +2,16 @@
 // шансы и числа — у правил, случившееся — из журнала.
 
 import { CASE_LOST, CONSEQUENCES, COURT, RAID, type ConsequenceKind } from '../data/court.ts';
+import { EVENTS, type RiskCard } from '../data/events.ts';
 import { RISK_TEXTS } from '../data/risk.ts';
 import { ME, mySealAsk } from '../party.ts';
 import { rollBonus, rollChance, rollFrom } from '../rules/game.ts';
 import { raidCases } from '../rules/moves.ts';
 import { caseValue, district, findCase, jubileeValue, raidValue } from '../rules/state.ts';
-import type { Bet, Case, Game, LogEntry, Move, Numbers, PointsFor } from '../rules/types.ts';
+import type { Case, Game, LogEntry, Move, Numbers, PointsFor, Venture } from '../rules/types.ts';
 import { THICKNESS } from './case.ts';
+import { opening } from './log.ts';
+import { details } from './quarter.ts';
 import { caseText, chief, count, plural, points, until } from './words.ts';
 
 // Слагаемое: beast — за убывшего зверя, plan — за личный план.
@@ -18,18 +21,32 @@ export const total = (terms: readonly Term[]): number => terms.reduce((sum, t) =
 
 const JUBILEE = 'Юбилей архива', RECORD = 'За рекордный срок';
 
-export function toMove(bet: Bet): Move {
-  return bet.for === 'force' ? { kind: 'force', case: bet.case }
-    : bet.for === 'meeting' ? { kind: 'meeting', cases: bet.cases } : { kind: 'raid', zone: bet.zone };
+export function toMove(bet: Venture): Move {
+  switch (bet.for) {
+    case 'risk':
+      return { kind: 'risk', take: true };
+    case 'force':
+      return { kind: 'force', case: bet.case };
+    case 'meeting':
+      return { kind: 'meeting', cases: bet.cases };
+    case 'raid':
+      return { kind: 'raid', zone: bet.zone };
+  }
 }
 
-export function betCases(g: Game, bet: Bet): readonly Case[] {
+// Карта квартала, если она рисковая: слова — из таблицы.
+const riskCard = (g: Game): RiskCard => EVENTS[g.event!] as RiskCard;
+export const betTitle = (g: Game, bet: Venture): string => (bet.for === 'risk' ? riskCard(g).title : RISK_TEXTS[bet.for].title);
+
+// Дела, которые закроет бросок; рисковая карта дел не касается.
+export function betCases(g: Game, bet: Venture): readonly Case[] {
+  if (bet.for === 'risk') return [];
   return bet.for === 'raid' ? raidCases(g, ME, bet.zone)
     : (bet.for === 'force' ? [bet.case] : bet.cases).map((id) => findCase(g, ME, id)!.case);
 }
 
 const signsOn = (cases: readonly Case[]): number => cases.reduce((sum, c) => sum + c.signs, 0);
-const worthOf = (g: Game, bet: Bet, c: Case): number => (bet.for === 'raid' ? raidValue(g, c) : caseValue(g, c));
+const worthOf = (g: Game, bet: Venture, c: Case): number => (bet.for === 'raid' ? raidValue(g, c) : caseValue(g, c));
 const fewerActions = (n: number): string => `−${n} ${plural(n, 'действие', 'действия', 'действий')} в следующий ход`;
 
 // ── До броска ──
@@ -46,11 +63,17 @@ export interface Stakes {
   sealed: number | null;                    // с печатью; null — печати нет
 }
 
-export function stakes(g: Game, bet: Bet): Stakes {
+const riskRule = (g: Game): { gain: number; loss: number } => {
+  const card = g.rules.events[g.event!];
+  return card?.kind === 'risk' ? card : { gain: 0, loss: 0 };
+};
+
+export function stakes(g: Game, bet: Venture): Stakes {
   const list = betCases(g, bet), me = district(g, ME);
   const cases = list.map((c) => ({ case: c, amount: worthOf(g, bet, c) }));
   const jubilee = list.reduce((sum, c) => sum + jubileeValue(g, c), 0);
   const extra: Term[] = [
+    ...(bet.for === 'risk' ? [{ label: betTitle(g, bet), amount: riskRule(g).gain }] : []),
     ...(bet.for === 'force' ? [{ label: RECORD, amount: g.rules.numbers.forceBonus }] : []),
     ...(jubilee ? [{ label: JUBILEE, amount: jubilee }] : []),
   ];
@@ -66,10 +89,12 @@ export function stakes(g: Game, bet: Bet): Stakes {
   };
 }
 
-function losses(g: Game, bet: Bet, cases: readonly Case[]): string[] {
+function losses(g: Game, bet: Venture, cases: readonly Case[]): string[] {
   const n = g.rules.numbers, me = district(g, ME), signs = signsOn(cases);
   const veto = (quarters: number) => until(g.quarter + quarters, g.rules.quarters);
   switch (bet.for) {
+    case 'risk':
+      return [points(-riskRule(g).loss)];
     case 'force':
       return [
         points(-n.courtFee),
@@ -114,7 +139,7 @@ function consequenceWords(kind: ConsequenceKind, n: Numbers): string {
 // ── После броска ──
 
 export interface Outcome {
-  bet: Bet;
+  bet: Venture;
   success: boolean;
   lost: boolean;                            // зверь выиграл дело
   die: number;
@@ -140,7 +165,7 @@ export function rollWords(die: number, bonus: number, seals: number, from: numbe
 }
 
 // before — партия до ответа, который решил бросок; after — после.
-export function outcome(before: Game, after: Game, bet: Bet): Outcome {
+export function outcome(before: Game, after: Game, bet: Venture): Outcome {
   const entries = sinceRoll(after.log);
   const find = <K extends LogEntry['kind']>(kind: K) =>
     entries.find((e): e is Extract<LogEntry, { kind: K }> => e.kind === kind);
@@ -148,13 +173,22 @@ export function outcome(before: Game, after: Game, bet: Bet): Outcome {
   const { die, bonus } = find('roll')!, { success } = find('rollResult')!;
   const paid = entries.reduce((sum, e) => (e.kind === 'seals' && e.seat === ME && e.why === 'roll' ? sum - e.amount : sum), 0);
   const mine = (why: PointsFor) => entries.reduce((sum, e) => (e.kind === 'points' && e.seat === ME && e.why === why ? sum + e.amount : sum), 0);
-  const texts = RISK_TEXTS[bet.for], list = success ? texts.done : texts.failed;
   const out: Outcome = {
     bet, success, die, lost: false,
     roll: rollWords(die, bonus, paid, rollFrom(after, bet.for)),
-    title: '', lines: [list[cases[0]!.id % list.length]!],
+    title: '', lines: [],
     card: null, terms: [], changes: [], gone: new Map(),
   };
+  if (bet.for === 'risk') {
+    out.title = success ? 'Удалось' : 'Сорвалось';
+    // Соседи отвечают на ту же карту: их исход — тут же.
+    out.lines.push(riskCard(before)[success ? 'done' : 'failed'], ...details(after, opening(after)));
+    if (success) out.terms.push({ label: betTitle(before, bet), amount: mine('risk') });
+    else out.changes.push(points(mine('risk')));
+    return out;
+  }
+  const texts = RISK_TEXTS[bet.for], list = success ? texts.done : texts.failed;
+  out.lines.push(list[cases[0]!.id % list.length]!);
   if (success) {
     out.title = bet.for === 'force' ? 'Дело закрыто' : bet.for === 'meeting' ? 'Собрание удалось' : RAID.done.title;
     if (bet.for === 'raid') out.lines.unshift(RAID.done.text);

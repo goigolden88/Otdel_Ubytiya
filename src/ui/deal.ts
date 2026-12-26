@@ -1,6 +1,7 @@
 // Окна договора поверх поля: кому переселить или переслать дело и что ответить соседу,
 // который просит сам. Нажатие «Переселить» — уже согласие на названную цену.
 
+import type { Habit } from '../data/habits.ts';
 import { TABLES } from '../data/tables.ts';
 import { answerNeighbour, ME, myConsentAsk, playOn, type Party } from '../party.ts';
 import { act } from '../rules/game.ts';
@@ -36,8 +37,8 @@ export interface DealWindow {
 }
 
 export function dealWindow(party: Party, sheet: Sheet, does: DealDoes): DealWindow {
-  const caseLine = (c: Case): HTMLElement =>
-    el('p', 'case-line', ...caseFacts(c), habitChips(c, district(party.game, ME).bans));
+  const caseLine = (c: Case, plan: Habit | null = null): HTMLElement =>
+    el('p', 'case-line', ...caseFacts(c), habitChips(c, district(party.game, ME).bans, plan));
 
   function whereFrom(g: Game, seat: number, id: number): string {
     const { zone } = findCase(g, seat, id)!;
@@ -75,7 +76,8 @@ export function dealWindow(party: Party, sheet: Sheet, does: DealDoes): DealWind
     const list = el('ul', 'offers', ...offers.map((offer) => offerRow(deal, c, offer)));
     list.id = 'offers';
     sheet.show(deal, DEAL_TEXTS[deal].title, () => close(null),
-      caseLine(c), ...(deal === 'move' ? moveGain(g, c) : [el('p', '', 'Баллов вам не даст: дело уйдёт на участок, где зверь «лишний»')]),
+      // Переселённый план выполняет, пересланный — нет.
+      caseLine(c, deal === 'move' ? district(g, ME).plan : null), ...(deal === 'move' ? moveGain(g, c) : [el('p', '', 'Баллов вам не даст: дело уйдёт на участок, где зверь «лишний»')]),
       list,
       el('div', 'bar',
         el('p', 'small', `Стоит действий — ${specialCost(g, deal)}, осталось — ${actions}. Особое действие — одно за ход.`

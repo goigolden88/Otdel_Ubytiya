@@ -8,13 +8,16 @@ import { caseText, signed } from './words.ts';
 
 export const THICKNESS =['', 'тонкое', 'среднее', 'толстое'];
 
-export function habitChips(c: Case, bans: readonly Habit[]): HTMLElement {
+const PLANNED = 'в план';
+
+// plan — привычка моего личного плана: подходит — ещё одна пометка.
+export function habitChips(c: Case, bans: readonly Habit[], plan: Habit | null = null): HTMLElement {
   return el('span', 'chips', ...c.habits.map((h) => {
     const banned = bans.includes(h);
     const chip = el('span', banned ? 'chip banned' : 'chip', banned ? `× ${HABITS[h].short}` : HABITS[h].short);
     chip.title = HABITS[h].full;
     return chip;
-  }));
+  }), ...(plan && c.habits.includes(plan) ? [el('span', 'chip planned', PLANNED)] : []));
 }
 
 function pips(c: Case): HTMLElement {
@@ -23,13 +26,17 @@ function pips(c: Case): HTMLElement {
   return row;
 }
 
+// С чем сверяют дело: запреты участка, привычка плана и пометки карты квартала.
+export interface Look { bans: readonly Habit[]; plan: Habit | null; marks: readonly string[] }
+
 // Дело — кнопка: нажал — подписал. onSign нет — подписать сейчас нельзя.
-export function caseCard(c: Case, bans: readonly Habit[], value: number, onSign: (() => void) | null): HTMLButtonElement {
+export function caseCard(c: Case, { bans, plan, marks }: Look, value: number, onSign: (() => void) | null): HTMLButtonElement {
   const { name, text } = caseText(c);
   const card = el('button', 'case',
     el('b', '', name),
     el('span', 'case-row', el('span', 'small', `№ ${c.id}`), el('b', 'worth', signed(value))),
-    habitChips(c, bans),
+    habitChips(c, bans, plan),
+    ...(marks.length ? [el('span', 'chips', ...marks.map((mark) => el('span', 'chip mark', mark)))] : []),
     ...(text ? [el('span', 'small case-text', text)] : []),
     el('span', 'case-row case-foot', el('span', 'small', `${THICKNESS[c.thickness] ?? ''}: ${c.signs} из ${c.thickness}`), pips(c)),
   );
@@ -39,7 +46,8 @@ export function caseCard(c: Case, bans: readonly Habit[], value: number, onSign:
   const banned = c.habits.filter((h) => bans.includes(h)).map((h) => HABITS[h].short);
   card.setAttribute('aria-label', `${name}, № ${c.id}. Привычки: ${c.habits.map((h) => HABITS[h].short).join(', ')}. `
     + `${banned.length ? `Запрещено на вашем участке: ${banned.join(', ')}. ` : ''}`
-    + `Дело ${THICKNESS[c.thickness] ?? ''}, подписей ${c.signs} из ${c.thickness}. За закрытие ${signed(value)}`);
+    + `${plan && c.habits.includes(plan) ? 'Подходит к личному плану. ' : ''}${marks.map((mark) => `Событие квартала: ${mark}. `).join('')}`
+    + `Дело ${THICKNESS[c.thickness] ?? ''},подписей ${c.signs} из ${c.thickness}. За закрытие ${signed(value)}`);
   if (onSign) card.addEventListener('click', onSign);
   return card;
 }

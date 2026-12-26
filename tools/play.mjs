@@ -3,11 +3,13 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { preview } from 'vite';
-import { createParty, ME, myConsentAsk, playOn, waitsForMe } from '../src/party.ts';
+import {
+  createParty, isMyTurn, ME, myConsentAsk, myRiskAsk, mySealAsk, openQuarter, playOn, playToMe, waitsForMe,
+} from '../src/party.ts';
 import { asksFee, paysFee } from '../src/rules/bots.ts';
 import { act } from '../src/rules/game.ts';
 import { whyNot } from '../src/rules/moves.ts';
-import { isLawful, neighbours } from '../src/rules/state.ts';
+import { isLawful, neighbours, workplaces } from '../src/rules/state.ts';
 import { sleep } from './browser.mjs';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -65,7 +67,8 @@ function fieldNow() {
   const has = (id) => document.getElementById(id) !== null;
   return {
     report: has('places'), finished: has('report'), waiting: has('next'), mine: has('endTurn'), asking: has('endAnyway'),
-    asked: has('acceptIt'),
+    // Окно, которое открылось само: просьба соседа, карта квартала, рисковая карта.
+    window: ['acceptIt', 'closeCard', 'refuseRisk'].find(has) ?? null,
     toSign: document.querySelector('.case:not([disabled])')?.id ?? null,
     quarter: document.getElementById('quarter')?.innerText ?? '',
   };
@@ -76,33 +79,36 @@ export const nowOn = (game) => game.page.evaluate(fieldNow);
 // «Дальше» торопит соседей, но они ходят и сами: пока палец тянется, кнопка бывает уже не нужна.
 export const hurryOn = (game) => game.click('#next', { gone: true });
 
-// Играет как человек: подписывает первое, что можно, заканчивает ход, жмёт «Дальше»,
-// соседям не отказывает.
+// Играет как человек: читает карту квартала, подписывает первое, что можно, заканчивает
+// ход, жмёт «Дальше», соседям не отказывает, в риск не ввязывается.
 // onTurn — в начале каждого своего хода; вернул false — остановиться на нём.
 export async function playToReport(game, onTurn = async () => {}) {
-  let fresh = true;
+  let turn = '';                            // квартал последнего своего хода: он в квартале один
   for (let step = 0; step < 1000; step++) {
     const now = await nowOn(game);
     if (now.report) return;
-    if (now.asked) await game.click('#acceptIt');
+    if (now.window) await game.click(`#${now.window}`);
     else if (now.finished) await game.click('#report');
-    else if (now.waiting) { await hurryOn(game); fresh = true; }
+    else if (now.waiting) await hurryOn(game);
     else if (now.asking) await game.click('#endAnyway');
     else if (now.mine) {
-      if (fresh && await onTurn(now) === false) return;
-      fresh = false;
+      if (now.quarter !== turn && await onTurn(now) === false) return;
+      turn = now.quarter;
       if (now.toSign) await game.click(`#${now.toSign}`);
       else {
         await game.click('#endTurn');
-        // Вдвоём свои ходы бывают подряд, без «Дальше» между ними.
-        const after = await nowOn(game);
-        fresh = after.mine && after.quarter !== now.quarter;
         // В первые полсекунды хода экран «Закончить ход» не слушает.
-        if (after.mine && !fresh) await sleep(50);
+        if ((await nowOn(game)).mine) await sleep(50);
       }
     }
   }
   throw new Error('партия не дошла до отчёта');
+}
+
+// Закрыть карту квартала; на рисковой — отказаться.
+export async function readCard(game) {
+  const { window: shown } = await nowOn(game);
+  if (shown) await game.click(`#${shown}`);
 }
 
 // ---------- Бросок первым же ходом ----------
@@ -111,7 +117,7 @@ export async function playToReport(game, onTurn = async () => {}) {
 // колод и чисел прогон не роняет. wanted получает партию после хода и что добавилось в журнал.
 function seedFor(bots, choose, wanted) {
   for (let seed = 1; seed <= 20_000; seed++) {
-    const { game } = createParty(bots + 1, seed);
+    const party = createParty(bots + 1, seed), game = toFirstTurn(party.game, party.styles);
     const move = choose(game);
     if (!move || whyNot(game, move)) continue;
     const after = act(game, move);
@@ -163,13 +169,19 @@ const anySend = (g) => {
 };
 const any = () => true;
 
+// Рисковую карту первого квартала прогон пропускает — как readCard.
+const toFirstTurn = (game, styles) =>
+  (myRiskAsk(game) ? openQuarter(act(game, { kind: 'risk', take: false }), styles) : game);
+
 // Бот просит человека сразу после его первого «Закончить ход».
 function askFor(bots, wanted) {
   for (let seed = 1; seed <= 20_000; seed++) {
     const { game, styles } = createParty(bots + 1, seed);
-    let g = act(game, { kind: 'end' });
-    while (!waitsForMe(g)) g = playOn(g, styles);
-    const ask = myConsentAsk(g);
+    let g = toFirstTurn(game, styles);
+    g = act(g, { kind: 'end' });
+    // Дальше первого квартала — уже карта второго.
+    while (!waitsForMe(g) && g.quarter === 1) g = playOn(g, styles);
+    const ask = g.quarter === 1 && myConsentAsk(g);
     if (ask && wanted(paysFee(g, styles[ask.from - 1]), g.districts[ask.from])) return { seed, bots };
   }
   throw new Error('нужная просьба не нашлась ни на одном зерне');
@@ -184,18 +196,84 @@ export const DEALS = {
   noDeal:   () => askFor(3, (pays) => !pays),
 };
 
+// ---------- Карта квартала и личный план ----------
+
+function search(what, look) {
+  for (let seed = 1; seed <= 20_000; seed++) {
+    const found = look(seed);
+    if (found) return { seed, ...found };
+  }
+  throw new Error(`${what}: не нашлось ни на одном зерне`);
+}
+const cardOf = (g) => (g.event === null ? null : g.rules.events[g.event]);
+
+// Первый квартал с рисковой картой: человек ввязался; wanted получает партию после броска.
+const gamble = (wanted) => () => search('рисковая карта', (seed) => {
+  const { game, styles } = createParty(3, seed);
+  if (!myRiskAsk(game)) return null;
+  const rolled = act(game, { kind: 'risk', take: true });
+  const after = openQuarter(rolled, styles);
+  return wanted(rolled, after.log.slice(game.log.length)) ? { bots: 2, card: cardOf(game) } : null;
+});
+const botRisks = (log) => log.some((e) => e.kind === 'riskAnswer' && e.seat !== ME && e.take);
+const firstCard = (event, wanted = any) => () => search(event, (seed) => {
+  const { game } = createParty(3, seed), card = cardOf(game);
+  return card.kind === 'calm' && card.event === event && wanted(game) ? { bots: 2 } : null;
+});
+
+export const QUARTERS = {
+  // Второй квартал: мой жилец стал «лишним», а чьё-то дело — законным. Первый ход — без подписей.
+  redaction: () => search('новая редакция', (seed) => {
+    const { game, styles } = createParty(3, seed);
+    if (!isMyTurn(game)) return null;
+    const g = playToMe(act(game, { kind: 'end' }), styles);
+    const changes = g.quarter === 2 ? g.log.filter((e) => e.kind === 'redaction' && e.extra.length) : [];
+    const mine = changes.find((e) => e.seat === ME);
+    return mine ? { bots: 2, extra: mine.extra } : null;
+  }),
+  risk:      gamble((g, log) => !mySealAsk(g) && has(log, 'rollResult').success && botRisks(log)),
+  riskSeal:  gamble((g) => mySealAsk(g) !== null),
+  riskLost:  gamble((g, log) => !mySealAsk(g) && !has(log, 'rollResult').success),
+  seals:     firstCard('seals'),
+  short:     firstCard('short'),
+  arrivals:  firstCard('arrivals'),
+  amnesty:   firstCard('amnesty'),
+  jubilee:   firstCard('jubilee', (g) => workplaces(g, ME).flat().some((c) => c.thickness === 3)),
+  // Двое с привычкой плана, и подписей хватает на первом же ходу.
+  plan: () => search('личный план', (seed) => {
+    const { game } = createParty(3, seed);
+    if (!isMyTurn(game)) return null;
+    const fit = workplaces(game, ME).flat().filter((c) => c.habits.includes(game.districts[ME].plan));
+    const [a, b] = fit.sort((x, y) => x.thickness - y.thickness);
+    return b && a.thickness + b.thickness <= game.turn.actions
+      ? { bots: 2, signs: [a, b].flatMap((c) => Array.from({ length: c.thickness }, () => c.id)), fit: fit.map((c) => c.id) } : null;
+  }),
+};
+
+// «Закончить ход», пока не спросят об оставшихся действиях: в первые полсекунды хода
+// кнопка не слушает.
+export async function askToEnd(game) {
+  for (let left = 40; !(await nowOn(game)).asking; left--) {
+    if (!left) throw new Error('вопроса об оставшихся действиях нет');
+    await game.click('#endTurn');
+    await sleep(50);
+  }
+}
+
 export async function endTurn(game) {
-  await game.click('#endTurn');
+  await askToEnd(game);
   await game.click('#endAnyway');
 }
 
 export const OPENER = { force: (m) => `#force-${m.case}`, meeting: () => '#meeting-0', raid: (m) => `#raid-${m.zone}` };
 
-export async function startParty(game, bots) {
+// До первого хода; unread — остановиться на карте квартала.
+export async function startParty(game, bots, { unread = false } = {}) {
   await game.click('#newGame');
   await game.click(`#bots${bots}`);
   await game.click('#start');
   await game.see('#mine');
+  if (!unread) await readCard(game);
 }
 
 // С поля — до окна «что на кону»; дела собрания выбраны.

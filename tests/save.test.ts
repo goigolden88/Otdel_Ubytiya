@@ -2,13 +2,13 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 import type { Players } from '../src/data/tables.ts';
-import { createParty, isMyTurn, myConsentAsk, playOn, restoreParty, type Party } from '../src/party.ts';
+import { createParty, isMyTurn, myConsentAsk, myRiskAsk, playOn, restoreParty, type Party } from '../src/party.ts';
 import { act } from '../src/rules/game.ts';
 import { legalMoves } from '../src/rules/moves.ts';
 import type { Game } from '../src/rules/types.ts';
 import { erase, load, save } from '../src/save.ts';
 import { startedNote } from '../src/ui/title.ts';
-import { END, playToTurn } from './table.ts';
+import { END, playToTurn, reply } from './table.ts';
 
 const KEY = 'ou_game';
 const TABLES: Players[] = [2, 3, 4, 5, 6];
@@ -49,7 +49,7 @@ function reopen(party: Party): Party {
 // Середина третьего своего хода: одна подпись стоит, действия остались.
 function midTurn(players: Players): Party {
   const { game, styles } = createParty(players, 11);
-  let g = game;
+  let g = playToTurn(game, styles);
   for (let turn = 1; turn < 3; turn++) g = playToTurn(myTurn(g), styles);
   g = act(g, firstSign(g)!);
   assert.ok(isMyTurn(g) && g.turn!.signed === 1 && g.turn!.actions > 0);
@@ -57,23 +57,26 @@ function midTurn(players: Players): Party {
 }
 
 test('закрыть и открыть — та же партия и тот же случай до самого отчёта, на любой стол', () => {
-  let asked = 0;
+  let asked = 0, risky = 0;
   for (const players of TABLES) {
     const party = midTurn(players);
     const end = toEnd(party);
     assert.deepEqual(toEnd(reopen(party)), end, `посреди своего хода, участков ${players}`);
 
-    // Закрывают после каждого хода бота и на каждой его просьбе.
+    // Закрывают после каждого хода бота, на каждой его просьбе и на рисковой карте.
     let { game } = party;
     const { styles } = party;
     while (!game.result) {
       if (myConsentAsk(game)) asked++;
-      const next = isMyTurn(game) ? myTurn(game) : myConsentAsk(game) ? act(game, { kind: 'consent', answer: 'accept' }) : playOn(game, styles);
-      game = reopen({ game: next, styles }).game;
+      if (myRiskAsk(game)) risky++;
+      const answer = reply(game);
+      const next = isMyTurn(game) ? myTurn(game) : answer ? act(game, answer) : playOn(game, styles);
+      game = reopen({ game: next, styles, read: next.quarter }).game;
     }
     assert.deepEqual(game, end, `после каждого хода, участков ${players}`);
   }
   assert.ok(asked > 0, 'ни один бот не попросил принять зверя');
+  assert.ok(risky > 0, 'ни одной рисковой карты');
 });
 
 test('подпись под «Продолжить» — квартал и баллы', () => {

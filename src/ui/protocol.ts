@@ -3,17 +3,18 @@
 // Начальники — и «он», и «она», поэтому фразы без глаголов прошедшего времени о них.
 
 import { CASE_LOST, CONSEQUENCES, COURT } from '../data/court.ts';
-import { EVENTS } from '../data/events.ts';
-import { HABITS } from '../data/habits.ts';
+import { EVENTS, FINAL_AUDIT } from '../data/events.ts';
 import { TABLES } from '../data/tables.ts';
 import { ME } from '../party.ts';
-import type { Case, Game, LogEntry, PointsFor } from '../rules/types.ts';
+import type { Case, Game, LogEntry } from '../rules/types.ts';
 import { visibleLog } from '../rules/view.ts';
 import { button, el } from './dom.ts';
+import { casesOf, parts, sum, type Entry, type Part } from './log.ts';
+import { details } from './quarter.ts';
 import { caseText, chief, count, place, signed } from './words.ts';
 
 export interface Block {
-  kind: 'quarter' | 'turn' | 'final';
+  kind: Part['kind'];
   quarter: number;
   seat: number | null;                      // чей ход
   title: string;
@@ -21,46 +22,11 @@ export interface Block {
   total: number;                            // баллы хозяина хода
 }
 
-type Entry<K extends LogEntry['kind']> = Extract<LogEntry, { kind: K }>;
-
-// ── Журнал — на части: начало квартала, ходы, подсчёт ──
-
-interface Part { kind: Block['kind']; quarter: number; seat: number | null; entries: LogEntry[] }
-
-const AT_THE_END: readonly PointsFor[] = ['openCases', 'seals', 'folders', 'contracts'];
-
-function parts(log: readonly LogEntry[]): Part[] {
-  const out: Part[] = [];
-  let now: Part = { kind: 'quarter', quarter: 0, seat: null, entries: [] };
-  const start = (kind: Part['kind'], seat: number | null, entries: LogEntry[] = []) => {
-    now = { kind, quarter: now.quarter, seat, entries };
-    out.push(now);
-  };
-  let drawn = 0;                            // сколько последних записей — карты начатого хода
-  for (const e of log) {
-    if (e.kind === 'dealt') continue;
-    if (e.kind === 'quarter') {
-      start('quarter', null);
-      now.quarter = e.quarter;
-    } else if (e.kind === 'turn') {
-      // Дела хода открываются до записи о самом ходе.
-      start('turn', e.seat, drawn ? now.entries.splice(-drawn) : []);
-    } else if (now.kind !== 'final' && (e.kind === 'finish' || (e.kind === 'points' && AT_THE_END.includes(e.why)))) {
-      start('final', null);
-    }
-    now.entries.push(e);
-    const last = now.entries[now.entries.length - 2];
-    drawn = e.kind !== 'drawn' ? 0 : last?.kind === 'drawn' && last.seat === e.seat ? drawn + 1 : 1;
-  }
-  return out;
-}
-
 // ── Слова ──
 
 export function protocol(g: Game, me = ME): Block[] {
   const log = visibleLog(g, me);
-  const cases = new Map<number, Case>();
-  for (const e of log) if (e.kind === 'dealt' || e.kind === 'drawn' || e.kind === 'closed') cases.set(e.case.id, e.case);
+  const cases = casesOf(log);
 
   const who = (seat: number) => chief(seat, g.players);
   const where = (seat: number) => `${place(seat, g.players)}${seat === me ? ' (вы)' : ''}`;
@@ -70,9 +36,6 @@ export function protocol(g: Game, me = ME): Block[] {
     return c ? caseText(c).name : `дело № ${id}`;
   };
   const left = (list: readonly Case[]) => `${list.length === 1 ? 'убыл' : 'убыли'} ${list.map((c) => caseText(c).name).join(', ')}`;
-
-  const sum = (entries: readonly LogEntry[], seat: number) =>
-    entries.reduce((total, e) => (e.kind === 'points' && e.seat === seat ? total + e.amount : total), 0);
 
   function turnBlock({ entries, quarter }: Part, seat: number): Block {
     const all = <K extends LogEntry['kind']>(kind: K) => entries.filter((e): e is Entry<K> => e.kind === kind);
@@ -137,53 +100,9 @@ export function protocol(g: Game, me = ME): Block[] {
   }
 
   function quarterBlock({ entries, quarter }: Part): Block {
-    const lines: string[] = [];
-    const risky: string[] = [], redacted: string[] = [], audited: string[] = [];
-    let audits = false, declined = false;
-    for (const e of entries) {
-      switch (e.kind) {
-        case 'event': {
-          const card = EVENTS[e.card]!;
-          lines.push(`«${card.title}». ${card.text}`);
-          audits = card.kind === 'calm' && card.event === 'revision';
-          break;
-        }
-        case 'finalAudit':
-          lines.push('Годовая сверка. Новых приписок и кляуз больше нет');
-          audits = true;
-          break;
-        case 'riskAnswer':
-          if (e.take) risky.push(`${who(e.seat)} ${signed(sum(entries, e.seat))}`);
-          else if (e.seat === me) declined = true;
-          break;
-        case 'redaction':
-          redacted.push(`${where(e.seat)}: вместо «${HABITS[e.removed].short}» — «${HABITS[e.added].short}»`);
-          break;
-        case 'amnesty':
-          lines.push(`Опустела зона ${zone(e.zone)}`);
-          break;
-        case 'drawn':
-          if (e.seat === me) lines.push(`Вам — ${caseText(e.case).name}: ${e.settled ? 'поселился' : '«лишний»'}`);
-          break;
-        case 'auditResult': {
-          const opened = entries.find((x) => x.kind === 'safeOpened' && x.seat === e.seat);
-          const sealed = entries.some((x) => x.kind === 'seals' && x.why === 'audit' && x.seat === e.seat);
-          const empty = entries.some((x) => x.kind === 'audit' && x.seat === e.seat && !x.folders);
-          const points = sum(entries, e.seat);
-          audited.push(`${who(e.seat)} — ${[
-            e.caught ? `поймали, папок −${e.lost}`
-              : sealed ? `отбой печатью${e.seat === me ? ', решено за вас' : ''}` : empty ? 'отчёт чист' : 'не поймали',
-            ...(opened?.kind === 'safeOpened' ? [`сейф вскрыт, папок — ${opened.lost}`] : []),
-          ].join(', ')}${points ? `, ${signed(points)}` : ''}`);
-          break;
-        }
-        default:
-      }
-    }
-    if (risky.length) lines.push(`Рискуют: ${risky.join(', ')}`);
-    if (declined) lines.push('Вы в риск не ввязались: решено за вас');
-    if (redacted.length) lines.push(`Запреты. ${redacted.join('; ')}`);
-    if (audits) lines.push(audited.length ? `Проверка: ${audited.join('; ')}` : 'Проверять нечего: приписок нет');
+    const event = entries.find((e): e is Entry<'event'> => e.kind === 'event');
+    const card = event ? EVENTS[event.card] : entries.some((e) => e.kind === 'finalAudit') ? FINAL_AUDIT : undefined;
+    const lines = [...(card ? [`«${card.title}». ${card.text}`] : []), ...details(g, entries, me)];
     return { kind: 'quarter', quarter, seat: null, title: `Квартал ${quarter} из ${g.rules.quarters}`, lines, total: 0 };
   }
 

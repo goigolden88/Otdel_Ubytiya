@@ -1,16 +1,17 @@
 // Окно рискованного хода поверх поля: что на кону → кубик → вопрос о печати → итог.
 // Бросок решён и записан до того, как кубик остановился: закрыть игру — не перебросить.
+// Рисковая карта квартала — тоже отсюда: вопрос вместо «что на кону», дальше то же самое.
 
-import { RISK_TEXTS } from '../data/risk.ts';
 import { TABLES } from '../data/tables.ts';
-import { ME, mySealAsk, type Party } from '../party.ts';
+import { ME, myRiskAsk, mySealAsk, openQuarter, type Party } from '../party.ts';
 import { act } from '../rules/game.ts';
 import { specialCost } from '../rules/moves.ts';
 import { district, findCase } from '../rules/state.ts';
-import type { Bet, Case, Game } from '../rules/types.ts';
+import type { Bet, Case, Game, Move, Venture } from '../rules/types.ts';
 import { suitcase } from './case.ts';
 import { button, el, fill } from './dom.ts';
-import { outcome, rollWords, stakes, toMove, total, type Outcome } from './outcome.ts';
+import { betTitle, outcome, rollWords, stakes, toMove, total, type Outcome, type Stakes } from './outcome.ts';
+import { quarterCard } from './quarter.ts';
 import { caseFacts, GUARD_MS, late, term, type Sheet } from './sheet.ts';
 import { count, place, signed } from './words.ts';
 
@@ -22,12 +23,13 @@ const LEAVE_ALL_MS = 1800;                  // …но все вместе — �
 export interface RiskDoes {
   become(next: Game): void;                 // партия изменилась
   closed(result: Outcome | null): void;     // окно закрыто; null — бросать не стали
+  decided(result: Outcome | null): void;    // то же о рисковой карте: квартал пошёл дальше
   title(): void;
 }
 
 export interface RiskWindow {
   open(bet: Bet, choice?: readonly Case[]): void; // choice — из чего выбирать дела собранию
-  resume(): void;                           // партию открыли на вопросе о печати
+  resume(): void;                           // партия ждёт ответа: рисковая карта или печать
 }
 
 const calm = (): boolean => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -79,6 +81,12 @@ function chance(id: string, label: string, value: string): HTMLElement {
   return el('span', 'cell chance', b, el('span', 'small', label));
 }
 
+const chances = ({ from, bonus, plain, sealed }: Stakes): HTMLElement =>
+  el('div', 'chances',
+    chance('chanceFrom', 'на кубике', `с ${Math.max(2, from - bonus)}`),
+    chance('chancePlain', 'без печати', percent(plain)),
+    chance('chanceSealed', 'с печатью', sealed === null ? 'печати нет' : percent(sealed)));
+
 // ── Окно ──
 
 export function riskWindow(screen: HTMLElement, party: Party, sheet: Sheet, does: RiskDoes): RiskWindow {
@@ -90,8 +98,12 @@ export function riskWindow(screen: HTMLElement, party: Party, sheet: Sheet, does
   function close(result: Outcome | null): void {
     hurry?.();
     sheet.close();
-    does.closed(result);
+    if (result?.bet.for === 'risk') does.decided(result);
+    else does.closed(result);
   }
+
+  // За моим ответом на карту квартала сразу отвечают соседи: итог у всех общий.
+  const go = (move: Move): void => does.become(openQuarter(act(party.game, move), party.styles));
 
   // ── Что на кону ──
 
@@ -137,7 +149,7 @@ export function riskWindow(screen: HTMLElement, party: Party, sheet: Sheet, does
     }
 
     function draw(): void {
-      const { cases, extra, total: sum, losses, from, signs, bonus, plain, sealed } = stakes(g, bet);
+      const now = stakes(g, bet), { cases, extra, total: sum, losses, from, signs, bonus } = now;
       const rows = bet.for === 'meeting' ? [] : cases.map(({ case: c, amount }) => el('li', 'term', ...facts(c, amount)));
       const gains = el('ul', 'terms', ...rows, ...extra.map((t) => term(t.label, t.amount)));
       const all = el('b', 'gain', signed(sum));
@@ -147,16 +159,13 @@ export function riskWindow(screen: HTMLElement, party: Party, sheet: Sheet, does
         ...(bet.for === 'meeting' ? picks(bet.cases) : []),
         el('h3', '', 'Удастся: ', all), ...(gains.children.length ? [gains] : []),
         el('h3', '', 'Сорвётся'), list('windowLosses', losses),
-        el('div', 'chances',
-          chance('chanceFrom', 'на кубике', `с ${Math.max(2, from - bonus)}`),
-          chance('chancePlain', 'без печати', percent(plain)),
-          chance('chanceSealed', 'с печатью', sealed === null ? 'печати нет' : percent(sealed))),
+        chances(now),
         el('p', 'small', `Успех с ${from}${bonus ? `, подписи дают +${bonus}` : ', подписей на делах нет'}${signs > bonus ? ` — больше не прибавить, хотя их ${signs}` : ''}. `
           + 'Чистая 1 — всегда провал.'));
     }
 
     draw();
-    show('stakes', RISK_TEXTS[bet.for].title, () => close(null),
+    show('stakes', betTitle(g, bet), () => close(null),
       el('p', 'small', where(g, bet, choice)), body,
       el('div', 'bar',
         el('p', 'small', `Стоит действий — ${specialCost(g, bet.for)}, осталось — ${g.turn!.actions}. Особое действие — одно за ход.`),
@@ -165,11 +174,40 @@ export function riskWindow(screen: HTMLElement, party: Party, sheet: Sheet, does
     hold();
   }
 
+  // ── Рисковая карта квартала ──
+
+  // «Назад» ведёт на титул, а вопрос ждёт: ответа за человека нет.
+  function gamble(): void {
+    const g = party.game, bet = { for: 'risk' } as const, card = quarterCard(g)!, now = stakes(g, bet);
+    const rule = el('p', 'rule', card.rule);
+    rule.id = 'cardRule';
+    show('gamble', card.title, does.title,
+      el('p', 'small', `Квартал ${g.quarter} из ${g.rules.quarters}. Каждый участок решает за себя`),
+      el('p', 'card-text', card.text),
+      el('h3', '', 'Рискнёте?'), rule, chances(now),
+      el('p', 'small', `Успех с ${now.from}. Чистая 1 — всегда провал.`),
+      ...(card.details.length ? [list('cardDetails', card.details)] : []),
+      el('div', 'bar',
+        el('p', 'small', `Печатей у вас — ${district(g, ME).seals}. Доплатить можно после броска.`),
+        el('div', 'bar-buttons',
+          late(button('refuseRisk', 'Отказаться', 'plain', () => {
+            party.read = g.quarter;
+            go({ kind: 'risk', take: false });
+            sheet.close();
+            does.decided(null);
+          })),
+          late(button('takeRisk', 'Ввязаться', 'main', () => {
+            party.read = g.quarter;
+            hold();
+            roll(bet);
+          })))));
+  }
+
   // ── Кубик ──
 
-  function roll(bet: Bet): void {
+  function roll(bet: Venture): void {
     const before = party.game;
-    does.become(act(before, toMove(bet)));
+    go(toMove(bet));
     const settle = () => {
       if (mySealAsk(party.game)) seal();
       else tell(outcome(before, party.game, bet));
@@ -199,11 +237,11 @@ export function riskWindow(screen: HTMLElement, party: Party, sheet: Sheet, does
     const g = party.game, { die, bonus, cost, bet } = mySealAsk(g)!;
     const { total: sum, losses, from } = stakes(g, bet);
     const answer = (use: boolean) => () => {
-      does.become(act(g, { kind: 'seal', use }));
+      go({ kind: 'seal', use });
       tell(outcome(g, party.game, bet));
     };
     show('seal', 'Доплатить печатью?', does.title,
-      el('p', 'small', RISK_TEXTS[bet.for].title),
+      el('p', 'small', betTitle(g, bet)),
       el('div', 'die-box', dieFace(die)),
       el('p', 'roll-words', `${rollWords(die, bonus, 0, from)}: не хватает ${cost}`),
       el('p', '', 'Доплатите — удастся: ', el('b', 'gain', signed(sum)), '. Нет — сорвётся:'),
@@ -259,7 +297,7 @@ export function riskWindow(screen: HTMLElement, party: Party, sheet: Sheet, does
 
   function tell(o: Outcome): void {
     show('outcome', o.title, () => close(o),
-      el('p', 'small', RISK_TEXTS[o.bet.for].title),
+      el('p', 'small', betTitle(party.game, o.bet)),
       el('div', 'die-line', dieFace(o.die), el('p', 'roll-words', o.roll)),
       ...o.lines.map((line) => el('p', '', line)),
       ...card(o), ...terms(o),
@@ -268,5 +306,11 @@ export function riskWindow(screen: HTMLElement, party: Party, sheet: Sheet, does
     hold();
   }
 
-  return { open, resume: () => { if (mySealAsk(party.game)) seal(); } };
+  return {
+    open,
+    resume() {
+      if (mySealAsk(party.game)) seal();
+      else if (myRiskAsk(party.game)) gamble();
+    },
+  };
 }

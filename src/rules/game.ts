@@ -212,11 +212,12 @@ function redaction(g: Game): void {
     const removed = d.bans[at]!;
     const added = free[below(g.random, free.length)]!;
     d.bans[at] = added;
-    note(g, { kind: 'redaction', seat, removed, added });
-    const all = [...d.open, ...d.residents];
+    const { open, residents } = d;
     d.open = [];
     d.residents = [];
-    for (const c of all) putCase(d, c);
+    for (const c of [...open, ...residents]) putCase(d, c);
+    const moved = (from: readonly Case[], to: readonly Case[]) => from.filter((c) => to.includes(c)).map((c) => c.id);
+    note(g, { kind: 'redaction', seat, removed, added, extra: moved(residents, d.open), lawful: moved(open, d.residents) });
   }
 }
 

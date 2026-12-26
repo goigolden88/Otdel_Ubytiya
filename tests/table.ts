@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import type { BotStyle } from '../src/data/bots.ts';
 import type { Habit } from '../src/data/habits.ts';
 import type { Players } from '../src/data/tables.ts';
-import { myConsentAsk, playToMe } from '../src/party.ts';
+import { isMyTurn, myConsentAsk, myRiskAsk, playToMe } from '../src/party.ts';
 import { act, newGame, type Setup } from '../src/rules/game.ts';
 import type { Case, Game, Move } from '../src/rules/types.ts';
 
@@ -47,10 +47,18 @@ export function withDie(g: Game, move: Move, die: number, wanted: (after: Game) 
 export const play = (g: Game, ...moves: Move[]): Game => moves.reduce(act, g);
 export const END: Move = { kind: 'end' };
 
-// До своего хода или конца партии; соседям человек не отказывает.
+// Ответ человека не в свой ход: соседям не отказывает, в риск не ввязывается.
+export const reply = (g: Game): Move | null =>
+  (myConsentAsk(g) ? { kind: 'consent', answer: 'accept' } : myRiskAsk(g) ? { kind: 'risk', take: false } : null);
+
+// До своего хода или конца партии.
 export function playToTurn(game: Game, styles: readonly BotStyle[]): Game {
-  let g = playToMe(game, styles);
-  while (myConsentAsk(g)) g = playToMe(act(g, { kind: 'consent', answer: 'accept' }), styles);
+  let g = game;
+  while (g.ask && !isMyTurn(g)) {
+    const move = reply(g), next = move ? act(g, move) : playToMe(g, styles);
+    if (next === g) break;                  // печать после своего броска — дело теста
+    g = next;
+  }
   return g;
 }
 
