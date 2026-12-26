@@ -84,26 +84,38 @@ test('бот-хозяин принимает всегда, но за толст�
   assert.equal(answer(3, (g) => { g.districts[0]!.seals = 0; }), 'refuse');
 });
 
-// Две простые тактики, которые независимая проверка находила сильнее всех: за столом с
-// тремя смешанными каждая должна брать не больше честной доли — 25 % и запас на случай.
-const firstSign = (moves: Move[]): Move => moves.find((m) => m.kind === 'sign') ?? { kind: 'end' };
-const TRICKS: Record<string, (g: Game, moves: Move[]) => Move> = {
-  'каждый квартал папка в сейф': (_, moves) => moves.find((m) => m.kind === 'door' && m.folder)
-    ?? moves.find((m) => m.kind === 'folder') ?? firstSign(moves),
+// Простые тактики, которые независимая проверка находила сильнее всех. Против одних
+// смешанных ботов каждая берёт не больше 30 % — и вчетвером, и вшестером.
+type Trick = (g: Game, moves: Move[]) => Move;
+const hide = (moves: Move[]) => moves.find((m) => m.kind === 'door' && m.folder);
+const report = (moves: Move[]) => moves.find((m) => m.kind === 'folder');
+const TRICKS: Record<string, Trick> = {
+  'приписчик, который всегда кладёт папку': (g, moves) => {
+    const move = botMove(g, 'faker');
+    return move.kind === 'door' ? hide(moves) ?? move : move;
+  },
+  'две папки в отчёт, три в сейф, дальше в отчёт': (g, moves) => {
+    const paper = botMove(g, 'paper');
+    if (paper.kind === 'sign' && g.turn!.actions > 1) return paper;
+    return (g.districts[g.turn!.seat]!.folders < 2 ? report(moves) : hide(moves)) ?? report(moves) ?? paper;
+  },
   'бумага и кляуза на толстый отчёт': (g, moves) => moves.find((m) => m.kind === 'complaint' && !m.safe && g.districts[m.target]!.folders >= 3)
     ?? botMove(g, 'paper'),
 };
 
-test('простая тактика не обыгрывает трёх смешанных ботов', () => {
+test('простая тактика не обыгрывает смешанных ботов', () => {
+  const games = 1200;
   for (const [name, trick] of Object.entries(TRICKS)) {
-    let wins = 0;
-    for (let seed = 0; seed < 1200; seed++) {
-      let g = newGame({ players: 4, seed });
-      const hero = seed % 4;
-      while (g.ask) g = act(g, g.ask.seat === hero && g.ask.kind === 'turn' ? trick(g, legalMoves(g)) : botMove(g, 'mixed'));
-      if (g.result!.winner === hero) wins++;
+    for (const players of [4, 6] as Players[]) {
+      let wins = 0;
+      for (let seed = 0; seed < games; seed++) {
+        let g = newGame({ players, seed });
+        const hero = seed % players;
+        while (g.ask) g = act(g, g.ask.seat === hero && g.ask.kind === 'turn' ? trick(g, legalMoves(g)) : botMove(g, 'mixed'));
+        if (g.result!.winner === hero) wins++;
+      }
+      assert.ok(wins / games <= 0.3, `${name}, за столом ${players}: ${(100 * wins / games).toFixed(1)} %`);
     }
-    assert.ok(wins / 1200 < 0.31, `${name}: ${(wins / 12).toFixed(1)} %`);
   }
 });
 

@@ -245,7 +245,7 @@ test('самовывоз: подписи дают не больше +3, печа
 test('самовывоз провален: вынесли отдел — баллы, печати, стул, подписи и сейф; дела на месте', () => {
   const g = withDie(shelves(1, (t) => { Object.assign(t.districts[0]!, { safe: 2, doors: 3, folders: 1 }); }), RAID, 1);
   const me = g.districts[0]!;
-  assert.deepEqual([me.points, me.seals, me.safe, me.doors, me.folders], [-3 - 2 * 2, 0, 0, 0, 1]);
+  assert.deepEqual([me.points, me.seals, me.safe, me.doors, me.folders], [-3 - 3 * 2, 0, 0, 0, 1]);
   assert.deepEqual([...me.open, ...g.zones[0]!].map((c) => [c.id, c.signs]), [[1, 0], [2, 0], [3, 0], [4, 0]]);
   let slow = act(g, END);
   while (slow.ask!.seat !== 0) slow = act(slow, END);
@@ -386,9 +386,9 @@ test('папка за дверью или пусто — соперник не �
   }
 });
 
-test('жалоба на сейф: с 5 вскрыт — пропало всё и −2 за папку, жалобщику +2 за папку; мимо — −1', () => {
+test('жалоба на сейф: с 5 вскрыт — пропало всё и −3 за папку, жалобщику +3 за папку; мимо — −1', () => {
   const open = withDie(hider(3, 2), crack, 5);
-  assert.deepEqual([open.districts[1]!.safe, open.districts[1]!.folders, open.districts[1]!.points, open.districts[0]!.points], [0, 2, -6, 6]);
+  assert.deepEqual([open.districts[1]!.safe, open.districts[1]!.folders, open.districts[1]!.points, open.districts[0]!.points], [0, 2, -9, 9]);
   assert.equal(safeView(open, 0, 1).doors, 0);
   const miss = act(withDie(hider(3), crack, 4), { kind: 'seal', use: false });
   assert.deepEqual([miss.districts[1]!.safe, miss.districts[1]!.points, miss.districts[0]!.points], [3, 0, -1]);
@@ -407,16 +407,16 @@ test('жалоба на пустой сейф: жалобщику −1, хозя
 
 test('проверка на чистой 6 находит и сейф; на другом числе о нём не узнать', () => {
   const found = withDie(hider(2, 0), complain, 6);
-  assert.deepEqual([found.districts[1]!.safe, found.districts[1]!.points, found.districts[0]!.points], [0, -4, 2]);
+  assert.deepEqual([found.districts[1]!.safe, found.districts[1]!.points, found.districts[0]!.points], [0, -6, 2]);
   const both = withDie(hider(2, 3), complain, 6);
-  assert.deepEqual([both.districts[1]!.safe, both.districts[1]!.folders, both.districts[1]!.points], [0, 2, -4 - 1]);
+  assert.deepEqual([both.districts[1]!.safe, both.districts[1]!.folders, both.districts[1]!.points], [0, 2, -6 - 1]);
   assert.equal(withDie(hider(2, 0), complain, 5).districts[1]!.safe, 2);
 });
 
 test('раскрытая тайная папка обходится дороже открытой', () => {
   const openLoss = withDie(faker(2, 0), complain, 5).districts[1]!, safeLoss = withDie(hider(2), crack, 5).districts[1]!;
   assert.deepEqual([openLoss.folders, openLoss.points], [1, -1]);
-  assert.deepEqual([safeLoss.safe, safeLoss.points], [0, -4]);
+  assert.deepEqual([safeLoss.safe, safeLoss.points], [0, -6]);
 });
 
 test('ревизия проверяет всех, у кого есть папки или закрывалась дверь', () => {
@@ -555,7 +555,7 @@ test('годовой отчёт: открытые дела, печати до т
     Object.assign(t.districts[0]!, { open: [paper(1, 1), paper(2, 1)], seals: 4, folders: 2, safe: 1, doors: 2, contracts: 4 });
     Object.assign(t.districts[1]!, { points: 10, seals: 0 });
   }), END);
-  assert.equal(g.districts[0]!.points, -2 + 3 + (2 + 6 + 10) + (1 + 1 + 3 + 4));
+  assert.equal(g.districts[0]!.points, -2 + 3 + (2 + 6 + 13) + (1 + 1 + 3 + 3));
   assert.equal(g.ask, null);
   assert.deepEqual([g.result!.winner, g.result!.order, g.result!.by], [0, [0, 1, 2], 'points']);
 });

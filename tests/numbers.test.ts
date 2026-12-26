@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { test } from 'node:test';
-import { BLUFF, FEAR } from '../src/data/bots.ts';
+import { BLUFF, DOUBT, FEAR } from '../src/data/bots.ts';
 import { CONSEQUENCES, COURT } from '../src/data/court.ts';
 import { EVENTS } from '../src/data/events.ts';
 import { HABIT_IDS } from '../src/data/habits.ts';
@@ -47,7 +47,7 @@ test('числа правил совпадают с расчётом', () => {
     ['дел для вымпела', N.openCasesForPennant, E.slack], ['открытое дело', N.openCaseFee, E.left],
     ['вымпелы', [...LADDERS.pennants], E.pen_step], ['договоры', [...LADDERS.contracts], E.move_step],
     ['приписки', [...LADDERS.folders], E.step],
-    ['пустая дверь у ботов', BLUFF, E.k_bluff], ['осторожность ботов', FEAR, E.k_loss],
+    ['пустая дверь у ботов', BLUFF, E.k_bluff], ['…и у чужих, по их мнению', DOUBT, E.k_doubt], ['осторожность ботов', FEAR, E.k_loss],
     ['особых за ход', OPTIONS.specialsPerTurn, E.special],
   ];
   for (const [what, game, sim] of pairs) assert.deepEqual(game, sim, what);
@@ -80,7 +80,7 @@ test('колоды: 14 спокойных и 10 рисковых событий,
 });
 
 test('лестница: с нуля по ступеням, дальше последней — столько же', () => {
-  assert.deepEqual([0, 1, 2, 3, 4, 9].map((i) => stepGain(LADDERS.folders, i)), [2, 6, 10, 12, 13, 13]);
+  assert.deepEqual([0, 1, 2, 3, 4, 9].map((i) => stepGain(LADDERS.folders, i)), [2, 6, 13, 15, 15, 15]);
   assert.equal(ladderTotal(LADDERS.contracts, 0), 0);
   assert.equal(ladderTotal(LADDERS.pennants, 6), 0 + 3 + 5 + 7 + 8 + 8);
 });

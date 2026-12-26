@@ -2,7 +2,7 @@
 // Оценки — из tools/sim.py: поменял здесь — доли побед разойдутся с эталоном
 // (npm run bots). Чужой план, колоду событий и число папок в чужом сейфе не смотрит.
 
-import { BLUFF, BOTS, FEAR, FEE_FROM_CONTRACTS, type Bot, type BotStyle } from '../data/bots.ts';
+import { BLUFF, BOTS, DOUBT, FEAR, FEE_FROM_CONTRACTS, type Bot, type BotStyle } from '../data/bots.ts';
 import { ladderTotal, stepGain } from './ladder.ts';
 import { legalMoves, raidCases } from './moves.ts';
 import { below, next, type Random } from './random.ts';
@@ -65,7 +65,7 @@ function rollWorth(g: Game, seat: number, from: number, bonus: number, win: numb
 // Папки в сейфе: свои — точно, чужие — догадка по числу закрытых дверей.
 function safeGuess(g: Game, me: number, seat: number): number {
   const { doors, folders } = safeView(g, me, seat);
-  return folders ?? Math.min(g.rules.numbers.safeCapacity, Math.floor(doors * (1 - BLUFF) + 0.5));
+  return folders ?? Math.min(g.rules.numbers.safeCapacity, Math.floor(doors * (1 - DOUBT) + 0.5));
 }
 
 // Сколько хозяин папок ждёт потерять на проверках до конца партии.
@@ -191,7 +191,7 @@ function scorer(g: Game, seat: number, bot: Bot): (move: Move) => number {
         const all = ladderTotal(ladders.folders, report + safe);
         if (move.safe) {
           const harm = harmTo(move.target, all - ladderTotal(ladders.folders, report) + numbers.safeFee * safe);
-          const empty = BLUFF ** safeView(g, seat, move.target).doors;
+          const empty = DOUBT ** safeView(g, seat, move.target).doors;
           const win = (1 - empty) * (numbers.safeGain * Math.max(1, safe) + harm) - empty * (numbers.complaintFee + numbers.safeSorry);
           return rollWorth(g, seat, numbers.safeFrom, 0, win, numbers.complaintFee);
         }

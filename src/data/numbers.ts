@@ -63,8 +63,8 @@ export const NUMBERS = {
   safeActions: 1,
   safeCapacity: 3,
   safeFrom: 5,                // жалоба на сейф: бросок жалобщика
-  safeFee: 2,                 // за каждую папку вскрытого сейфа
-  safeGain: 2,                // …и столько же за каждую — жалобщику
+  safeFee: 3,                 // за каждую папку вскрытого сейфа
+  safeGain: 3,                // …и столько же за каждую — жалобщику
   safeSorry: 1,               // сейф вскрыли по жалобе, а он пуст: хозяину — извинения
   complaintGain: 2,
   complaintFee: 1,
@@ -82,6 +82,6 @@ export const NUMBERS = {
 // Лестницы путей: сколько даёт первая, вторая… ступень; последнее число — для всех следующих.
 export const LADDERS = {
   pennants: [0, 3, 5, 7, 8],
-  contracts: [1, 1, 3, 4, 2],
-  folders: [2, 6, 10, 12, 13],
+  contracts: [1, 1, 3, 3, 2],
+  folders: [2, 6, 13, 15, 15],
 } as const;

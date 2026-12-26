@@ -7,10 +7,10 @@ HAB=6
 P=dict(bans=2, ap=3, cards=2, zone_share=.45, zone_cap=2, start=2, seal0=1, seal_inc=1, seal_cap=4, seal_end=1, end_seals=3, max_seals=1,
        val={1:2,2:3,3:5}, thick=(1,2,2,3,3), need=5, meet_need=4, raid_need=6, raid_signs=3, raid_fee=3, raid_ap=2, raid_cut=1, raid_val=2, raid_thick=1, plan_need=2, plan_bonus=3, force_plus=3, court_fee=1, veto=1, veto_lost=2, cons_fee=1, cons_fee2=2, cons_ap=1, jub=1, ev_seal=1, ev_cut=1,
        move_val=1, move_cut=2, host_gain=1, host_cap=1, left=1, pen=True, fakes=True, stop=1, meet_max=2, meet_thick=2,
-       step=(2,6,10,12,13), pen_step=(0,3,5,7,8), move_step=(1,1,3,4,2), found_fee=1, hunter=2, hunter_fee=1, aud=6, aud_sure=6, safe_cap=3, safe_ap=1, safe_need=5, safe_fee=2, safe_gain=2, sorry=1, k_bluff=.45, k_loss=.3, slack=1,
+       step=(2,6,13,15,15), pen_step=(0,3,5,7,8), move_step=(1,1,3,3,2), found_fee=1, hunter=2, hunter_fee=1, aud=6, aud_sure=6, safe_cap=3, safe_ap=1, safe_need=5, safe_fee=3, safe_gain=3, sorry=1, k_bluff=.45, k_doubt=.1, k_loss=.3, slack=1,
        special=1, rotate=True, notes=False, deck=True, goal='points', dice=True, events=True, counter=True,
        quarters={2:8,3:7,4:7,5:6,6:6}, zones={2:2,3:3,4:3,5:4,6:5}, auto={2:1})
-# k_… — привычки ботов, а не правила: как часто за дверью пусто и какая доля расчётной потери от проверок их пугает
+# k_… — привычки ботов, а не правила: как часто за дверью пусто, как часто пусто за чужой, по их мнению, и какая доля расчётной потери от проверок их пугает
 # что бот делает сам (хозяином при переселении соглашается быть любой); margin — запас выгоды, без которого не бросает
 A=lambda *a,margin=0,**k:dict(does=set(a),margin=margin,love=k)       # love — верность своему пути
 BOTS=dict(paper=A('sign','send','audit'), risk=A('sign','force','meet','raid','event','audit',margin=-.3,force=2,meet=1,raid=3), trade=A('sign','move','event','send','audit',margin=.5,move=4), faker=A('sign','fake','event','audit',margin=.5,fake=9),
@@ -35,7 +35,7 @@ def game(st,rng,P=P):
     mar=lambda t,k: P[t][min(k,len(P[t])-1)]             # сколько даёт следующая ступень лестницы
     tot=lambda t,k: sum(mar(t,x) for x in range(k))
     look=lambda t,k: (mar(t,k)+mar(t,k+1))/2
-    seen=lambda me,j: safe[j] if me==j else min(P['safe_cap'],int(doors[j]*(1-P['k_bluff'])+.5))   # чужой сейф: видны только закрытые двери
+    seen=lambda me,j: safe[j] if me==j else min(P['safe_cap'],int(doors[j]*(1-P['k_doubt'])+.5))   # чужой сейф: видны только закрытые двери
     shown=lambda me,i: pts[i]+tot('step',fake[i]+seen(me,i))+tot('move_step',con[i])
     def put(i,c): (res if legal(c,i) else sec)[i].append(c)
     for i in N:
@@ -162,7 +162,7 @@ def game(st,rng,P=P):
                             opts.append((p*(P['hunter']+harm)-(1-p)*1,'audit',j,None))
                         if doors[j]:
                             sk=seen(i,j); k=fake[j]+sk; harm=(tot('step',k)-tot('step',fake[j])+P['safe_fee']*sk)/(1 if n==2 else 2 if j==top else n)
-                            full=1-P['k_bluff']**doors[j]          # пустой сейф: жалобщик извиняется
+                            full=1-P['k_doubt']**doors[j]          # пустой сейф: жалобщик извиняется
                             opts.append((ev_roll(i,0,full*(P['safe_gain']*max(1,sk)+harm)-(1-full)*(P['hunter_fee']+P['sorry']),P['hunter_fee'],P['safe_need']),'crack',j,None))
                 if P['counter'] and 'send' in does and 'send' not in used:
                     for j in {(i+1)%n,(i-1)%n}-{i}:
