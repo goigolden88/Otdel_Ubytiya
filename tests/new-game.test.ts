@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { CHIEFS, DISTRICTS, TABLES } from '../src/data/tables.ts';
-import { plural, tableSummary } from '../src/ui/new-game.ts';
+import { tableSummary } from '../src/ui/new-game.ts';
+import { plural } from '../src/ui/words.ts';
 
 test('строка о партии — по-русски при любом столе', () => {
   assert.equal(tableSummary(2), '8 кварталов, 2 нейтральные зоны (Вокзал, Поляна), около 18 минут');

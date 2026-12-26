@@ -3,6 +3,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { preview } from 'vite';
+import { sleep } from './browser.mjs';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -49,19 +50,68 @@ export async function openGame(context, url, { width = 390, height = 844, mobile
   return game;
 }
 
+// Партию с заданным случаем открывает адрес: ?seed=7.
+export const withSeed = (url, seed) => `${url}?seed=${seed}`;
+
+// Что сейчас на поле. Выполняется в странице.
+function fieldNow() {
+  const has = (id) => document.getElementById(id) !== null;
+  return {
+    report: has('places'), finished: has('report'), waiting: has('next'), mine: has('endTurn'), asking: has('endAnyway'),
+    toSign: document.querySelector('.case:not([disabled])')?.id ?? null,
+    quarter: document.getElementById('quarter')?.innerText ?? '',
+  };
+}
+
+export const nowOn = (game) => game.page.evaluate(fieldNow);
+
+// Играет как человек: подписывает первое, что можно, заканчивает ход, жмёт «Дальше».
+// onTurn — в начале каждого своего хода; вернул false — остановиться на нём.
+export async function playToReport(game, onTurn = async () => {}) {
+  let fresh = true;
+  for (let step = 0; step < 1000; step++) {
+    const now = await nowOn(game);
+    if (now.report) return;
+    if (now.finished) await game.click('#report');
+    else if (now.waiting) { await game.click('#next'); fresh = true; }
+    else if (now.asking) await game.click('#endAnyway');
+    else if (now.mine) {
+      if (fresh && await onTurn(now) === false) return;
+      fresh = false;
+      if (now.toSign) await game.click(`#${now.toSign}`);
+      else {
+        await game.click('#endTurn');
+        // Вдвоём свои ходы бывают подряд, без «Дальше» между ними.
+        const after = await nowOn(game);
+        fresh = after.mine && after.quarter !== now.quarter;
+        // В первые полсекунды хода экран «Закончить ход» не слушает.
+        if (after.mine && !fresh) await sleep(50);
+      }
+    }
+  }
+  throw new Error('партия не дошла до отчёта');
+}
+
 // Что вылезло: прокрутка вбок, край окна, надпись шире кнопки, кнопка мельче пальца.
 // Выполняется в странице.
 export function measure() {
   const out  = [];
   const root = document.documentElement;
   if (root.scrollWidth > root.clientWidth) out.push(`прокрутка вбок на ${root.scrollWidth - root.clientWidth} px`);
-  for (const el of document.querySelectorAll('button, p, h1, h2, li')) {
+  for (const el of document.querySelectorAll('button, p, h1, h2, h3, li, .cell, .chips, .chip, .case-row, .gone, .fact, .side, .place-name')) {
     if (el.getClientRects().length === 0) continue;
     const box  = el.getBoundingClientRect();
     const name = `«${el.innerText.trim().slice(0, 40) || el.id}»`;
     if (box.left < 0 || box.right > innerWidth) out.push(`${name} за краем окна`);
     if (el.scrollWidth > el.clientWidth + 1) out.push(`${name} шире своего места`);
     if (el.tagName === 'BUTTON' && box.height < 44) out.push(`${name} ниже 44 px`);
+    const card = el.closest('.case, .gone, .neighbour, .arrival')?.getBoundingClientRect();
+    if (card && (box.right > card.right + 1 || box.bottom > card.bottom + 1)) out.push(`${name} вылезла из своей карточки`);
+  }
+  // Кнопки одного ряда — одной высоты.
+  for (const row of document.querySelectorAll('.bar-buttons, .choices')) {
+    const heights = [...row.children].map((b) => Math.round(b.getBoundingClientRect().height));
+    if (new Set(heights).size > 1) out.push(`кнопки ряда разной высоты: ${heights.join(', ')}`);
   }
   return out;
 }

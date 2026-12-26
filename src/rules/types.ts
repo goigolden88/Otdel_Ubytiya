@@ -120,6 +120,7 @@ export type PointsFor =
 export type SealsFor = 'quarter' | 'event' | 'roll' | 'audit' | 'fee' | 'consequence' | 'raidFailed';
 
 export type LogEntry =
+  | { kind: 'dealt'; case: Case; seat: number | null; zone: number | null } // раздача: на участок или в зону
   | { kind: 'quarter'; quarter: number; first: number }
   | { kind: 'event'; card: number }       // номер карты в таблице событий
   | { kind: 'finalAudit' }

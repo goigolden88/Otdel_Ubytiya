@@ -1,0 +1,28 @@
+// Слова, общие для экранов: числа, имена участков и дел.
+
+import { CASES, NAMES } from '../data/cases.ts';
+import { CHIEFS, DISTRICTS, SMEZHNIK } from '../data/tables.ts';
+import type { Case } from '../rules/types.ts';
+
+// 1 бот, 2 бота, 5 ботов.
+export function plural(n: number, one: string, few: string, many: string): string {
+  const tail = n % 100;
+  if (tail >= 11 && tail <= 14) return many;
+  if (n % 10 === 1) return one;
+  return n % 10 >= 2 && n % 10 <= 4 ? few : many;
+}
+
+export const count = (n: number): string => String(n).replace('-', '−');
+export const signed = (n: number): string => (n > 0 ? `+${n}` : count(n));
+
+export const isAutomat = (seat: number, players: number): boolean => seat >= players;
+export const chief = (seat: number, players: number): string => (isAutomat(seat, players) ? SMEZHNIK : CHIEFS[seat]!);
+// «Опушка»; у «Смежника» участок — он сам.
+export const place = (seat: number, players: number): string =>
+  `«${isAutomat(seat, players) ? SMEZHNIK : DISTRICTS[seat]!}»`;
+
+// Строка дела — по паре привычек; своей строки нет — только имя, по номеру дела.
+export function caseText(c: Case): { name: string; text: string } {
+  const own = CASES.find(({ habits }) => c.habits.includes(habits[0]) && c.habits.includes(habits[1]));
+  return own ? { name: own.name, text: own.text } : { name: NAMES[c.id % NAMES.length]!, text: '' };
+}

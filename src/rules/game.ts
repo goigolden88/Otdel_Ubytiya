@@ -11,8 +11,8 @@ import { ladderTotal, stepGain } from './ladder.ts';
 import { raidCases, specialCost, whyNot } from './moves.ts';
 import { below, createRandom, deck, next, rollDie, sample, shuffle } from './random.ts';
 import {
-  caseValue, changeSeals, copyGame, district, findCase, gain, isEvent, isLast, isSmezhnik, isThick,
-  note, putCase, raidValue, replaceCase, takeCase,
+  caseValue, changeSeals, copyGame, district, findCase, gain, isEvent, isLast, isSmezhnik,
+  jubileeValue, note, putCase, raidValue, replaceCase, takeCase,
 } from './state.ts';
 import type {
   Case, ClosedBy, ConsentAnswer, ConsequenceRule, CourtRule, DecidedBy, District, EventRule, Game,
@@ -81,6 +81,8 @@ export function newGame(setup: Setup): Game {
   for (let i = 0; i < setup.players; i++) g.districts.push(createDistrict(g, true));
   if (rules.smezhnik) g.districts.push(createDistrict(g, false));
   for (let z = 0; z < rules.zones; z++) g.zones.push([newCase(g)]);
+  g.districts.forEach((d, seat) => d.open.forEach((c) => note(g, { kind: 'dealt', case: c, seat, zone: null })));
+  g.zones.forEach((list, zone) => list.forEach((c) => note(g, { kind: 'dealt', case: c, seat: null, zone })));
   advance(g);
   return g;
 }
@@ -254,7 +256,7 @@ function close(g: Game, seat: number, c: Case, by: ClosedBy): void {
   gain(g, seat, by === 'move' ? Math.max(numbers.moveMinimum, caseValue(g, c) - numbers.moveCut)
     : by === 'raid' ? raidValue(g, c) : caseValue(g, c), by);
   // Переселённое дело не закрыто, а передано соседу: юбилей архива его не считает.
-  if (by !== 'move' && isThick(g, c) && isEvent(g, 'jubilee')) gain(g, seat, numbers.jubileeGain, 'jubilee');
+  if (by !== 'move') gain(g, seat, jubileeValue(g, c), 'jubilee');
   d.departed++;
   if (d.plan && c.habits.includes(d.plan) && ++d.planDone >= numbers.planCases) {
     note(g, { kind: 'planDone', seat });
