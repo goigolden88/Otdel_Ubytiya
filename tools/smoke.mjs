@@ -6,11 +6,11 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { launch } from './browser.mjs';
 import {
-  DEALS, OPENER, QUARTERS, RISKS, ROOT, askToEnd, endTurn, hurryOn, measure, nowOn, openGame, openRisk, playToReport, readCard, seeStep,
-  serve, startParty as start, withSeed,
+  DEALS, OPENER, PAPERS, QUARTERS, RISKS, ROOT, askToEnd, endTurn, hurryOn, measure, nowOn, openGame, openRisk, passTurn, passTurns,
+  playToReport, readCard, seeStep, serve, startParty as start, toFinalAudit, toMyTurn as reachMyTurn, withSeed, writeFolders,
 } from './play.mjs';
 
-const LIMIT_MS = 240_000;
+const LIMIT_MS = 360_000;
 const SEED = 7;                             // в адресе страницы: партии прогона всегда одни и те же
 const web = path.join(ROOT, 'dist-web', 'otdel-ubytiya.html');
 
@@ -81,14 +81,22 @@ const startParty = (bots, options) => start(game, bots, options);
 const myTurn = async () => { const now = await nowOn(game); return now.mine && !now.window; };
 
 // До своего следующего хода: карты читает, другим соседям не отказывает.
-async function toMyTurn() {
-  for (let left = 60; ; left--) {
-    const { mine, window: shown } = await nowOn(game);
-    if (mine && !shown) return;
-    check(left, 'свой ход не наступил');
-    if (shown) await game.click(`#${shown}`);
-    else await hurryOn(game);
-  }
+const toMyTurn = () => reachMyTurn(game);
+
+// Годовой отчёт: слагаемые каждого сходятся с итогом, путь назван, протокол не пуст.
+async function reportAdds() {
+  const rows = await game.page.evaluate(() => {
+    const number = (el) => Number(el.innerText.replace('−', '-'));
+    return [...document.querySelectorAll('#places > li')].map((li) => ({
+      total: number(li.querySelector('.fact b')), sum: [...li.querySelectorAll('.articles b')].reduce((all, b) => all + number(b), 0),
+      articles: li.querySelectorAll('.articles li').length,
+    }));
+  });
+  for (const { total, sum, articles } of rows) same(`${sum}, статей ${articles}`, `${total}, статей 8`, 'слагаемые против итога');
+  await says('#path', 'уть');
+  check((await game.text('#myLine')).length > 10, 'не сказано, чего мне не хватило');
+  const odd = (await game.all('#oddities li')).length;
+  check(odd >= 3 && odd <= 5, `в протоколе нелепых дел записей — ${odd}`);
 }
 
 const says = async (selector, words) => {
@@ -110,7 +118,8 @@ async function wholeParty(bots) {
       document.getElementById('zones').getBoundingClientRect().top - document.getElementById('mine').getBoundingClientRect().top));
   });
   same(turns, { 1: 8, 3: 7, 5: 6 }[bots], `своих ходов за партию, ботов ${bots}`);
-  same((await game.all('#places li')).length, bots + 1, 'строк в годовом отчёте');
+  same((await game.all('#places > li')).length, bots + 1, 'строк в годовом отчёте');
+  await reportAdds();
   await fits('годовой отчёт');
   return Math.round(farthest);
 }
@@ -171,7 +180,8 @@ async function twoPlayers() {
       await secretKept(`поле, квартал ${quarter}`);
     });
     same(turns, 7, 'своих ходов после первого');
-    same((await game.all('#places li')).length, 2, 'строк в годовом отчёте');
+    same((await game.all('#places > li')).length, 2, 'строк в годовом отчёте');
+    await reportAdds();
     await fits('годовой отчёт');
     await game.click('#again');
     await game.see('#mine');
@@ -515,6 +525,180 @@ async function deals(browser, address) {
   });
 }
 
+// ---------- Приписки, кляуза, проверка ----------
+
+async function papers(browser, address) {
+  const from = async (found, name, action) => {
+    await step(`${name} (зерно ${found.seed})`, async () => {
+      const context = await browser.newContext(), url = withSeed(address, found.seed);
+      game = await openGame(context, url);
+      await startParty(found.bots);
+      await action(found, async () => {
+        await game.page.close();
+        game = await openGame(context, url);
+      });
+    });
+    await game.page.close();
+    game = null;
+  };
+  const openFolder = async () => { await game.click('#folder'); await seeStep(game, 'folder'); };
+  const openComplaint = async () => { await game.click('#complaint'); await seeStep(game, 'complaint'); };
+  const seen = async (seat, words) => says(`#neighbours li:nth-child(${seat})`, words);
+  // Чужая папка в записи меняется, а поле — нет.
+  const secretInRecord = async () => {
+    const before = await game.text('#app');
+    const changed = await game.page.evaluate(() => {
+      const record = JSON.parse(localStorage.getItem('ou_game')), { districts, log } = record.value.game;
+      const shut = districts.filter((d, seat) => seat && d.doors);
+      for (const d of shut) d.safe = d.safe ? 0 : 1;
+      for (const e of log) if (e.kind === 'safe' && e.seat) e.folder = !e.folder;
+      localStorage.setItem('ou_game', JSON.stringify(record));
+      return shut.length;
+    });
+    check(changed, 'ни одной закрытой двери — взять другое зерно');
+    await game.page.reload();
+    await game.see('#mine');
+    same(await game.text('#app'), before, 'поле при другом числе папок в чужом сейфе');
+  };
+
+  await from(PAPERS.first(), 'приписать в отчёт: даром, на виду; «Назад» ничего не тратит', async () => {
+    const before = await fieldText();
+    await openFolder();
+    await fits('окно «Приписать»');
+    await says('#folderTerms', 'Эта папка в годовом отчёте прибавит');
+    await says('#folderOffers', 'Закрыли дверь — положили папку в сейф или ничего: соперники видят только дверь.');
+    await says('#folderOffers', 'Вскроют — все папки пропали, по −3 за каждую; сейф пуст — извиняется жалобщик.');
+    await says('#folderOffers', 'ловят только на 6 — 17 %');
+    await goBack();
+    await windowGone();
+    same(await fieldText(), before, 'поле после «Назад»');
+    await openFolder();
+    await game.click('#toReport');
+    await windowGone();
+    same(await number('#actionsLeft'), 3, 'действий после папки в отчёт');
+    await says('#papers', 'В отчёте, на виду — 1');
+    await says('#turnLine', 'Папка — в отчёте');
+    await fits('поле с припиской');
+    await why('#folder', 'особое действие уже было');
+    await why('#complaint', 'особое действие уже было');
+    await passTurn(game);
+    await toMyTurn();
+    await says('#news', 'папка в отчёт, всего — 1');
+  });
+
+  await from(PAPERS.first(), 'закрыть дверь: с папкой и впустую — свой сейф виден, действие потрачено', async () => {
+    await openFolder();
+    await game.click('#toSafe');
+    await windowGone();
+    same(await number('#actionsLeft'), 2, 'действий после двери');
+    await says('#papers', 'В сейфе — 1 из 3. Соперники видят: дверь закрывали — 1');
+    await fits('поле с сейфом');
+    await passTurn(game);
+    await toMyTurn();
+    await openFolder();
+    await game.click('#toNothing');
+    await windowGone();
+    await says('#turnLine', 'за ней пусто');
+    await passTurn(game);
+    await toMyTurn();
+    await says('#news', 'за ней пусто');
+  });
+
+  await from(PAPERS.onReport(3),'кляуза на отчёт: шанс виден, поймали — карта проверки, папки изъяты', async ({ move, turns }) => {
+    await passTurns(game, turns);
+    const before = await number('#points');
+    await openComplaint();
+    await fits('окно кляузы');
+    await says('#complaintOffers', 'ловят');
+    await game.click('#notNow');
+    await windowGone();
+    await openComplaint();
+    await game.click(`#onReport-${move.target}`);
+    await seeStep(game, 'check');
+    await fits('карта проверки');
+    await says('#verdict', 'Поймали');
+    const [, left] = (await game.text('#checkFound')).match(/Из отчёта изъято папок — \d, осталось — (\d)/) ?? [];
+    check(left, `не сказано, сколько изъято: ${await game.text('#checkFound')}`);
+    const gain = Number((await game.text('#checkTerms .worth')).replace('−', '-'));
+    same(gain >= 2, true, 'баллы за удачную кляузу');
+    await toField();
+    same(await number('#points'), before + gain, 'баллы после кляузы');
+    await seen(move.target, `Папки в отчёте ${left}`);
+    await why('#complaint', 'особое действие уже было');
+  });
+
+  await from(PAPERS.onSafe(), 'кляуза на сейф: не хватило одного, закрыли игру — вопрос тот же; вскрыли', async ({ move, turns }, reopen) => {
+    await passTurns(game, turns);
+    await secretKept('перед кляузой');
+    await secretInRecord();
+    await secretInRecord();                 // …и обратно: дальше — партия как была
+    await openComplaint();
+    await says('#complaintOffers', 'успех с 5 — 33 %, с вашей печатью — 50 %');
+    await game.click(`#onSafe-${move.target}`);
+    await seeStep(game, 'safeSeal');
+    await fits('кляуза: вопрос о печати');
+    const question = await game.text('#window'), seals = await number('#seals');
+    await reopen();
+    await game.click('#resume');
+    await seeStep(game, 'safeSeal');
+    same(await game.text('#window'), question, 'вопрос после закрытия');
+    await game.click('#paySeal');
+    await seeStep(game, 'check');
+    const lost = (await game.text('#checkFound')).match(/Сейф вскрыт: папок изъято — ([123])/)?.[1];
+    check(lost, `сейф с папкой не вскрыт: ${await game.text('#checkFound')}`);
+    same(await game.text('#checkTerms .worth'), `+${3 * lost}`, 'баллы — по три за папку');
+    await fits('карта проверки сейфа');
+    await toField();
+    same(await number('#seals'), seals - 1, 'печатей после доплаты');
+    await seen(move.target, `папок там было — ${lost}`);
+    await seen(move.target, 'Дверь закрывали 0');
+  });
+
+  await from(PAPERS.onEmpty(), 'кляуза на пустой сейф: мне −1, хозяину +1, ноль виден на поле', async ({ move, turns }) => {
+    await passTurns(game, turns);
+    await openComplaint();
+    await game.click(`#onSafe-${move.target}`);
+    await seeStep(game, 'check');
+    await says('#verdict', 'Сейф пуст');
+    same((await game.all('#checkTerms .worth')).join(), '−1,+1', 'баллы жалобщика и хозяина');
+    await toField();
+    await seen(move.target, 'папок там было — 0');
+  });
+
+  await from(PAPERS.defence(), 'проверяют меня: вопрос о печати мой, закрыли игру — он ждёт; отбился', async ({ turns }, reopen) => {
+    await writeFolders(game, turns, true);
+    await seeStep(game, 'defence');
+    await fits('вопрос проверки');
+    const question = await game.text('#window'), seals = await number('#seals');
+    await reopen();
+    await game.click('#resume');
+    await seeStep(game, 'defence');
+    same(await game.text('#window'), question, 'вопрос после закрытия');
+    await says('#window', 'Отобьётесь: −1 печать, папки целы');
+    await game.click('#payAudit');
+    await windowGone();
+    same(await number('#seals'), seals - 1, 'печатей после отбоя');
+    await says('#papers', `В отчёте, на виду — ${turns}`);
+    await toMyTurn();
+    await says('#news', 'Вы отбились печатью');
+  });
+
+  await from(PAPERS.final(1), 'годовая сверка — по участкам; последний квартал закрыт; отчёт с приписками', async () => {
+    await toFinalAudit(game);
+    await says('#windowTitle', 'Годовая сверка');
+    await says('#checks', 'Вы — «Опушка»');
+    await says('#checks', 'Осталось: в отчёте — ');
+    await fits('годовая сверка');
+    await toMyTurn();
+    await why('#folder', 'в последнем квартале приписок и кляуз нет');
+    await why('#complaint', 'в последнем квартале приписок и кляуз нет');
+    await playToReport(game);
+    await reportAdds();
+    await says('#places', 'Сейф открыли');
+    await fits('отчёт с приписками');
+  });
+}
+
 // ---------- Карта квартала и личный план ----------
 
 async function quarters(browser, address) {
@@ -795,6 +979,7 @@ async function run(browser, url) {
     game = null;
     await risks(browser, address);
     if (name === 'сайт') await deals(browser, address);
+    if (name === 'сайт') await papers(browser, address);
     if (name === 'сайт') await quarters(browser, address);
     await closing(browser, address);
   }

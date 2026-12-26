@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { preview } from 'vite';
 import {
-  createParty, isMyTurn, ME, myConsentAsk, myRiskAsk, mySealAsk, openQuarter, playOn, playToMe, waitsForMe,
+  createParty, isMyTurn, ME, myAuditAsk, myConsentAsk, myRiskAsk, mySafeAsk, mySealAsk, openQuarter, playOn, playToMe, waitsForMe,
 } from '../src/party.ts';
 import { asksFee, paysFee } from '../src/rules/bots.ts';
 import { act } from '../src/rules/game.ts';
@@ -67,8 +67,8 @@ function fieldNow() {
   const has = (id) => document.getElementById(id) !== null;
   return {
     report: has('places'), finished: has('report'), waiting: has('next'), mine: has('endTurn'), asking: has('endAnyway'),
-    // Окно, которое открылось само: просьба соседа, карта квартала, рисковая карта.
-    window: ['acceptIt', 'closeCard', 'refuseRisk'].find(has) ?? null,
+    // Окно, которое открылось само: просьба соседа, карта квартала, рисковая карта, проверка.
+    window: ['acceptIt', 'closeCard', 'refuseRisk', 'payAudit'].find(has) ?? null,
     toSign: document.querySelector('.case:not([disabled])')?.id ?? null,
     quarter: document.getElementById('quarter')?.innerText ?? '',
   };
@@ -250,6 +250,130 @@ export const QUARTERS = {
   }),
 };
 
+// ---------- Приписки, кляуза и проверка ----------
+
+const mayReply = (g) => (myConsentAsk(g) ? { kind: 'consent', answer: 'accept' } : myRiskAsk(g) ? { kind: 'risk', take: false } : null);
+
+// До своего хода или до вопроса о печати — так же, как прогон жмёт кнопки: соседям не
+// отказывает, в риск не ввязывается.
+function toMine(game, styles) {
+  let g = game;
+  while (!g.result && !isMyTurn(g)) {
+    const move = mayReply(g);
+    if (move) g = act(g, move);
+    else if (waitsForMe(g)) return g;
+    else g = playOn(g, styles);
+  }
+  return g;
+}
+
+// Жалоба, которая кончается как нужно; до неё — turns пустых своих ходов.
+const complaint = (bots, safe, wanted) => () => search('кляуза', (seed) => {
+  const { game, styles } = createParty(bots + 1, seed);
+  let g = toMine(game, styles);
+  for (let turns = 1; turns <= 4; turns++) {
+    if (!isMyTurn(g)) return null;
+    g = toMine(act(g, { kind: 'end' }), styles);
+    for (let target = 1; target <= bots; target++) {
+      const move = { kind: 'complaint', target, safe };
+      if (!isMyTurn(g) || whyNot(g, move)) continue;
+      const after = playOn(act(g, move), styles);
+      if (wanted(after, after.log.slice(g.log.length))) return { bots, move, turns };
+    }
+  }
+  return null;
+});
+
+const folderTurn = (g) => (whyNot(g, { kind: 'folder' }) ? g : act(g, { kind: 'folder' }));
+
+export const PAPERS = {
+  first: () => search('первый ход', (seed) => (isMyTurn(createParty(3, seed).game) ? { bots: 2 } : null)),
+  onReport: (bots) => complaint(bots, false, (_, log) => has(log, 'auditResult')?.caught === true)(),
+  // Не хватило одного; доплатим — в сейфе папка.
+  onSafe: complaint(3, true, (g) => mySafeAsk(g) !== null && g.districts[mySafeAsk(g).target].safe > 0),
+  onEmpty: complaint(3, true, (_, log) => has(log, 'safeOpened')?.lost === 0),
+  // Каждый свой ход — папка в отчёт; turns — сколько ходов до кляузы, от которой можно отбиться.
+  defence: () => search('проверка с печатью', (seed) => {
+    const { game, styles } = createParty(4, seed);
+    let g = toMine(game, styles);
+    for (let turns = 0; isMyTurn(g); turns++) {
+      g = toMine(act(folderTurn(g), { kind: 'end' }), styles);
+      if (myAuditAsk(g)) return myAuditAsk(g).by === null ? null : { bots: 3, turns: turns + 1 };
+    }
+    return null;
+  }),
+  // Папка в отчёт каждый ход, от проверок отбиваюсь; на самой сверке меня ни о чём не спросят.
+  final: (bots) => search('годовая сверка', (seed) => {
+    const { game, styles } = createParty(bots + 1, seed);
+    let g = toMine(game, styles);
+    while (g.quarter < g.rules.quarters) {
+      g = toMine(act(...(myAuditAsk(g) ? [g, { kind: 'seal', use: true }] : [folderTurn(g), { kind: 'end' }])), styles);
+    }
+    const audits = g.log.slice(g.log.map((e) => e.kind).lastIndexOf('quarter')).filter((e) => e.kind === 'audit');
+    return isMyTurn(g) && audits.length >= Math.min(bots + 1, 3) ? { bots } : null;
+  }),
+};
+
+// Закончить ход, даже если есть что подписать.
+export async function passTurn(game) {
+  for (;;) {
+    const now = await nowOn(game);
+    if (now.asking) return game.click('#endAnyway');
+    if (!now.mine || now.window) return;
+    await game.click('#endTurn');
+    await sleep(50);
+  }
+}
+
+// До своего хода: карты читает, соседям не отказывает, от проверки отбивается; asked —
+// остановиться на вопросе проверки.
+export async function toMyTurn(game, asked = false) {
+  for (let left = 120; left; left--) {
+    const { mine, window: shown } = await nowOn(game);
+    if ((asked && shown === 'payAudit') || (mine && !shown)) return;
+    if (shown) await game.click(`#${shown}`);
+    else await hurryOn(game);
+  }
+  throw new Error('свой ход не наступил');
+}
+
+export async function passTurns(game, turns) {
+  for (let i = 0; i < turns; i++) {
+    await passTurn(game);
+    await toMyTurn(game);
+  }
+}
+
+// Свои ходы, в каждом — папка в отчёт.
+export async function writeFolders(game, turns, asked = false) {
+  for (let i = 0; i < turns; i++) {
+    await game.click('#folder');
+    await seeStep(game, 'folder');
+    await game.click('#toReport');
+    await passTurn(game);
+    await toMyTurn(game, asked);
+  }
+}
+
+// Приписчик доигрывает до карты «Годовая сверка».
+export async function toFinalAudit(game) {
+  for (;;) {
+    const [now, , all] = (await game.text('#quarter')).split(' ');
+    if (Number(now) === Number(all) - 1) break;
+    await writeFolders(game, 1);
+  }
+  await game.click('#folder');
+  await game.click('#toReport');
+  await passTurn(game);
+  for (let left = 120; left; left--) {
+    const { waiting, window: shown } = await nowOn(game);
+    if (shown === 'closeCard' && await game.has('#checks')) return;
+    if (shown) await game.click(`#${shown}`);
+    else if (waiting) await hurryOn(game);
+  }
+  throw new Error('годовая сверка не открылась');
+}
+
 // «Закончить ход», пока не спросят об оставшихся действиях: в первые полсекунды хода
 // кнопка не слушает.
 export async function askToEnd(game) {
@@ -294,14 +418,14 @@ export function measure() {
   const out  = [];
   const root = document.documentElement;
   if (root.scrollWidth > root.clientWidth) out.push(`прокрутка вбок на ${root.scrollWidth - root.clientWidth} px`);
-  for (const el of document.querySelectorAll('button, p, h1, h2, h3, li, .cell, .chips, .chip, .case-row, .gone, .fact, .side, .place-name, .button-note, .verdict, .term span')) {
+  for (const el of document.querySelectorAll('button, p, h1, h2, h3, li, .cell, .chips, .chip, .case-row, .gone, .fact, .side, .place-name, .button-note, .verdict, .term span, .articles span, .articles b')) {
     if (el.getClientRects().length === 0) continue;
     const box  = el.getBoundingClientRect();
     const name = `«${el.innerText.trim().slice(0, 40) || el.id}»`;
     if (box.left < 0 || box.right > innerWidth) out.push(`${name} за краем окна`);
     if (el.scrollWidth > el.clientWidth + 1) out.push(`${name} шире своего места`);
     if (el.tagName === 'BUTTON' && box.height < 44) out.push(`${name} ниже 44 px`);
-    const card = el.closest('.case, .gone, .neighbour, .arrival, .offer')?.getBoundingClientRect();
+    const card = el.closest('.case, .gone, .neighbour, .arrival, .offer, .check, .papers, .places > li')?.getBoundingClientRect();
     if (card && (box.right > card.right + 1 || box.bottom > card.bottom + 1)) out.push(`${name} вылезла из своей карточки`);
   }
   // Окно поверх поля прокручивается вниз, но не вбок, и не выше экрана.
@@ -309,7 +433,7 @@ export function measure() {
   if (sheet && sheet.scrollWidth > sheet.clientWidth) out.push(`окно: прокрутка вбок на ${sheet.scrollWidth - sheet.clientWidth} px`);
   if (sheet && (sheet.getBoundingClientRect().top < 0 || sheet.getBoundingClientRect().bottom > innerHeight)) out.push('окно выше экрана');
   // Кнопки одного ряда — одной высоты.
-  for (const row of document.querySelectorAll('.bar-buttons, .choices, .answers')) {
+  for (const row of document.querySelectorAll('.bar-buttons, .choices, .answers, .pair')) {
     const heights = [...row.children].map((b) => Math.round(b.getBoundingClientRect().height));
     if (new Set(heights).size > 1) out.push(`кнопки ряда разной высоты: ${heights.join(', ')}`);
   }

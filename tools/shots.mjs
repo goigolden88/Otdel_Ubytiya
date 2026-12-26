@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { launch, sleep } from './browser.mjs';
 import {
-  DEALS, QUARTERS, RISKS, ROOT, endTurn, hurryOn, measure, nowOn, openGame, openRisk, playToReport, readCard, seeStep, serve, startParty,
-  withSeed,
+  DEALS, PAPERS, QUARTERS, RISKS, ROOT, endTurn, hurryOn, measure, nowOn, openGame, openRisk, passTurns, playToReport, readCard,
+  seeStep, serve, startParty, toFinalAudit, withSeed, writeFolders,
 } from './play.mjs';
 
 const DIR    = path.join(ROOT, 'shots');
@@ -121,6 +121,70 @@ async function deal(context, url, what, name, after) {
   await game.page.close();
 }
 
+const openPapers = async (context, url, { seed, bots }) => {
+  const game = await openGame(context, withSeed(url, seed));
+  await startParty(game, bots);
+  return game;
+};
+const closePapers = async (game) => {
+  problems.push(...game.page.errors.map((e) => `консоль: ${e}`));
+  await game.page.close();
+};
+const still = (game) => game.page.waitFor('строки сверки встали', () =>
+  [...document.querySelectorAll('.check')].every((row) => getComputedStyle(row).opacity === '1'));
+
+// Партия приписчика: окна «Приписать» и «Кляуза», поле, годовая сверка и отчёт.
+async function faker(url, players) {
+  const game = await openPapers(await browser.newContext(), url, PAPERS.final(players - 1));
+  await writeFolders(game, 2);
+  for (const what of ['folder', 'complaint']) {
+    await game.click(`#${what}`);
+    await seeStep(game, what);
+    await shootWindow(game, `${what}-${players}`);
+    await game.click('#notNow');
+  }
+  await game.click('#folder');
+  await game.click('#toSafe');
+  await game.see('#papers');
+  await shoot(game, `field-papers-${players}`);
+  await closePapers(game);
+
+  const year = await openPapers(await browser.newContext(), url, PAPERS.final(players - 1));
+  await toFinalAudit(year);
+  await still(year);
+  await shootWindow(year, `final-audit-${players}`);
+  await playToReport(year);
+  await shoot(year, `report-papers-${players}`);
+  await closePapers(year);
+}
+
+// Моя кляуза: карта проверки, а на сейф — ещё и вопрос о печати.
+async function complaint(context, url, { move, turns, ...found }, name) {
+  const game = await openPapers(context, url, found);
+  await passTurns(game, turns);
+  await game.click('#complaint');
+  await game.click(`#${move.safe ? 'onSafe' : 'onReport'}-${move.target}`);
+  if (move.safe) {
+    await seeStep(game, 'safeSeal');
+    await shootWindow(game, `${name}-seal`);
+    await game.click('#paySeal');
+  }
+  await seeStep(game, 'check');
+  await shootWindow(game, name);
+  await game.click('#closeWindow');
+  if (move.safe) await shoot(game, `field-${name}`);
+  await closePapers(game);
+}
+
+async function defence(context, url) {
+  const { turns, ...found } = PAPERS.defence();
+  const game = await openPapers(context, url, found);
+  await writeFolders(game, turns, true);
+  await seeStep(game, 'defence');
+  await shootWindow(game, 'defence');
+  await closePapers(game);
+}
+
 const openQuarter = async (context, url, what) => {
   const { seed, bots, ...found } = QUARTERS[what]();
   const game = await openGame(context, withSeed(url, seed));
@@ -225,6 +289,13 @@ try {
     jubilee:   { card: 'card-jubilee', after: 'field-jubilee' },
     plan:      { after: 'field-plan' },
   })) await quarter(await browser.newContext(), server.url, what, names);
+
+  for (const players of [2, 6]) {
+    await faker(server.url, players);
+    await complaint(await browser.newContext(), server.url, PAPERS.onReport(players - 1), `check-report-${players}`);
+  }
+  await complaint(await browser.newContext(), server.url, PAPERS.onSafe(), 'check-safe');
+  await defence(await browser.newContext(), server.url);
 
   if (problems.length) throw new Error(`снимки готовы, но:\n  ${problems.join('\n  ')}`);
   console.log('\n✓ Снимки — в shots/');

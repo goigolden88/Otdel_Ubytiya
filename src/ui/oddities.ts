@@ -2,8 +2,9 @@
 // каждая строка собрана из записи журнала (from). Строки выбирает номер первого дела.
 
 import { CONSEQUENCES, COURT } from '../data/court.ts';
-import type { Case, Game, LogEntry } from '../rules/types.ts';
+import { DEPARTURES } from '../data/report.ts';
 import { ME } from '../party.ts';
+import type { Case, Game, LogEntry } from '../rules/types.ts';
 import { casesOf, type Entry } from './log.ts';
 import { firstCase, papers, pick } from './papers.ts';
 import { caseText, place } from './words.ts';
@@ -90,7 +91,7 @@ function candidates(g: Game): Oddity[][] {
 
 function caseWords({ case: c }: Entry<'closed'>, who: string): string {
   const { text } = caseText(c);
-  return text ? `${who}: «${text}» Убыл с чемоданом и суточными.` : `${who}: убыл с чемоданом. Отделу об этом сообщили последнему.`;
+  return text ? `${who}: «${text}» Убыл с чемоданом и суточными.` : `${who}: ${pick(DEPARTURES, c.id)}`;
 }
 
 export function oddities(g: Game): Oddity[] {
@@ -98,8 +99,9 @@ export function oddities(g: Game): Oddity[] {
   const out = lists.slice(0, MOST).map((list) => pick(list, n));
   const closed = lists[lists.length - 1] ?? [];
   for (let i = 1; out.length < LEAST && i < closed.length; i++) {
-    const next = pick(closed, n + i);
-    if (!out.includes(next)) out.push(next);
+    const next = pick(closed, n + i), ending = next.text.split(': ')[1];
+    // Две одинаковые шутки подряд — хуже, чем одно пропущенное дело.
+    if (!out.some((o) => o.text.endsWith(`: ${ending}`)) || closed.length - i <= LEAST - out.length) out.push(next);
   }
   return out.sort((a, b) => a.quarter - b.quarter);
 }

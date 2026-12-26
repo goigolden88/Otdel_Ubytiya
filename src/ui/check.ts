@@ -93,7 +93,6 @@ export function checkWindow(screen: HTMLElement, party: Party, sheet: Sheet, doe
       ...DOOR_RULES.map((rule) => el('p', 'rule', rule)),
       el('p', 'record', safe.record), el('p', '', safe.loss),
       choice('toSafe', 'Папка в сейф', safe.why, '', () => write({ kind: 'door', folder: true }, 'Дверь закрыта, папка — в сейфе. ')),
-      // Терять при пустой двери — то же, что уже лежит: строка нужна, только если она другая.
       el('p', '', `Баллов дверь впустую не даёт. ${empty.loss}`),
       choice('toNothing', 'Ничего — пусть гадают', empty.why, '', () => write({ kind: 'door', folder: false }, 'Дверь закрыта, за ней пусто. ')));
     const offers = el('ul', 'offers', open, door);
@@ -113,13 +112,15 @@ export function checkWindow(screen: HTMLElement, party: Party, sheet: Sheet, doe
     spin(() => (mySafeAsk(party.game) ? safeSeal() : tell()));
   }
 
-  function rival(g: Game, { seat, report, safe }: ComplaintOffer): HTMLElement {
+  function rival(g: Game, { seat, folders, report, safe }: ComplaintOffer): HTMLElement {
     const node = (id: string, label: string, isSafe: boolean, { why, chance }: { why: string | null; chance: string }) =>
       choice(`${id}-${seat}`, label, why, chance, () => complain(seat, isSafe));
+    const onReport = node('onReport', 'На отчёт', false, report);
+    if (!folders) onReport.className = 'plain'; // можно, но звать туда незачем
     return el('li', 'offer',
       el('p', '', el('b', '', chief(seat, g.players)), ` — ${place(seat, g.players)}`),
       el('p', '', report.words), ...(safe.words ? [el('p', '', safe.words)] : []),
-      el('div', 'pair', node('onReport', 'На отчёт', false, report), node('onSafe', 'На сейф', true, safe)));
+      el('div', 'pair', onReport,node('onSafe', 'На сейф', true, safe)));
   }
 
   function complaint(): void {

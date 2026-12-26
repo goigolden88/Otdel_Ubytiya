@@ -183,7 +183,7 @@ export function checkRows(g: Game, entries: readonly LogEntry[], me = ME): Check
       .reduce((all, e) => (e.kind === 'points' && e.seat === seat && (e.why === 'audit' || e.why === 'safe') ? all + e.amount : all), 0);
     const safe = opened ? `сейф вскрыт, было папок — ${opened.entry.lost}`
       : c.hidden !== null && doors ? `в сейфе — ${c.hidden}`
-      : doors ? `сейф не вскрыт, дверь закрывали — ${doors}` : 'дверь не закрывали';
+      : doors ? `сейф не вскрыт, дверь закрывали — ${doors}` : 'сейф пуст';
     return {
       seat, die, amount,
       roll: auditRoll(die, folders, g.rules.numbers.auditFrom),
