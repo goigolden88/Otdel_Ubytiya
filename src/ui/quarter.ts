@@ -107,7 +107,7 @@ export function details(g: Game, entries: readonly LogEntry[], me = ME): string[
       const amount = sum(entries, e.seat);
       return `${who(e.seat)} — ${[
         e.caught ? `поймали, папок −${e.lost}`
-          : sealed ? `отбой печатью${e.seat === me ? ', решено за вас' : ''}` : empty ? 'отчёт чист' : 'не поймали',
+          : sealed ? 'отбой печатью' : empty ? 'отчёт чист' : 'не поймали',
         ...(opened ? [`сейф вскрыт, папок — ${opened.lost}`] : []),
       ].join(', ')}${amount ? `, ${signed(amount)}` : ''}`;
     });

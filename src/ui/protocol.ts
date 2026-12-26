@@ -76,13 +76,14 @@ export function protocol(g: Game, me = ME): Block[] {
 
     for (const e of all('complaint')) {
       const caught = all('auditResult')[0], opened = all('safeOpened')[0];
+      const die = e.safe ? rolls.find((r) => r.what === 'safe')?.die : all('audit')[0]?.die;
       const found: string[] = [];
       if (caught?.caught) found.push(`поймали, папок −${caught.lost}`);
       if (opened) found.push(opened.lost ? `сейф вскрыт, папок — ${opened.lost}` : 'сейф вскрыт, а он пуст');
-      done.push(`кляуза на ${e.safe ? 'сейф' : 'отчёт'}: ${who(e.target)} — ${found.join('; ') || 'мимо'}`);
+      done.push(`кляуза на ${e.safe ? 'сейф' : 'отчёт'}${die ? ` (выпало ${die})` : ''}: ${who(e.target)} — ${found.join('; ') || 'мимо'}`);
     }
     for (const e of all('seals')) {
-      if (e.why === 'audit') aside.push(e.seat === me ? 'Вы отбились печатью: решено за вас' : `${who(e.seat)}: проверка отбита печатью`);
+      if (e.why === 'audit') aside.push(e.seat === me ? 'Вы отбились печатью' : `${who(e.seat)}: проверка отбита печатью`);
     }
     if (all('planDone').length) done.push('личный план выполнен');
     for (const e of all('pennant')) done.push(e.streak > 1 ? `вымпел, подряд — ${e.streak}` : 'вымпел');

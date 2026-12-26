@@ -83,8 +83,21 @@ export function myConsentAsk(g: Game): { from: number; case: number } | null {
   return ask?.kind === 'consent' && ask.seat === ME ? { from: ask.from, case: ask.case } : null;
 }
 
-export const waitsForMe = (g: Game): boolean =>
-  isMyTurn(g) || myRiskAsk(g) || mySealAsk(g) !== null || myConsentAsk(g) !== null;
+// Я пожаловался на сейф, и не хватило одного.
+export function mySafeAsk(g: Game): { die: number; cost: number; target: number } | null {
+  const { ask } = g;
+  return ask?.kind === 'rollSeal' && ask.seat === ME && ask.roll.for === 'safe'
+    ? { die: ask.die, cost: ask.cost, target: ask.roll.target } : null;
+}
+
+// Поймали на приписках, но можно отбиться печатью; by — кто нажаловался, null — ревизия или сверка.
+export function myAuditAsk(g: Game): { die: number; by: number | null } | null {
+  const { ask } = g;
+  return ask?.kind === 'auditSeal' && ask.seat === ME ? { die: ask.die, by: ask.by } : null;
+}
+
+// За человека не отвечает никто: на любом его вопросе партия стоит.
+export const waitsForMe = (g: Game): boolean => g.ask?.seat === ME;
 
 // Сосед, который отвечает сам, — не бот и не «Смежник».
 export const isHuman = ({ game, styles }: Party, seat: number): boolean =>
@@ -96,21 +109,7 @@ export function answerNeighbour({ game, styles }: Party, answer: 'accept' | 'fee
   return act(game, { kind: 'consent', answer: paid ? answer : 'noDeal' });
 }
 
-// Вопросы, для которых экрана ещё нет, решаются за человека; протокол об этом пишет.
-function answerForMe(ask: Ask): Move {
-  switch (ask.kind) {
-    case 'auditSeal':
-    case 'rollSeal':
-      return { kind: 'seal', use: true };
-    case 'risk':
-    case 'consent':
-    case 'turn':
-      throw new Error('Это человек решает сам');
-  }
-}
-
-const answer = (g: Game, ask: Ask, styles: readonly BotStyle[]): Move =>
-  (ask.seat === ME ? answerForMe(ask) : botMove(g, styles[ask.seat - 1]!));
+const answer = (g: Game, ask: Ask, styles: readonly BotStyle[]): Move => botMove(g, styles[ask.seat - 1]!);
 
 // Начало квартала: проверки и риск соседей — до вопроса человеку или до первого хода.
 export function openQuarter(game: Game, styles: readonly BotStyle[]): Game {

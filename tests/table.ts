@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import type { BotStyle } from '../src/data/bots.ts';
 import type { Habit } from '../src/data/habits.ts';
 import type { Players } from '../src/data/tables.ts';
-import { isMyTurn, myConsentAsk, myRiskAsk, playToMe } from '../src/party.ts';
+import { isMyTurn, myAuditAsk, myConsentAsk, myRiskAsk, playToMe } from '../src/party.ts';
 import { act, newGame, type Setup } from '../src/rules/game.ts';
 import type { Case, Game, Move } from '../src/rules/types.ts';
 
@@ -47,9 +47,11 @@ export function withDie(g: Game, move: Move, die: number, wanted: (after: Game) 
 export const play = (g: Game, ...moves: Move[]): Game => moves.reduce(act, g);
 export const END: Move = { kind: 'end' };
 
-// Ответ человека не в свой ход: соседям не отказывает, в риск не ввязывается.
+// Ответ человека не в свой ход: соседям не отказывает, в риск не ввязывается, от проверки
+// отбивается.
 export const reply = (g: Game): Move | null =>
-  (myConsentAsk(g) ? { kind: 'consent', answer: 'accept' } : myRiskAsk(g) ? { kind: 'risk', take: false } : null);
+  (myConsentAsk(g) ? { kind: 'consent', answer: 'accept' } : myRiskAsk(g) ? { kind: 'risk', take: false }
+    : myAuditAsk(g) ? { kind: 'seal', use: true } : null);
 
 // До своего хода или конца партии.
 export function playToTurn(game: Game, styles: readonly BotStyle[]): Game {
