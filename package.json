@@ -1,0 +1,29 @@
+{
+  "name": "otdel-ubytiya",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "types": "tsc --noEmit",
+    "test": "npm run types && node --test",
+    "build": "npm run types && vite build",
+    "web": "node tools/web.mjs",
+    "smoke": "npm run build && npm run web && node tools/smoke.mjs",
+    "shots": "npm run build && node tools/shots.mjs",
+    "etalon": "python3 tools/sim.py --etalon",
+    "android": "npm run build && cap sync android",
+    "android:open": "cap open android"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "8.5.3",
+    "@types/node": "^22.0.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  },
+  "dependencies": {
+    "@capacitor/android": "8.5.3",
+    "@capacitor/app": "8.1.2",
+    "@capacitor/core": "8.5.3"
+  }
+}

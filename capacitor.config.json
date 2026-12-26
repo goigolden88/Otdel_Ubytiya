@@ -1,0 +1,11 @@
+{
+  "appId": "com.goigolden88.otdel",
+  "appName": "Отдел убытия",
+  "webDir": "dist",
+  "plugins": {
+    "SystemBars": {
+      "style": "LIGHT",
+      "initialViewportFitValueHint": "cover"
+    }
+  }
+}

@@ -1,0 +1,73 @@
+/* Бумага, чернила, красная печать. Сначала телефон: базовые правила — для узкого окна. */
+:root {
+  --paper: #e9e2d0;
+  --sheet: #f8f4e8;
+  --ink: #2b2722;
+  --ink-soft: #5d554a;
+  --line: #8a7f6c;
+  --stamp: #a32a20;
+  --on-stamp: #fff8ec;
+  font-family: "PT Serif", Georgia, "Times New Roman", "DejaVu Serif", serif;
+  color: var(--ink);
+  background: var(--paper);
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+#app {
+  min-height: 100dvh;
+  display: grid;
+  justify-items: center;
+  padding: max(1rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right))
+    max(1rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
+}
+.screen {
+  width: 100%;
+  max-width: 34rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  padding: 1.25rem;
+  background: var(--sheet);
+  border: 1px solid var(--line);
+}
+.title-screen { justify-content: center; text-align: center; }
+h1, h2, p, ul { margin: 0; }
+.title { font-size: clamp(2rem, 11vw, 3.25rem); line-height: 1.05; }
+.heading { font-size: 1.75rem; }
+h2 { font-size: 1.125rem; }
+.form-number, .small { color: var(--ink-soft); font-size: 0.875rem; }
+.lead, .summary { line-height: 1.5; }
+.stamp {
+  align-self: center;
+  padding: 0.5rem 0.875rem;
+  border: 3px double var(--stamp);
+  color: var(--stamp);
+  font-weight: 700;
+  text-transform: uppercase;
+  rotate: -3deg;
+}
+.actions { display: flex; flex-direction: column; gap: 0.75rem; }
+button {
+  min-height: 3rem;
+  min-width: min(100%, 3rem);
+  padding: 0.5rem 1rem;
+  font: inherit;
+  font-size: 1.0625rem;
+  color: var(--ink);
+  background: transparent;
+  border: 1px solid var(--ink-soft);
+  border-radius: 0.25rem;
+  cursor: pointer;
+}
+button:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+button.main, .choice[aria-pressed="true"] {
+  color: var(--on-stamp);
+  background: var(--stamp);
+  border-color: var(--stamp);
+}
+.choices { display: grid; grid-template-columns: repeat(5, 1fr); gap: 0.5rem; }
+.districts { padding: 0; list-style: none; display: grid; gap: 0.375rem; }
+.districts li { padding: 0.5rem 0.625rem; border: 1px solid var(--line); }
+.districts .own { border-left: 0.375rem solid var(--stamp); }
+.notice { color: var(--stamp); font-weight: 700; }
+.notice:empty { display: none; }

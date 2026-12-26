@@ -1,0 +1,66 @@
+name: Проверки PR
+
+# Ворота конвейера «Штаб»: каждый PR в основную ветку проходит те же
+# проверки, что агент делает перед PR. Имя «Проверки PR» не менять — по нему
+# ревьюер узнаёт, что проверки закончились. Правил ветки у приватного репо на
+# бесплатном GitHub нет: красный PR ничто не остановит — не сливать руками.
+
+# На main — то же после слияния; кнопкой — когда GitHub не запустил сам.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Новый пуш в тот же PR отменяет недоделанную проверку прежнего.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Тесты и сборка
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      # ci, а не install: ставит ровно то, что в package-lock.json.
+      - run: npm ci
+
+      - run: npm test
+
+      - run: npm run build
+
+  # Отдельной задачей: упадёт из-за окружения, а не кода, — видно сразу, и
+  # тесты со сборкой от прогона не зависят. `npm test` экрана не открывает:
+  # всё, что рисует src/ui/, проверяет только этот прогон.
+  smoke:
+    name: Прогон в браузере
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      # Ubuntu 24.04 может не пустить Chrome в его песочницу — снимаем
+      # запрет на этой одноразовой машине, а не флагом --no-sandbox в коде.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      # Прогрев: первый запуск Chrome на чистой машине — около 6 с.
+      - run: timeout 30 google-chrome --headless=new --disable-gpu --dump-dom about:blank > /dev/null 2>&1 || true
+
+      # Прогон сам собирает игру.
+      - run: npm run smoke

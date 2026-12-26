@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Отдел убытия</string>
+    <string name="title_activity_main">Отдел убытия</string>
+    <string name="package_name">com.goigolden88.otdel</string>
+    <string name="custom_url_scheme">com.goigolden88.otdel</string>
+</resources>

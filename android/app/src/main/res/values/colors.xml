@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Фон игры (переменная bg в src/ui/style.css): без белой вспышки до загрузки WebView. -->
+    <color name="game_background">#E9E2D0</color>
+</resources>

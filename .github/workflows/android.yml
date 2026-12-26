@@ -1,0 +1,73 @@
+name: android
+
+# Debug-APK артефактом (Actions → запуск → Artifacts). Запуск: кнопкой
+# (Actions → android → Run workflow), на тег v* — важная веха — и на PR,
+# где тронута Android-обёртка или зависимости, чтобы она не сгнила молча.
+# Кнопкой и на тег — ещё и страница «Релизы» репо: APK и веб-файл прямой
+# ссылкой, без zip и без срока (артефакт живёт 30 дней).
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths:
+      - 'android/**'
+      - 'capacitor.config.json'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/android.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - uses: gradle/actions/wrapper-validation@v4
+      - run: npm ci
+      - run: npm run android
+      # Игра одним HTML-файлом для компьютера.
+      - run: npm run web
+      - run: ./gradlew assembleDebug
+        working-directory: android
+      - uses: actions/upload-artifact@v4
+        with:
+          name: otdel-ubytiya-debug-apk
+          path: |
+            android/app/build/outputs/apk/debug/app-debug.apk
+            dist-web/*.html
+          retention-days: 30
+          if-no-files-found: error
+
+  # Право записи — только здесь: на PR эта задача не идёт.
+  release:
+    if: github.event_name != 'pull_request'
+    needs: apk
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: otdel-ubytiya-debug-apk
+          path: out
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || format('build-{0}', github.run_number) }}
+        run: |
+          mkdir files
+          find out -name '*.apk' -exec cp {} "files/otdel-ubytiya-$TAG.apk" \;
+          find out -name '*.html' -exec cp {} "files/otdel-ubytiya-$TAG.html" \;
+          gh release create "$TAG" files/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Сборка $TAG" --notes "APK — на Android, HTML — открыть в браузере компьютера."
