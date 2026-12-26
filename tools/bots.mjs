@@ -14,7 +14,7 @@ function print(rows, name, unit, digits) {
   for (const { what, ours, etalon, diff, ok } of rows) {
     if (!ok) bad++;
     const cells = [ours.toFixed(digits), etalon.toFixed(digits), `${diff > 0 ? '+' : ''}${diff.toFixed(1)} ${unit}`];
-    console.log(`  ${name(what).padEnd(14)}${cells.map((c) => c.padStart(10)).join('')}${ok ? '' : '  ← разошлись'}`);
+    console.log(`  ${name(what).padEnd(20)}${cells.map((c) => c.padStart(10)).join('')}${ok ? '' : '  ← разошлись'}`);
   }
 }
 

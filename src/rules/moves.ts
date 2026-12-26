@@ -14,18 +14,25 @@ function whyNotSign(g: Game, turn: Turn): string | null {
   return null;
 }
 
+// Во что обходится особое действие. Папка в отчёт — бесплатно, в сейф — отдельно.
+export function specialCost(g: Game, kind: Special): number {
+  return kind === 'folder' ? 0 : kind === 'raid' ? g.rules.numbers.raidActions : 1;
+}
+
 // Каждое особое действие — раз за ход, даже когда их число не ограничено (У-02):
 // иначе приписка, которая ничего не стоит, не кончалась бы. Переселений — сколько
 // примут соседи.
 export function whyNotSpecial(g: Game, turn: Turn, kind: Special): string | null {
-  if (kind !== 'folder' && turn.actions < 1) return 'действия кончились';
+  if (turn.actions < specialCost(g, kind)) return kind === 'raid' && turn.actions > 0 ? `самовывоз стоит ${g.rules.numbers.raidActions} действия` : 'действия кончились';
   if (turn.specials.length >= g.rules.options.specialsPerTurn) return 'особое действие в этом ходу уже было';
   if (kind !== 'move' && turn.specials.includes(kind)) return 'такое действие в этом ходу уже было';
   switch (kind) {
     case 'force':
     case 'meeting':
-      if (isEvent(g, 'quiet')) return 'в этом квартале ни выездов, ни собраний';
-      return isVetoed(g, turn.seat, kind) ? 'вето суда' : null;
+    case 'raid':
+      if (isEvent(g, 'quiet')) return 'в этом квартале ни выездов, ни сборов';
+      // Самовывоз — тоже сбор: вето на собрания закрывает и его.
+      return isVetoed(g, turn.seat, kind === 'raid' ? 'meeting' : kind) ? 'вето суда' : null;
     case 'move':
       if (turn.refused) return 'сосед уже отказал в этом ходу';
       return isVetoed(g, turn.seat, 'move') ? 'вето суда' : null;
@@ -38,6 +45,17 @@ export function whyNotSpecial(g: Game, turn: Turn, kind: Special): string | null
 }
 
 // ── Проверки по делу и адресату ──
+
+function whyNotSafe(g: Game, turn: Turn): string | null {
+  const { safeActions, safeCapacity } = g.rules.numbers;
+  if (turn.actions < safeActions) return 'на сейф не осталось действий';
+  return district(g, turn.seat).safe >= safeCapacity ? 'сейф полон' : null;
+}
+
+// Дела, которые вынесут: все свои и все из зоны.
+export function raidCases(g: Game, seat: number, zone: number): readonly Case[] {
+  return [...district(g, seat).open, ...(g.zones[zone] ?? [])];
+}
 
 function whyNotHost(g: Game, seat: number, to: number): string | null {
   if (!neighbours(g, seat).includes(to)) return 'это не сосед';
@@ -80,15 +98,21 @@ function whyNotTurnMove(g: Game, turn: Turn, move: Move): string | null {
       if (!spot) return 'такого дела нет ни на участке, ни в зонах';
       return isLawful(district(g, move.to), spot.case) ? null : 'у соседа зверь тоже «лишний»';
     }
+    case 'raid': {
+      const why = whyNotSpecial(g, turn, 'raid');
+      if (why) return why;
+      if (!g.zones[move.zone]) return 'такой зоны нет';
+      return raidCases(g, seat, move.zone).length ? null : 'выносить нечего';
+    }
     case 'folder':
-      return whyNotSpecial(g, turn, 'folder');
+      return whyNotSpecial(g, turn, 'folder') ?? (move.safe ? whyNotSafe(g, turn) : null);
     case 'complaint': {
-      // Папок у соперника может и не быть: иначе при скрытой стопке (У-03) сам
-      // список ходов выдавал бы, есть ли они.
       const why = whyNotSpecial(g, turn, 'complaint');
       if (why) return why;
       const rival = Number.isInteger(move.target) && move.target >= 0 && move.target < g.players && move.target !== seat;
-      return rival ? null : 'жаловаться можно на другого начальника';
+      if (!rival) return 'жаловаться можно на другого начальника';
+      // Есть ли в сейфе что-то, знают все — по свету; сколько — только хозяин.
+      return move.safe && district(g, move.target).safeSince === null ? 'в окне темно: сейф пуст' : null;
     }
     case 'send': {
       const why = whyNotSpecial(g, turn, 'send') ?? whyNotSendTo(g, seat, move.to);
@@ -143,6 +167,7 @@ function turnMoves(g: Game, turn: Turn): Move[] {
     if (!whyNotSign(g, turn)) for (const list of places) for (const c of list) out.push({ kind: 'sign', case: c.id });
     if (can('force')) for (const list of places) for (const c of list) out.push({ kind: 'force', case: c.id });
     if (can('meeting')) for (const list of places) meetings(g, list, out);
+    if (can('raid')) for (let zone = 0; zone < g.zones.length; zone++) if (raidCases(g, seat, zone).length) out.push({ kind: 'raid', zone });
     if (can('move')) {
       for (const to of neighbours(g, seat)) {
         if (whyNotHost(g, seat, to)) continue;
@@ -151,7 +176,11 @@ function turnMoves(g: Game, turn: Turn): Move[] {
       }
     }
     if (can('complaint')) {
-      for (let target = 0; target < g.players; target++) if (target !== seat) out.push({ kind: 'complaint', target });
+      for (let target = 0; target < g.players; target++) {
+        if (target === seat) continue;
+        out.push({ kind: 'complaint', target, safe: false });
+        if (district(g, target).safeSince !== null) out.push({ kind: 'complaint', target, safe: true });
+      }
     }
     if (can('send')) {
       for (const to of neighbours(g, seat)) {
@@ -161,7 +190,10 @@ function turnMoves(g: Game, turn: Turn): Move[] {
       }
     }
   }
-  if (can('folder')) out.push({ kind: 'folder' });
+  if (can('folder')) {
+    out.push({ kind: 'folder', safe: false });
+    if (!whyNotSafe(g, turn)) out.push({ kind: 'folder', safe: true });
+  }
   out.push({ kind: 'end' });
   return out;
 }

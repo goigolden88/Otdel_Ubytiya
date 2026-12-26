@@ -1,9 +1,10 @@
 // Правила по одному: docs/Правила.md, разделы 2–9, и края, где легко ошибиться.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { EventRule } from '../src/rules/types.ts';
+import type { EventRule, Move } from '../src/rules/types.ts';
 import { act, newGame } from '../src/rules/game.ts';
 import { legalMoves, whyNot } from '../src/rules/moves.ts';
+import { safeView, visibleLog } from '../src/rules/view.ts';
 import { added, END, LOOSE, lay, paper, play, until, withDie } from './table.ts';
 
 const calm = (event: Extract<EventRule, { kind: 'calm' }>['event']): EventRule[] => [{ kind: 'calm', event, count: 8 }];
@@ -59,9 +60,9 @@ test('действий три, особое — одно, приписка де�
   const g = lay(3, (t) => { t.zones[0] = [paper(1, 3), paper(2, 3)]; });
   const spent = play(g, { kind: 'sign', case: 1 }, { kind: 'sign', case: 1 }, { kind: 'sign', case: 1 });
   assert.deepEqual(kinds(spent), new Set(['folder', 'end']));
-  const after = act(spent, { kind: 'folder' });
+  const after = act(spent, { kind: 'folder', safe: false });
   assert.deepEqual(legalMoves(after), [END]);
-  assert.match(whyNot(act(g, { kind: 'folder' }), { kind: 'force', case: 1 })!, /особое действие/);
+  assert.match(whyNot(act(g, { kind: 'folder', safe: false }), { kind: 'force', case: 1 })!, /особое действие/);
 });
 
 test('недопустимый ход — ошибка с причиной', () => {
@@ -71,7 +72,7 @@ test('недопустимый ход — ошибка с причиной', () 
   assert.throws(() => act(g, { kind: 'meeting', cases: [3, 4] }), /в разных местах/);
   assert.throws(() => act(g, { kind: 'meeting', cases: [3, 3] }), /дважды/);
   assert.throws(() => act(g, { kind: 'meeting', cases: [] }), /нужно дело/);
-  assert.throws(() => act(g, { kind: 'complaint', target: 0 }), /другого начальника/);
+  assert.throws(() => act(g, { kind: 'complaint', target: 0, safe: false }), /другого начальника/);
   assert.throws(() => act(g, { kind: 'seal', use: true }), /ход, а не ответ/);
   assert.throws(() => act(lay(4), { kind: 'move', case: 2, to: 2 }), /не сосед/);
   let over = newGame({ players: 2, seed: 1, events: [] });
@@ -138,7 +139,7 @@ test('вето «одна подпись» действует сразу, сре
   assert.throws(() => act(signedAfter, { kind: 'sign', case: 2 }), /одной подписи/);
 });
 
-test('вето на собрания и переселения', () => {
+test('вето на сборы (собрание и самовывоз) и на переселения', () => {
   const g = lay(3, (t) => {
     t.zones[0] = [paper(1, 1)];
     t.districts[1]!.bans = [...LOOSE];
@@ -159,6 +160,19 @@ test('карты суда и последствий возвращаются в 
   assert.equal(g.log.filter((e) => e.kind === 'court').length, 2);
   assert.equal(g.log.filter((e) => e.kind === 'consequence').length, 2);
   assert.equal(g.districts[0]!.points, -4);
+});
+
+test('собрание жильцов: от 4, подписи на делах повестки прибавляются к броску', () => {
+  const g = (signs: number, seals: number) => lay(3, (t) => {
+    t.zones[0] = [paper(1, 2, signs), paper(2, 2, signs)];
+    t.districts[0]!.seals = seals;
+  }, { consequences: [{ kind: 'nothing', count: 1 }] });
+  const hold: Move = { kind: 'meeting', cases: [1, 2] };
+  assert.equal(withDie(g(0, 0), hold, 4).districts[0]!.departed, 2);
+  assert.equal(withDie(g(0, 0), hold, 3).districts[0]!.departed, 0);
+  assert.equal(withDie(g(1, 0), hold, 2).districts[0]!.departed, 2);
+  assert.equal(withDie(g(1, 4), hold, 1).districts[0]!.departed, 0);
+  assert.equal(withDie(g(0, 1), hold, 3).ask!.kind, 'rollSeal');
 });
 
 test('собрание: до двух дел одного места, баллы за каждое', () => {
@@ -189,15 +203,60 @@ test('последствия собрания', () => {
   assert.equal(slow.turn!.actions, 3);
 });
 
-test('дело толстеет до четырёх и не дальше, стоит как толстое', () => {
+test('дело толстеет до трёх подписей и не дальше', () => {
   // Обычному собранию толстое дело не по силам — здесь предел поднят, чтобы дойти до края.
-  const setup = { consequences: [{ kind: 'thicker' as const, count: 1 }], numbers: { meetingMaxThickness: 4 } };
-  for (const thickness of [3, 4]) {
-    const g = lay(3, (t) => { t.zones[0] = [paper(1, thickness, 2)]; }, setup);
+  const setup = { consequences: [{ kind: 'thicker' as const, count: 1 }], numbers: { meetingMaxThickness: 3 } };
+  for (const thickness of [2, 3]) {
+    const g = lay(3, (t) => { t.zones[0] = [paper(1, thickness)]; t.districts[0]!.seals = 0; }, setup);
     const fat = withDie(g, { kind: 'meeting', cases: [1] }, 2);
-    assert.deepEqual(fat.zones[0], [paper(1, 4, 2)]);
-    assert.equal(play(fat, { kind: 'sign', case: 1 }, { kind: 'sign', case: 1 }).districts[0]!.points, 5);
+    assert.deepEqual(fat.zones[0], [paper(1, 3)]);
   }
+});
+
+// ── Самовывоз картотеки ──
+
+const RAID = { kind: 'raid', zone: 0 } as const;
+const shelves = (signs: number, change: Parameters<typeof lay>[1] = () => {}) => lay(3, (t) => {
+  t.districts[0]!.open = [paper(1, 1), paper(2, 3, signs)];
+  t.zones[0] = [paper(3, 3, signs), paper(4, 2)];
+  t.zones[1] = [paper(5, 1)];
+  change(t);
+});
+
+test('самовывоз: два действия, уходят все свои дела и вся зона, толстые тоже', () => {
+  const g = withDie(shelves(0), RAID, 6);
+  const me = g.districts[0]!;
+  assert.deepEqual([me.points, me.departed, me.seals, me.open.length], [2 + 5 + 5 + 3, 4, 2, 0]);
+  assert.deepEqual([g.zones[0]!.length, g.zones[1]!.length], [0, 1]);
+  assert.deepEqual([g.turn!.actions, g.turn!.clean, g.turn!.specials], [1, false, ['raid']]);
+});
+
+test('самовывоз: подписи дают не больше +2, печать — ещё одно, чистая 1 — провал', () => {
+  const broke = (signs: number, seals: number) => shelves(signs, (t) => { t.districts[0]!.seals = seals; });
+  assert.equal(withDie(broke(1, 0), RAID, 4).districts[0]!.departed, 4);
+  assert.equal(withDie(broke(2, 0), RAID, 4).districts[0]!.departed, 4);
+  assert.equal(withDie(broke(2, 0), RAID, 3).districts[0]!.departed, 0);
+  const asked = withDie(broke(2, 1), RAID, 3);
+  assert.deepEqual(asked.ask!.kind, 'rollSeal');
+  assert.equal(act(asked, { kind: 'seal', use: true }).districts[0]!.departed, 4);
+  assert.equal(withDie(broke(2, 4), RAID, 1).districts[0]!.departed, 0);
+});
+
+test('самовывоз провален: вынесли отдел — баллы, печати, стул, подписи и сейф; дела на месте', () => {
+  const g = withDie(shelves(1, (t) => { Object.assign(t.districts[0]!, { safe: 2, safeSince: 1, folders: 1 }); }), RAID, 1);
+  const me = g.districts[0]!;
+  assert.deepEqual([me.points, me.seals, me.safe, me.safeSince, me.folders], [-4 - 2 * 2, 0, 0, null, 1]);
+  assert.deepEqual([...me.open, ...g.zones[0]!].map((c) => [c.id, c.signs]), [[1, 0], [2, 0], [3, 0], [4, 0]]);
+  let slow = act(g, END);
+  while (slow.ask!.seat !== 0) slow = act(slow, END);
+  assert.equal(slow.turn!.actions, 2);
+});
+
+test('самовывоз: нужны два действия, дела и такая зона', () => {
+  const g = shelves(0);
+  assert.throws(() => act(play(g, { kind: 'sign', case: 2 }, { kind: 'sign', case: 2 }), RAID), /стоит 2 действия/);
+  assert.throws(() => act(g, { kind: 'raid', zone: 7 }), /зоны нет/);
+  assert.throws(() => act(lay(3), RAID), /нечего/);
 });
 
 // ── Переселение и пересылка ──
@@ -264,7 +323,7 @@ test('переслать можно из зоны туда, где зверь «
 // ── Приписки и кляузы ──
 
 const faker = (folders: number, seals = 2) => lay(3, (t) => { t.districts[1]!.folders = folders; t.districts[1]!.seals = seals; });
-const complain = { kind: 'complaint', target: 1 } as const;
+const complain = { kind: 'complaint', target: 1, safe: false } as const;
 
 test('одна папка и чистая 6: поймали, печатью не отбиться', () => {
   const g = withDie(faker(1), complain, 6);
@@ -292,6 +351,54 @@ test('проверка: чистая 1 не ловит никогда, мень�
   }
 });
 
+// ── Сейф ──
+
+const HIDE = { kind: 'folder', safe: true } as const;
+const crack = { kind: 'complaint', target: 1, safe: true } as const;
+const hider = (safe: number, folders = 0, seals = 2) => lay(3, (t) => {
+  Object.assign(t.districts[1]!, { safe, safeSince: safe ? 1 : null, folders, seals });
+});
+
+test('папка в сейф: действие, до трёх, со второй ничего нового соперник не видит', () => {
+  const again = (g: ReturnType<typeof lay>) => ({ ...g, turn: { ...g.turn!, actions: 3, specials: [] } });
+  const one = act(lay(3), HIDE);
+  assert.deepEqual([one.districts[0]!.safe, one.districts[0]!.folders, one.turn!.actions, one.turn!.clean], [1, 0, 2, false]);
+  const three = act(again(act(again(one), HIDE)), HIDE);
+  assert.throws(() => act(again(three), HIDE), /сейф полон/);
+  assert.deepEqual(safeView(three, 1, 0), safeView(one, 1, 0));
+  assert.deepEqual(safeView(three, 1, 0), { lit: true, quarters: 1, folders: null });
+  assert.equal(safeView(three, 0, 0).folders, 3);
+  assert.deepEqual(visibleLog(three, 1), visibleLog(one, 1));
+  assert.equal(visibleLog(three, 1).filter((e) => e.kind === 'light').length, 1);
+  assert.equal(visibleLog(three, 0).filter((e) => e.kind === 'safe').length, 3);
+  const tired = { ...one, turn: { ...one.turn!, actions: 0, specials: [] } };
+  assert.deepEqual(legalMoves(tired), [{ kind: 'folder', safe: false }, END]);
+});
+
+test('жалоба на сейф: с 5 вскрыт — пропало всё и −2 за папку, жалобщику +2; мимо — −1', () => {
+  const open = withDie(hider(3, 2), crack, 5);
+  assert.deepEqual([open.districts[1]!.safe, open.districts[1]!.folders, open.districts[1]!.points, open.districts[0]!.points], [0, 2, -6, 2]);
+  assert.equal(safeView(open, 0, 1).lit, false);
+  const miss = act(withDie(hider(3), crack, 4), { kind: 'seal', use: false });
+  assert.deepEqual([miss.districts[1]!.safe, miss.districts[1]!.points, miss.districts[0]!.points], [3, 0, -1]);
+  assert.equal(act(withDie(hider(3), crack, 4), { kind: 'seal', use: true }).districts[1]!.safe, 0);
+  assert.throws(() => act(hider(0), crack), /темно/);
+});
+
+test('проверка на чистой 6 находит и сейф; на другом числе о нём не узнать', () => {
+  const found = withDie(hider(2, 0), complain, 6);
+  assert.deepEqual([found.districts[1]!.safe, found.districts[1]!.points, found.districts[0]!.points], [0, -4, 2]);
+  const both = withDie(hider(2, 3), complain, 6);
+  assert.deepEqual([both.districts[1]!.safe, both.districts[1]!.folders, both.districts[1]!.points], [0, 2, -4 - 1]);
+  assert.equal(withDie(hider(2, 0), complain, 5).districts[1]!.safe, 2);
+});
+
+test('раскрытая тайная папка обходится дороже открытой', () => {
+  const openLoss = withDie(faker(2, 0), complain, 5).districts[1]!, safeLoss = withDie(hider(2), crack, 5).districts[1]!;
+  assert.deepEqual([openLoss.folders, openLoss.points], [1, -1]);
+  assert.deepEqual([safeLoss.safe, safeLoss.points], [0, -4]);
+});
+
 test('ревизия проверяет всех, у кого есть папки', () => {
   const g = lay(3, (t) => {
     t.queue = [];
@@ -313,8 +420,8 @@ test('последний квартал: сверка вместо событи�
   assert.equal(added(g, last).filter((e) => e.kind === 'audit').length, 3);
   assert.ok(!added(g, last).some((e) => e.kind === 'event'));
   assert.ok(!kinds(last).has('folder') && !kinds(last).has('complaint'));
-  assert.throws(() => act(last, { kind: 'folder' }), /в последнем квартале/);
-  assert.throws(() => act(last, { kind: 'complaint', target: 0 }), /в последнем квартале/);
+  assert.throws(() => act(last, { kind: 'folder', safe: false }), /в последнем квартале/);
+  assert.throws(() => act(last, { kind: 'complaint', target: 0, safe: false }), /в последнем квартале/);
 });
 
 // ── Вымпел и план ──
@@ -326,7 +433,7 @@ test('вымпел: ход без особых и не больше одного
     return [d.streak, d.points];
   };
   assert.deepEqual(pennant(), [3, 5]);
-  assert.deepEqual(pennant({ kind: 'folder' }), [0, 0]);
+  assert.deepEqual(pennant({ kind: 'folder', safe: false }), [0, 0]);
   assert.deepEqual(pennant({ kind: 'send', case: 2, to: 1 }), [0, 0]);
   assert.deepEqual(pennant(complain), [3, 4]);
   const crowded = { ...g, districts: g.districts.map((d, i) => (i ? d : { ...d, open: [paper(1, 1), paper(3, 1)] })) };
@@ -360,7 +467,7 @@ test('новая редакция: жильцы и открытые дела м�
   }, 2);
   const after = until(g, END, (a) => a.log.some((e) => e.kind === 'redaction' && e.seat === 2 && e.removed === 'tail' && e.added === 'moult'));
   const auto = after.districts[2]!;
-  assert.deepEqual(auto.bans.toSorted(), ['moult', 'sleep']);
+  assert.deepEqual(auto.bans.slice().sort(), ['moult', 'sleep']);
   assert.deepEqual([auto.open, auto.residents], [[paper(2, 2, 1, ['moult', 'stock'])], [paper(1, 3, 2, ['tail', 'burrow'])]]);
   assert.equal(auto.points, 0);
   assert.equal(added(g, after).filter((e) => e.kind === 'redaction').length, 1);
@@ -371,8 +478,8 @@ test('спокойные события: печать, дело, тихий ча
   const cases = act(beforeEvent(calm('arrivals')), END);
   assert.deepEqual([cases.districts[0]!, cases.districts[2]!].map((d) => d.open.length + d.residents.length), [1, 1]);
   const quiet = act(beforeEvent(calm('quiet'), (t) => { t.zones[0] = [paper(1, 1)]; }), END);
-  assert.throws(() => act(quiet, { kind: 'force', case: 1 }), /ни выездов, ни собраний/);
-  assert.throws(() => act(quiet, { kind: 'meeting', cases: [1] }), /ни выездов, ни собраний/);
+  assert.throws(() => act(quiet, { kind: 'force', case: 1 }), /ни выездов, ни сборов/);
+  assert.throws(() => act(quiet, { kind: 'meeting', cases: [1] }), /ни выездов, ни сборов/);
   assert.equal(act(beforeEvent(calm('short')), END).turn!.actions, 2);
   const amnesty = beforeEvent(calm('amnesty'), (t) => { t.zones = [[paper(1, 1)], [paper(2, 1), paper(3, 1)], []]; });
   const after = act(amnesty, END);
@@ -422,12 +529,12 @@ const finalTurn = (change: Parameters<typeof lay>[1]) => lay(3, (t) => {
   change!(t);
 });
 
-test('годовой отчёт: открытые дела, печати до трёх, лестницы папок и договоров', () => {
+test('годовой отчёт: открытые дела, печати до трёх, лестницы папок (отчёт и сейф вместе) и договоров', () => {
   const g = act(finalTurn((t) => {
-    Object.assign(t.districts[0]!, { open: [paper(1, 1), paper(2, 1)], seals: 4, folders: 3, contracts: 4 });
+    Object.assign(t.districts[0]!, { open: [paper(1, 1), paper(2, 1)], seals: 4, folders: 2, safe: 1, safeSince: 3, contracts: 4 });
     Object.assign(t.districts[1]!, { points: 10, seals: 0 });
   }), END);
-  assert.equal(g.districts[0]!.points, -2 + 3 + (2 + 5 + 8) + (0 + 0 + 1 + 2));
+  assert.equal(g.districts[0]!.points, -2 + 3 + (2 + 5 + 8) + (1 + 1 + 2 + 3));
   assert.equal(g.ask, null);
   assert.deepEqual([g.result!.winner, g.result!.order, g.result!.by], [0, [0, 1, 2], 'points']);
 });
@@ -460,11 +567,11 @@ test('У-01, другой ответ: пять договоров кончают
 
 test('У-02, другой ответ: два особых действия за ход и сколько угодно', () => {
   const two = lay(3, (t) => { t.zones[0] = [paper(1, 1)]; }, { options: { specialsPerTurn: 2 } });
-  const both = play(two, { kind: 'folder' }, complain);
+  const both = play(two, { kind: 'folder', safe: false }, complain);
   assert.match(whyNot(both, { kind: 'force', case: 1 })!, /особое действие/);
   const any = lay(3, (t) => { t.zones[0] = [paper(1, 1)]; }, { options: { specialsPerTurn: Infinity } });
-  const many = play(any, { kind: 'folder' }, complain, { kind: 'send', case: 1, to: 1 });
+  const many = play(any, { kind: 'folder', safe: false }, complain, { kind: 'send', case: 1, to: 1 });
   assert.equal(many.turn!.specials.length, 3);
-  assert.throws(() => act(many, { kind: 'folder' }), /уже было/);
+  assert.throws(() => act(many, { kind: 'folder', safe: false }), /уже было/);
   assert.deepEqual(JSON.parse(JSON.stringify(any)), any);
 });

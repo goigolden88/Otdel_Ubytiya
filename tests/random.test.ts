@@ -19,7 +19,7 @@ test('кубик честный: каждая грань — шестая час
 
 test('тасование ничего не теряет и не портит исходное', () => {
   const items = [1, 2, 3, 4, 5, 6];
-  assert.deepEqual(shuffle(createRandom(3), items).toSorted(), items);
+  assert.deepEqual(shuffle(createRandom(3), items).slice().sort(), items);
   assert.deepEqual(items, [1, 2, 3, 4, 5, 6]);
   assert.equal(new Set(sample(createRandom(3), items, 4)).size, 4);
   assert.deepEqual(deck([{ id: 'a', count: 2 }, { id: 'b', count: 1 }]).map((c) => c.id), ['a', 'a', 'b']);

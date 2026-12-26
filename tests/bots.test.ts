@@ -43,25 +43,28 @@ test('каждый стиль на любой вопрос отвечает до
   for (const g of questions({})) for (const style of STYLES) assert.equal(whyNot(g, botMove(g, style)), null);
 });
 
-test('бот не смотрит чужой план, а при скрытых папках (У-03) — и чужую стопку', () => {
-  for (const foldersVisible of [true, false]) {
-    for (const g of questions({ options: { foldersVisible } })) {
-      const other: Game = { ...g, deck: g.deck.toReversed(), districts: g.districts.map((d, seat) => (seat === g.ask!.seat ? d : {
-        ...d,
-        plan: d.plan && HABIT_IDS[(HABIT_IDS.indexOf(d.plan) + 1) % HABIT_IDS.length]!,
-        folders: foldersVisible ? d.folders : (d.folders + 3) % 7,
-      })) };
-      for (const style of STYLES) assert.deepEqual(botMove(other, style), botMove(g, style));
-    }
+test('бот не смотрит чужой план, колоду и сколько папок в чужом сейфе', () => {
+  let lit = 0;
+  for (const g of questions({})) {
+    const other: Game = { ...g, deck: g.deck.slice().reverse(), districts: g.districts.map((d, seat) => (seat === g.ask!.seat ? d : {
+      ...d,
+      plan: d.plan && HABIT_IDS[(HABIT_IDS.indexOf(d.plan) + 1) % HABIT_IDS.length]!,
+      safe: d.safe && d.safe % 3 + 1,
+    })) };
+    if (g.districts.some((d, seat) => seat !== g.ask!.seat && d.safe)) lit++;
+    for (const style of STYLES) assert.deepEqual(botMove(other, style), botMove(g, style));
   }
+  assert.ok(lit > 100, `чужой сейф горел только ${lit} раз`);
 });
 
-test('когда папки открыты, бот их видит и жалуется на толстую стопку', () => {
-  const g = (folders: number, foldersVisible = true) =>
-    lay(3, (t) => { t.districts[1]!.folders = folders; t.districts[1]!.seals = 0; }, { options: { foldersVisible } });
-  assert.deepEqual(botMove(g(5), 'paper'), { kind: 'complaint', target: 1 });
-  assert.equal(botMove(g(0), 'paper').kind, 'end');
-  assert.equal(botMove(g(5, false), 'paper').kind, 'end');
+test('бот жалуется на толстый отчёт и на давно горящий свет, а не на пустое место', () => {
+  const g = (rival: Partial<Game['districts'][number]>) => lay(3, (t) => {
+    t.quarter = 5;
+    Object.assign(t.districts[1]!, { seals: 0, ...rival });
+  });
+  assert.deepEqual(botMove(g({ folders: 5 }), 'paper'), { kind: 'complaint', target: 1, safe: false });
+  assert.deepEqual(botMove(g({ safe: 1, safeSince: 1 }), 'paper'), { kind: 'complaint', target: 1, safe: true });
+  assert.equal(botMove(g({}), 'paper').kind, 'end');
 });
 
 test('бот-хозяин принимает всегда, но за толстое дело и четвёртый договор просит печать', () => {

@@ -22,7 +22,10 @@ export const ETALON: { games: number; tables: EtalonTable[] } =
 export const SEED = 7;
 
 // Что сверяется за партию; названия — как в эталоне.
-export const COUNTED = ['выслано', 'выезды', 'переселением', 'приписки', 'кляузы', 'вымпелы'] as const;
+export const COUNTED = [
+  'выслано', 'выезды', 'собрания', 'самовывозы', 'самовывозы удачные', 'переселением',
+  'приписки', 'в сейф', 'вскрыто сейфов', 'кляузы', 'жалобы на сейф', 'вымпелы',
+] as const;
 export type Counted = (typeof COUNTED)[number];
 
 export interface Series {
@@ -42,7 +45,7 @@ export function playSeries(table: readonly BotStyle[], games: number, seed = SEE
   const random = createRandom(seed);
   const wins: Partial<Record<BotStyle, number>> = {}, points: Partial<Record<BotStyle, number>> = {};
   const seats: Partial<Record<BotStyle, number>> = {};
-  const total: Record<Counted, number> = { выслано: 0, выезды: 0, переселением: 0, приписки: 0, кляузы: 0, вымпелы: 0 };
+  const total = Object.fromEntries(COUNTED.map((what) => [what, 0])) as Record<Counted, number>;
   for (const s of table) {
     seats[s] = (seats[s] ?? 0) + 1;
     wins[s] = points[s] = 0;
@@ -56,9 +59,16 @@ export function playSeries(table: readonly BotStyle[], games: number, seed = SEE
       if (e.kind === 'closed') {
         total.выслано++;
         if (e.by === 'move') total.переселением++;
-      } else if (e.kind === 'roll' && e.what === 'force') total.выезды++;
-      else if (e.kind === 'folder') total.приписки++;
-      else if (e.kind === 'complaint') total.кляузы++;
+      } else if (e.kind === 'roll') {
+        if (e.what === 'force') total.выезды++;
+        else if (e.what === 'meeting') total.собрания++;
+        else if (e.what === 'raid') total.самовывозы++;
+      } else if (e.kind === 'rollResult') {
+        if (e.what === 'raid' && e.success) total['самовывозы удачные']++;
+      } else if (e.kind === 'folder') total.приписки++;
+      else if (e.kind === 'safe') total['в сейф']++;
+      else if (e.kind === 'safeOpened') total['вскрыто сейфов']++;
+      else if (e.kind === 'complaint') total[e.safe ? 'жалобы на сейф' : 'кляузы']++;
       else if (e.kind === 'pennant') total.вымпелы++;
     }
   }

@@ -1,17 +1,19 @@
 // Бот выбирает из legalMoves ход с лучшей оценкой, считая на один ход вперёд.
 // Оценки — из tools/sim.py: поменял здесь — доли побед разойдутся с эталоном
-// (npm run bots). Чужой план, колоду событий и скрытую стопку папок не смотрит.
+// (npm run bots). Чужой план, колоду событий и число папок в чужом сейфе не смотрит.
 
 import { BOTS, FEE_FROM_CONTRACTS, type Bot, type BotStyle } from '../data/bots.ts';
 import { ladderTotal, stepGain } from './ladder.ts';
-import { legalMoves } from './moves.ts';
+import { legalMoves, raidCases } from './moves.ts';
 import { below, next, type Random } from './random.ts';
 import {
   caseValue, district, findCase, isEvent, isLast, isSmezhnik, isThick, isVetoed, workplaces,
 } from './state.ts';
 import type { Case, Game, Move } from './types.ts';
+import { safeView } from './view.ts';
 
 const SEAL_COST = 0.9;                      // во что бот ценит печать
+const ACTION_COST = 1.3;                    // …и действие, отданное сейфу или стулу
 
 export function botMove(game: Game, style: BotStyle): Move {
   const { ask } = game;
@@ -23,7 +25,7 @@ export function botMove(game: Game, style: BotStyle): Move {
     case 'auditSeal':
       return { kind: 'seal', use: true };
     case 'risk': {
-      const worth = bot.does.includes('risk') && rollWorth(game, ask.seat, 0, ask.gain, ask.loss) >= bot.margin * 0.7;
+      const worth = bot.does.includes('risk') && rollWorth(game, ask.seat, game.rules.numbers.successFrom, 0, ask.gain, ask.loss) >= bot.margin * 0.7;
       return { kind: 'risk', take: next(random) < bot.slip ? next(random) < 0.5 : worth };
     }
     case 'consent': {
@@ -49,21 +51,32 @@ function asksFee(g: Game, from: number, host: number, c: Case): boolean {
 }
 
 // Сколько в среднем принесёт бросок: чистая 1 — провал, одну недостающую купит печать.
-function rollWorth(g: Game, seat: number, bonus: number, win: number, lose: number): number {
-  const { successFrom, sealsPerRoll } = g.rules.numbers;
+function rollWorth(g: Game, seat: number, from: number, bonus: number, win: number, lose: number): number {
+  const { sealsPerRoll } = g.rules.numbers;
   const seals = Math.min(district(g, seat).seals, sealsPerRoll);
   let sum = 0;
   for (let die = 1; die <= 6; die++) {
-    const lack = Math.max(0, successFrom - bonus - die);
+    const lack = Math.max(0, from - bonus - die);
     sum += die === 1 || lack > seals ? -lose : win - lack * SEAL_COST;
   }
   return sum / 6;
 }
 
-// Папки соперника: скрыты (У-03) — бот прикидывает по кварталу, по одной за два.
-function foldersSeen(g: Game, me: number, seat: number): number {
-  if (seat === me || g.rules.options.foldersVisible) return district(g, seat).folders;
-  return Math.floor((g.quarter - 1) / 2);
+// Папки в сейфе: свои — точно, чужие — догадка по свету в окне, по одной за два квартала.
+function safeGuess(g: Game, me: number, seat: number): number {
+  const { lit, quarters, folders } = safeView(g, me, seat);
+  if (folders !== null) return folders;
+  return lit ? Math.min(g.rules.numbers.safeCapacity, 1 + Math.floor((quarters - 1) / 2)) : 0;
+}
+
+// Сколько хозяин папок ждёт потерять на проверках до конца партии.
+function foldersAtRisk(g: Game, report: number, safe: number): number {
+  const { ladders, numbers, quarters } = g.rules;
+  const total = (k: number) => ladderTotal(ladders.folders, k);
+  const all = total(report + safe), ahead = Math.max(0, quarters - g.quarter);
+  const open = report ? all - total(report + safe - Math.max(1, Math.floor(report / 2))) + numbers.auditFee : 0;
+  const hidden = safe ? (1 / 6 + 0.15 * ahead) * (all - total(report) + numbers.safeFee * safe) : 0;
+  return Math.min(5, report) / 6 * (1 + 0.35 * ahead) * open + hidden;
 }
 
 function turnMove(g: Game, seat: number, bot: Bot, random: Random): Move {
@@ -84,14 +97,14 @@ function turnMove(g: Game, seat: number, bot: Bot, random: Random): Move {
 
 function scorer(g: Game, seat: number, bot: Bot): (move: Move) => number {
   const me = district(g, seat), turn = g.turn!, last = isLast(g);
-  const { numbers, ladders, quarters } = g.rules;
+  const { numbers, ladders } = g.rules;
   const { actions } = turn;
   const duel = g.players === 2;
 
   const planWorth = (c: Case) => (me.plan && c.habits.includes(me.plan) ? numbers.planGain / numbers.planCases : 0);
   const jubilee = isEvent(g, 'jubilee');
   const worth = (c: Case, own: boolean) =>
-    caseValue(g, c) + planWorth(c) + (jubilee && isThick(g, c) ? 1 : 0) + (own ? 0.5 : 0);
+    caseValue(g, c) + planWorth(c) + (jubilee && isThick(g, c) ? numbers.jubileeGain : 0) + (own ? 0.5 : 0);
   // Следующая ступень лестницы; пока партия не кончается — вместе с видом на ещё одну.
   const climb = (ladder: readonly number[], step: number) =>
     last ? stepGain(ladder, step) : (stepGain(ladder, step) + stepGain(ladder, step + 1)) / 2;
@@ -100,7 +113,7 @@ function scorer(g: Game, seat: number, bot: Bot): (move: Move) => number {
   let leader = 0, most = -Infinity;
   for (let i = 0; i < g.players; i++) {
     const d = district(g, i);
-    const shown = d.points + ladderTotal(ladders.folders, foldersSeen(g, seat, i)) + ladderTotal(ladders.contracts, d.contracts);
+    const shown = d.points + ladderTotal(ladders.folders, d.folders + safeGuess(g, seat, i)) + ladderTotal(ladders.contracts, d.contracts);
     if (shown > most) [leader, most] = [i, shown];
   }
 
@@ -119,6 +132,8 @@ function scorer(g: Game, seat: number, bot: Bot): (move: Move) => number {
     .sort((a, b) => caseValue(g, b) + planWorth(b) - caseValue(g, a) - planWorth(a))
     .slice(0, numbers.meetingCases).map((c) => c.id))) : []);
 
+  const harmTo = (target: number, harm: number) => harm / (duel ? 1 : target === leader ? 2 : g.players);
+
   const score = (move: Move): number => {
     switch (move.kind) {
       case 'sign': {
@@ -131,16 +146,29 @@ function scorer(g: Game, seat: number, bot: Bot): (move: Move) => number {
       case 'force': {
         const { case: c, zone } = findCase(g, seat, move.case)!;
         if (c.thickness - c.signs < 2) return -Infinity; // последнюю подпись проще поставить
-        return rollWorth(g, seat, c.signs, worth(c, zone === null) + numbers.forceBonus, 1.2 + c.signs * 1.5 + numbers.courtFee)
+        return rollWorth(g, seat, numbers.successFrom, c.signs, worth(c, zone === null) + numbers.forceBonus, 1.2 + c.signs * 1.5 + numbers.courtFee)
           - bot.margin - pennant;
       }
       case 'meeting': {
         if (!agendas.has(agenda(move.cases))) return -Infinity;
-        const win = move.cases.reduce((sum, id) => {
+        let win = 0, signs = 0;
+        for (const id of move.cases) {
           const { case: c } = findCase(g, seat, id)!;
-          return sum + caseValue(g, c) + planWorth(c);
-        }, 0);
-        return rollWorth(g, seat, 0, win, 1.2) - bot.margin - pennant;
+          win += caseValue(g, c) + planWorth(c);
+          signs += c.signs;
+        }
+        return rollWorth(g, seat, numbers.meetingFrom, signs, win, 1.2) - bot.margin - pennant;
+      }
+      case 'raid': {
+        // Свои дела впереди: за каждое в конце ещё и штраф.
+        let win = 0.5 * me.open.length, signs = 0;
+        for (const c of raidCases(g, seat, move.zone)) {
+          win += worth(c, false);
+          signs += c.signs;
+        }
+        const safe = ladderTotal(ladders.folders, me.folders + me.safe) - ladderTotal(ladders.folders, me.folders) + numbers.safeFee * me.safe;
+        const lose = numbers.raidFee + ACTION_COST + SEAL_COST * me.seals + 1.5 * signs + safe;
+        return rollWorth(g, seat, numbers.raidFrom, Math.min(numbers.raidSigns, signs), win, lose) - bot.margin - pennant;
       }
       case 'move': {
         const { case: c, zone } = findCase(g, seat, move.case)!;
@@ -150,17 +178,21 @@ function scorer(g: Game, seat: number, bot: Bot): (move: Move) => number {
           - (fee ? SEAL_COST : 0) + climb(ladders.contracts, me.contracts) - pennant;
       }
       case 'folder': {
-        const k = me.folders;
-        const risk = 0.13 + 0.05 * k + (g.quarter >= quarters - 1 ? 0.17 + 0.12 * k : 0.04 * k);
-        return climb(ladders.folders, k) - risk * (ladderTotal(ladders.folders, k) / 2 + 2) - pennant;
+        const risk = foldersAtRisk(g, me.folders + (move.safe ? 0 : 1), me.safe + (move.safe ? 1 : 0)) - foldersAtRisk(g, me.folders, me.safe);
+        return climb(ladders.folders, me.folders + me.safe) - pennant - risk - (move.safe ? ACTION_COST * numbers.safeActions : 0);
       }
       case 'complaint': {
-        const k = foldersSeen(g, seat, move.target);
-        if (k < 2) return -Infinity;
-        const chance = Math.min(5, Math.max(1, 6 + k - numbers.auditFrom)) / 6 - (district(g, move.target).seals ? 1 / 6 : 0);
-        const harm = ladderTotal(ladders.folders, k) - ladderTotal(ladders.folders, Math.floor(k / 2)) + numbers.auditFee;
-        const share = duel ? 1 : move.target === leader ? 2 : g.players;
-        return chance * (numbers.complaintGain + harm / share) - (1 - chance) * numbers.complaintFee;
+        const rival = district(g, move.target);
+        const report = rival.folders, safe = safeGuess(g, seat, move.target);
+        const all = ladderTotal(ladders.folders, report + safe);
+        if (move.safe) {
+          const harm = harmTo(move.target, all - ladderTotal(ladders.folders, report) + numbers.safeFee * safe);
+          return rollWorth(g, seat, numbers.safeFrom, 0, numbers.complaintGain + harm, numbers.complaintFee);
+        }
+        if (report < 2) return -Infinity;
+        const chance = Math.min(5, Math.max(1, 6 + report - numbers.auditFrom)) / 6 - (rival.seals ? 1 / 6 : 0);
+        const harm = harmTo(move.target, all - ladderTotal(ladders.folders, report + safe - Math.floor(report / 2)) + numbers.auditFee);
+        return chance * (numbers.complaintGain + harm) - (1 - chance) * numbers.complaintFee;
       }
       case 'send': {
         const rival = district(g, move.to);
@@ -177,4 +209,4 @@ function scorer(g: Game, seat: number, bot: Bot): (move: Move) => number {
   };
 }
 
-const agenda = (ids: readonly number[]): string => ids.toSorted((a, b) => a - b).join(' ');
+const agenda = (ids: readonly number[]): string => ids.slice().sort((a, b) => a - b).join(' ');
