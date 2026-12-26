@@ -231,9 +231,11 @@ export function gameScreen(party: Party, does: FieldDoes): HTMLElement {
   function plan(g: Game): HTMLElement[] {
     const { plan: habit, planDone } = district(g, ME), { planCases, planGain } = g.rules.numbers;
     if (!habit) return [];
-    const row = el('p', 'plan',
-      ...(last?.plan ? [el('b', 'gain', `План выполнен ${signed(last.plan)}`), '. Новый: '] : ['План: ']),
-      el('b', '', `«${HABITS[habit].short}»`), ` — убыли ${planDone} из ${planCases}, даст ${signed(planGain)}`);
+    const name = el('b', '', `«${HABITS[habit].short}»`);
+    // Не длиннее обычной строки: шапка не меняет высоты и здесь.
+    const row = last?.plan
+      ? el('p', 'plan', el('b', 'gain', `План ${signed(last.plan)}`), '. Новый: ', name, ` — ${planDone} из ${planCases}`)
+      : el('p', 'plan', 'План: ', name, ` — убыли ${planDone} из ${planCases}, даст ${signed(planGain)}`);
     row.id = 'plan';
     row.title = `Привычка «${HABITS[habit].full}»: убыть можно любым способом`;
     return [row];

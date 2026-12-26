@@ -537,7 +537,7 @@ async function quarters(browser, address) {
     await game.see('#closeCard');             // «Дальше» карту не проскакивает
     same(await game.text('#windowTitle'), 'Новая редакция', 'карта второго квартала');
     await says('#cardRule', 'Один запрет сменился на 1 участке из 3');
-    await says('#cardDetails', '«Опушка» (вы): вместо');
+    await says('#cardDetails', '«Опушка» (вы): запрет «');
     await says('#cardDetails', 'теперь «лишн');
     await fits('карта «Новая редакция»');
     const card = await game.text('#window'), quarter = await game.text('#quarter');
@@ -550,7 +550,7 @@ async function quarters(browser, address) {
     await game.click('#closeCard');
     await windowGone();
     for (const id of extra) await says(`#case-${id}`, 'теперь «лишний»');
-    await says('#mine', 'Новая редакция: вместо');
+    await says('#mine', 'Новая редакция: запрет «');
     await says('#mine .bans', 'новый запрет');
     await fits('поле после новой редакции');
     await toMyTurn();
@@ -640,9 +640,11 @@ async function quarters(browser, address) {
     for (const id of signs.slice(0, -1)) await game.click(`#case-${id}`);
     await says('#plan', 'убыли 1 из 2');
     const points = await number('#points');
+    const headHeight = () => game.page.evaluate(() => document.querySelector('.head').offsetHeight), height = await headHeight();
     await game.click(`#case-${signs[signs.length - 1]}`);
-    await says('#plan', 'План выполнен +3. Новый: «');
-    await says('#plan', 'убыли 0 из 2');
+    await says('#plan', 'План +3. Новый: «');
+    await says('#plan', '0 из 2');
+    same(await headHeight(), height, 'высота шапки: карты под пальцем не съезжают');
     await says('#turnLine', 'Личный план выполнен: +3');
     check(await number('#points') >= points + 5, 'за план не дали трёх баллов');
     await fits('поле с выполненным планом');

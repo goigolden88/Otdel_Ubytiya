@@ -50,7 +50,7 @@ const CHECKS: Record<CalmEvent, (card: number) => void> = {
       const [was, now] = [g.districts[lucky]!.bans, after.districts[lucky]!.bans];
       const old = was.find((h) => !now.includes(h))!, fresh = now.find((h) => !was.includes(h))!;
       const line = details[0]!;
-      assert.ok(line.startsWith(`${place(lucky, 3)}${lucky === ME ? ' (вы)' : ''}: вместо «${HABITS[old].short}» — «${HABITS[fresh].short}»`), line);
+      assert.ok(line.startsWith(`${place(lucky, 3)}${lucky === ME ? ' (вы)' : ''}: запрет «${HABITS[old].short}» сменился на «${HABITS[fresh].short}»`), line);
       const extra = names(after, lucky, 'open', 1000).filter((id) => names(g, lucky, 'residents', 1000).includes(id));
       const lawful = names(after, lucky, 'residents', 1000).filter((id) => names(g, lucky, 'open', 1000).includes(id));
       assert.equal(extra.length + lawful.length > 0, !/прежние/.test(line));

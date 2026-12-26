@@ -61,7 +61,7 @@ const beasts = (cases: ReadonlyMap<number, Case>, ids: readonly number[]): strin
 function redactionWords(e: Entry<'redaction'>, cases: ReadonlyMap<number, Case>): string {
   const { extra = [], lawful = [] } = e;
   return [
-    `вместо «${HABITS[e.removed].short}» — «${HABITS[e.added].short}»`,
+    `запрет «${HABITS[e.removed].short}» сменился на «${HABITS[e.added].short}»`,
     ...(extra.length ? [`теперь ${extra.length > 1 ? '«лишние»' : '«лишний»'} — ${beasts(cases, extra)}`] : []),
     ...(lawful.length ? [`теперь ${lawful.length > 1 ? 'законны' : 'законен'} — ${beasts(cases, lawful)}`] : []),
     ...(extra.length + lawful.length ? [] : ['дела и жильцы прежние']),
