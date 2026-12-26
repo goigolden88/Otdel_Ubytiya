@@ -1,0 +1,180 @@
+// Партия целиком — простой JSON: её можно сохранить посреди хода и продолжить.
+// Дела (Case) и записи журнала не меняются на месте, только заменяются: поэтому
+// копия состояния копирует списки, а не их содержимое.
+
+import type { ConsequenceKind, VetoKind } from '../data/court.ts';
+import type { CalmEvent } from '../data/events.ts';
+import type { Habit } from '../data/habits.ts';
+import type { LADDERS, NUMBERS } from '../data/numbers.ts';
+import type { Options } from '../data/options.ts';
+import type { Players } from '../data/tables.ts';
+import type { Random } from './random.ts';
+
+// ── Настройки: приходят при создании партии, внутри неё не меняются ──
+
+type Widen<T> = T extends number ? number : T extends readonly number[] ? readonly number[] : T;
+export type Numbers = { readonly [K in keyof typeof NUMBERS]: Widen<(typeof NUMBERS)[K]> };
+export type Ladders = { readonly [K in keyof typeof LADDERS]: readonly number[] };
+
+// Карты без текстов: слова подставляет экран по номеру карты в таблице.
+export type EventRule =
+  | { kind: 'calm'; event: CalmEvent; count: number }
+  | { kind: 'risk'; gain: number; loss: number; count: number };
+export interface CourtRule { veto: VetoKind; count: number }
+export interface ConsequenceRule { kind: ConsequenceKind; count: number }
+
+export interface Rules {
+  numbers: Numbers;
+  ladders: Ladders;
+  options: Options;
+  quarters: number;
+  zones: number;
+  smezhnik: boolean;
+  events: readonly EventRule[];
+  court: readonly CourtRule[];
+  consequences: readonly ConsequenceRule[];
+}
+
+// ── Поле ──
+
+export interface Case {
+  readonly id: number;                    // номер дела; от него — картинка и текст
+  readonly habits: readonly [Habit, Habit];
+  readonly thickness: number;             // сколько нужно подписей
+  readonly signs: number;
+}
+
+export interface District {
+  bans: Habit[];
+  open: Case[];                           // открытые дела «лишних»
+  residents: Case[];                      // законные жильцы
+  seals: number;
+  points: number;
+  departed: number;                       // убывших любым способом
+  plan: Habit | null;                     // личный план; у «Смежника» его нет
+  planDone: number;
+  streak: number;                         // вымпелов подряд
+  contracts: number;
+  folders: number;
+  forced: number;                         // удачных выездов
+  veto: Partial<Record<VetoKind, number>>; // по какой квартал включительно
+  fewerActions: number;                   // в следующий ход
+  hosted: number;                         // принято переселений в этом квартале
+}
+
+export type Special = 'force' | 'meeting' | 'move' | 'folder' | 'complaint' | 'send';
+
+export interface Turn {
+  seat: number;
+  actions: number;                        // осталось
+  signed: number;                         // подписей за ход
+  specials: Special[];
+  clean: boolean;                         // вымпел ещё возможен
+  refused: boolean;                       // сосед отказал: больше не просить
+}
+
+// ── Вопрос и ответы ──
+
+export type RollFor =
+  | { for: 'risk' }
+  | { for: 'force'; case: number }
+  | { for: 'meeting'; cases: number[] };
+
+export type Ask =
+  | { kind: 'turn'; seat: number }
+  | { kind: 'risk'; seat: number; gain: number; loss: number }
+  | { kind: 'rollSeal'; seat: number; die: number; bonus: number; cost: number; roll: RollFor }
+  | { kind: 'auditSeal'; seat: number; die: number; by: number | null }
+  | { kind: 'consent'; seat: number; from: number; case: number };
+
+export type ConsentAnswer = 'accept' | 'fee' | 'refuse';
+
+export type Move =
+  | { kind: 'sign'; case: number }
+  | { kind: 'force'; case: number }
+  | { kind: 'meeting'; cases: number[] }
+  | { kind: 'move'; case: number; to: number }
+  | { kind: 'folder' }
+  | { kind: 'complaint'; target: number }
+  | { kind: 'send'; case: number; to: number }
+  | { kind: 'end' }
+  | { kind: 'risk'; take: boolean }       // ответ на 'risk'
+  | { kind: 'seal'; use: boolean }        // ответ на 'rollSeal' и 'auditSeal'
+  | { kind: 'consent'; answer: ConsentAnswer };
+
+// ── Журнал ──
+
+export type ClosedBy = 'sign' | 'force' | 'meeting' | 'move';
+
+// Статьи баллов: их сумма по журналу и есть счёт участка.
+export type PointsFor =
+  | ClosedBy | 'record' | 'jubilee' | 'plan' | 'host' | 'risk' | 'court' | 'consequence'
+  | 'complaint' | 'audit' | 'pennant' | 'openCases' | 'seals' | 'folders' | 'contracts';
+
+export type SealsFor = 'quarter' | 'event' | 'roll' | 'audit' | 'fee' | 'consequence';
+
+export type LogEntry =
+  | { kind: 'quarter'; quarter: number; first: number }
+  | { kind: 'event'; card: number }       // номер карты в таблице событий
+  | { kind: 'finalAudit' }
+  | { kind: 'redaction'; seat: number; removed: Habit; added: Habit }
+  | { kind: 'amnesty'; zone: number; cases: number[] }
+  // zone — куда легло; crowded — зона полна, дело приехало на участок
+  | { kind: 'drawn'; seat: number; case: Case; zone: number | null; crowded: number | null; settled: boolean }
+  | { kind: 'riskAnswer'; seat: number; take: boolean }
+  | { kind: 'turn'; seat: number; actions: number }
+  | { kind: 'signed'; seat: number; case: number; signs: number }
+  | { kind: 'roll'; seat: number; what: RollFor['for']; die: number; bonus: number }
+  | { kind: 'rollResult'; seat: number; what: RollFor['for']; success: boolean }
+  | { kind: 'closed'; seat: number; case: Case; by: ClosedBy }
+  | { kind: 'court'; seat: number; card: number; until: number; case: number; lost: boolean }
+  | { kind: 'consequence'; seat: number; card: number; case: number | null }
+  | { kind: 'asked'; seat: number; to: number; case: number }
+  | { kind: 'consent'; seat: number; from: number; case: number; answer: ConsentAnswer }
+  | { kind: 'moved'; seat: number; to: number; case: number; fee: boolean }
+  | { kind: 'sent'; seat: number; to: number; case: number }
+  | { kind: 'folder'; seat: number; folders: number }
+  | { kind: 'complaint'; seat: number; target: number }
+  | { kind: 'audit'; seat: number; by: number | null; die: number; folders: number }
+  | { kind: 'auditResult'; seat: number; caught: boolean; lost: number }
+  | { kind: 'pennant'; seat: number; streak: number }
+  | { kind: 'streakLost'; seat: number; streak: number }
+  | { kind: 'planDone'; seat: number }
+  | { kind: 'seals'; seat: number; amount: number; why: SealsFor }
+  | { kind: 'points'; seat: number; amount: number; why: PointsFor }
+  | { kind: 'finish'; winner: number; by: DecidedBy };
+
+// ── Партия ──
+
+// Что ещё случится в этом квартале, по порядку.
+export type Step =
+  | { do: 'audit'; seat: number }
+  | { do: 'risk'; seat: number }
+  | { do: 'turn'; seat: number };
+
+export type DecidedBy = 'points' | 'departed' | 'seals' | 'lot' | 'instant';
+
+export interface Result {
+  winner: number;
+  order: number[];                        // места от первого к последнему
+  by: DecidedBy;                          // чем решилось первое место
+}
+
+export interface Game {
+  seed: number;
+  random: Random;
+  rules: Rules;
+  players: Players;
+  quarter: number;                        // с единицы
+  event: number | null;                   // карта квартала; в последнем её нет
+  deck: readonly number[];                // номера карт событий; карта квартала q — deck[q − 1]
+  districts: District[];                  // по кругу; вдвоём последний — «Смежник»
+  zones: Case[][];
+  nextCase: number;
+  queue: Step[];
+  turn: Turn | null;
+  ask: Ask | null;                        // null — партия кончена
+  answers: number;                        // сколько ответов дано
+  log: LogEntry[];
+  result: Result | null;
+}

@@ -17,6 +17,7 @@ npm run build     сборка в dist/
 npm run web       вся игра одним файлом dist-web/otdel-ubytiya.html — открыть двойным щелчком
 npm run smoke     прогон собранной игры в Chrome
 npm run shots     снимки экранов в shots/
+npm run bots      партии ботов против эталона правил (около минуты)
 npm run etalon    пересчитать эталон правил (Python 3, около 6 минут)
 npm run android   сборка и перенос в android/ (дальше — android/README.md)
 ```

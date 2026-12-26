@@ -1,0 +1,180 @@
+// Бот выбирает из legalMoves ход с лучшей оценкой, считая на один ход вперёд.
+// Оценки — из tools/sim.py: поменял здесь — доли побед разойдутся с эталоном
+// (npm run bots). Чужой план, колоду событий и скрытую стопку папок не смотрит.
+
+import { BOTS, FEE_FROM_CONTRACTS, type Bot, type BotStyle } from '../data/bots.ts';
+import { ladderTotal, stepGain } from './ladder.ts';
+import { legalMoves } from './moves.ts';
+import { below, next, type Random } from './random.ts';
+import {
+  caseValue, district, findCase, isEvent, isLast, isSmezhnik, isThick, isVetoed, workplaces,
+} from './state.ts';
+import type { Case, Game, Move } from './types.ts';
+
+const SEAL_COST = 0.9;                      // во что бот ценит печать
+
+export function botMove(game: Game, style: BotStyle): Move {
+  const { ask } = game;
+  if (!ask) throw new Error('Партия кончена: ходить некому');
+  const bot = BOTS[style];
+  const random = ownRandom(game);
+  switch (ask.kind) {
+    case 'rollSeal':
+    case 'auditSeal':
+      return { kind: 'seal', use: true };
+    case 'risk': {
+      const worth = bot.does.includes('risk') && rollWorth(game, ask.seat, 0, ask.gain, ask.loss) >= bot.margin * 0.7;
+      return { kind: 'risk', take: next(random) < bot.slip ? next(random) < 0.5 : worth };
+    }
+    case 'consent': {
+      const c = findCase(game, ask.from, ask.case)!.case;
+      if (!asksFee(game, ask.from, ask.seat, c)) return { kind: 'consent', answer: 'accept' };
+      return { kind: 'consent', answer: district(game, ask.from).seals > 0 ? 'fee' : 'refuse' };
+    }
+    case 'turn':
+      return turnMove(game, ask.seat, bot, random);
+  }
+}
+
+// Свой случай бота — от состояния партии и номера ответа: партийный кубик он не
+// трогает, а та же партия даёт тот же ход.
+function ownRandom(g: Game): Random {
+  const random = { state: (g.random.state ^ Math.imul(g.answers + 1, 0x9e3779b1)) >>> 0 };
+  next(random);
+  return random;
+}
+
+function asksFee(g: Game, from: number, host: number, c: Case): boolean {
+  return isSmezhnik(g, host) || isThick(g, c) || district(g, from).contracts >= FEE_FROM_CONTRACTS;
+}
+
+// Сколько в среднем принесёт бросок: чистая 1 — провал, одну недостающую купит печать.
+function rollWorth(g: Game, seat: number, bonus: number, win: number, lose: number): number {
+  const { successFrom, sealsPerRoll } = g.rules.numbers;
+  const seals = Math.min(district(g, seat).seals, sealsPerRoll);
+  let sum = 0;
+  for (let die = 1; die <= 6; die++) {
+    const lack = Math.max(0, successFrom - bonus - die);
+    sum += die === 1 || lack > seals ? -lose : win - lack * SEAL_COST;
+  }
+  return sum / 6;
+}
+
+// Папки соперника: скрыты (У-03) — бот прикидывает по кварталу, по одной за два.
+function foldersSeen(g: Game, me: number, seat: number): number {
+  if (seat === me || g.rules.options.foldersVisible) return district(g, seat).folders;
+  return Math.floor((g.quarter - 1) / 2);
+}
+
+function turnMove(g: Game, seat: number, bot: Bot, random: Random): Move {
+  const score = scorer(g, seat, bot);
+  const good: Move[] = [];
+  let best: Move[] = [], top = 0;
+  for (const move of legalMoves(g)) {
+    const value = score(move);
+    if (value <= 0) continue;               // ход себе в убыток не делает и новичок
+    good.push(move);
+    if (value > top) [best, top] = [[move], value];
+    else if (value === top) best.push(move);
+  }
+  if (!good.length) return { kind: 'end' };
+  const from = next(random) < bot.slip ? good : best;
+  return from[below(random, from.length)]!;
+}
+
+function scorer(g: Game, seat: number, bot: Bot): (move: Move) => number {
+  const me = district(g, seat), turn = g.turn!, last = isLast(g);
+  const { numbers, ladders, quarters } = g.rules;
+  const { actions } = turn;
+  const duel = g.players === 2;
+
+  const planWorth = (c: Case) => (me.plan && c.habits.includes(me.plan) ? numbers.planGain / numbers.planCases : 0);
+  const jubilee = isEvent(g, 'jubilee');
+  const worth = (c: Case, own: boolean) =>
+    caseValue(g, c) + planWorth(c) + (jubilee && isThick(g, c) ? 1 : 0) + (own ? 0.5 : 0);
+  // Следующая ступень лестницы; пока партия не кончается — вместе с видом на ещё одну.
+  const climb = (ladder: readonly number[], step: number) =>
+    last ? stepGain(ladder, step) : (stepGain(ladder, step) + stepGain(ladder, step + 1)) / 2;
+
+  // Лидер по тому, что видно на столе.
+  let leader = 0, most = -Infinity;
+  for (let i = 0; i < g.players; i++) {
+    const d = district(g, i);
+    const shown = d.points + ladderTotal(ladders.folders, foldersSeen(g, seat, i)) + ladderTotal(ladders.contracts, d.contracts);
+    if (shown > most) [leader, most] = [i, shown];
+  }
+
+  // Сколько подписей до вымпела и во что обойдётся его потерять.
+  const left = me.open.map((c) => c.thickness - c.signs).sort((a, b) => a - b);
+  const need = left.slice(0, Math.max(0, left.length - numbers.openCasesForPennant)).reduce((a, b) => a + b, 0);
+  let pennant = 0;
+  if (turn.clean && need <= actions && !isVetoed(g, seat, 'sign')) {
+    pennant = stepGain(ladders.pennants, me.streak);
+    if (pennant && !last) pennant += 0.7 * (stepGain(ladders.pennants, me.streak + 1) - stepGain(ladders.pennants, 0));
+  }
+
+  // Собрание бот проводит только по самым ценным делам места.
+  const agendas = new Set(bot.does.includes('meeting') ? workplaces(g, seat).map((list) => agenda(list
+    .filter((c) => c.thickness <= numbers.meetingMaxThickness)
+    .sort((a, b) => caseValue(g, b) + planWorth(b) - caseValue(g, a) - planWorth(a))
+    .slice(0, numbers.meetingCases).map((c) => c.id))) : []);
+
+  const score = (move: Move): number => {
+    switch (move.kind) {
+      case 'sign': {
+        const { case: c, zone } = findCase(g, seat, move.case)!;
+        const own = zone === null, rest = c.thickness - c.signs;
+        const chance = rest <= actions ? 1 : last ? 0 : own ? 0.8 : 0.3;
+        const step = own ? (need ? pennant / need : 0) : need + 1 > actions ? -pennant : 0;
+        return worth(c, own) / rest * chance + step;
+      }
+      case 'force': {
+        const { case: c, zone } = findCase(g, seat, move.case)!;
+        if (c.thickness - c.signs < 2) return -Infinity; // последнюю подпись проще поставить
+        return rollWorth(g, seat, c.signs, worth(c, zone === null) + numbers.forceBonus, 1.2 + c.signs * 1.5 + numbers.courtFee)
+          - bot.margin - pennant;
+      }
+      case 'meeting': {
+        if (!agendas.has(agenda(move.cases))) return -Infinity;
+        const win = move.cases.reduce((sum, id) => {
+          const { case: c } = findCase(g, seat, id)!;
+          return sum + caseValue(g, c) + planWorth(c);
+        }, 0);
+        return rollWorth(g, seat, 0, win, 1.2) - bot.margin - pennant;
+      }
+      case 'move': {
+        const { case: c, zone } = findCase(g, seat, move.case)!;
+        const fee = asksFee(g, seat, move.to, c);
+        if (fee && !me.seals) return -Infinity; // нет печати — нет сделки
+        return Math.max(numbers.moveMinimum, caseValue(g, c) - numbers.moveCut) + planWorth(c) + (zone === null ? 0.5 : 0)
+          - (fee ? SEAL_COST : 0) + climb(ladders.contracts, me.contracts) - pennant;
+      }
+      case 'folder': {
+        const k = me.folders;
+        const risk = 0.13 + 0.05 * k + (g.quarter >= quarters - 1 ? 0.17 + 0.12 * k : 0.04 * k);
+        return climb(ladders.folders, k) - risk * (ladderTotal(ladders.folders, k) / 2 + 2) - pennant;
+      }
+      case 'complaint': {
+        const k = foldersSeen(g, seat, move.target);
+        if (k < 2) return -Infinity;
+        const chance = Math.min(5, Math.max(1, 6 + k - numbers.auditFrom)) / 6 - (district(g, move.target).seals ? 1 / 6 : 0);
+        const harm = ladderTotal(ladders.folders, k) - ladderTotal(ladders.folders, Math.floor(k / 2)) + numbers.auditFee;
+        const share = duel ? 1 : move.target === leader ? 2 : g.players;
+        return chance * (numbers.complaintGain + harm / share) - (1 - chance) * numbers.complaintFee;
+      }
+      case 'send': {
+        const rival = district(g, move.to);
+        if (rival.streak < 2 || !(duel || move.to === leader) || rival.open.length > numbers.openCasesForPennant) return -Infinity;
+        return findCase(g, seat, move.case)!.case.thickness * 0.6 / (duel ? 1 : 1.5) - pennant;
+      }
+      default:
+        return -Infinity;
+    }
+  };
+  return (move) => {
+    if (move.kind === 'end' || move.kind === 'seal' || move.kind === 'consent') return -Infinity;
+    return bot.does.includes(move.kind) ? score(move) + (bot.love[move.kind] ?? 0) : -Infinity;
+  };
+}
+
+const agenda = (ids: readonly number[]): string => ids.toSorted((a, b) => a - b).join(' ');

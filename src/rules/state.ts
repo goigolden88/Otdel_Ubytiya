@@ -1,0 +1,112 @@
+// Чтение партии и мелкие правки черновика, общие для ходов, хода партии и ботов.
+// Функции, которые меняют g, зовёт только act() — над своей копией.
+
+import type { VetoKind } from '../data/court.ts';
+import type { CalmEvent } from '../data/events.ts';
+import type { Case, District, Game, LogEntry, PointsFor, SealsFor } from './types.ts';
+
+// ── Чтение ──
+
+export const isLast = (g: Game): boolean => g.quarter === g.rules.quarters;
+export const isSmezhnik = (g: Game, seat: number): boolean => seat >= g.players;
+
+export function isEvent(g: Game, event: CalmEvent): boolean {
+  const card = g.event === null ? undefined : g.rules.events[g.event];
+  return card?.kind === 'calm' && card.event === event;
+}
+
+export function district(g: Game, seat: number): District {
+  const d = g.districts[seat];
+  if (!d) throw new Error(`Участка ${seat} нет`);
+  return d;
+}
+
+// Соседи по кольцу: слева и справа.
+export function neighbours(g: Game, seat: number): number[] {
+  const n = g.districts.length;
+  return [(seat + 1) % n, (seat + n - 1) % n];
+}
+
+export function isLawful(d: District, c: Case): boolean {
+  return !d.bans.includes(c.habits[0]) && !d.bans.includes(c.habits[1]);
+}
+
+export function isVetoed(g: Game, seat: number, kind: VetoKind): boolean {
+  return (district(g, seat).veto[kind] ?? 0) >= g.quarter;
+}
+
+export const caseValue = (g: Game, c: Case): number => g.rules.numbers.caseValue[c.thickness] ?? 0;
+export const isThick = (g: Game, c: Case): boolean => c.thickness >= g.rules.numbers.thickFrom;
+
+// Места, где участок работает: свои открытые дела и все зоны.
+export function workplaces(g: Game, seat: number): Case[][] {
+  return [district(g, seat).open, ...g.zones];
+}
+
+export interface Spot { list: Case[]; index: number; case: Case; zone: number | null }
+
+export function findCase(g: Game, seat: number, id: number): Spot | null {
+  for (let p = -1; p < g.zones.length; p++) {
+    const list = p < 0 ? district(g, seat).open : g.zones[p]!;
+    for (let index = 0; index < list.length; index++) {
+      const c = list[index]!;
+      if (c.id === id) return { list, index, case: c, zone: p < 0 ? null : p };
+    }
+  }
+  return null;
+}
+
+// ── Правки черновика ──
+
+export function copyGame(g: Game): Game {
+  return {
+    ...g,
+    random: { ...g.random },
+    districts: g.districts.map((d) => ({
+      ...d, bans: d.bans.slice(), open: d.open.slice(), residents: d.residents.slice(), veto: { ...d.veto },
+    })),
+    zones: g.zones.map((z) => z.slice()),
+    queue: g.queue.slice(),
+    turn: g.turn && { ...g.turn, specials: g.turn.specials.slice() },
+    log: g.log.slice(),
+  };
+}
+
+export function note(g: Game, entry: LogEntry): void {
+  g.log.push(entry);
+}
+
+export function gain(g: Game, seat: number, amount: number, why: PointsFor): void {
+  if (amount === 0) return;
+  district(g, seat).points += amount;
+  note(g, { kind: 'points', seat, amount, why });
+}
+
+// Печати не копятся сверх предела и не уходят в минус.
+export function changeSeals(g: Game, seat: number, amount: number, why: SealsFor): void {
+  const d = district(g, seat);
+  const seals = Math.max(0, Math.min(g.rules.numbers.maxSeals, d.seals + amount));
+  if (seals === d.seals) return;
+  note(g, { kind: 'seals', seat, amount: seals - d.seals, why });
+  d.seals = seals;
+}
+
+export function takeCase(g: Game, seat: number, id: number): Case {
+  const spot = findCase(g, seat, id);
+  if (!spot) throw new Error(`Дела № ${id} нет`);
+  spot.list.splice(spot.index, 1);
+  return spot.case;
+}
+
+export function replaceCase(g: Game, seat: number, next: Case): void {
+  const spot = findCase(g, seat, next.id);
+  if (!spot) throw new Error(`Дела № ${next.id} нет`);
+  spot.list[spot.index] = next;
+}
+
+// Законен — поселился, «лишний» — открытое дело.
+export function putCase(d: District, c: Case): boolean {
+  const lawful = isLawful(d, c);
+  (lawful ? d.residents : d.open).push(c);
+  return lawful;
+}

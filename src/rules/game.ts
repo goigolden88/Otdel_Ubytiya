@@ -1,0 +1,509 @@
+// Партия: создать и сделать ход. Экран, боты, прогоны и будущий сервер пользуются
+// только newGame, legalMoves и act. Порядок и числа — docs/Правила.md.
+
+import { CONSEQUENCES, COURT } from '../data/court.ts';
+import { EVENTS } from '../data/events.ts';
+import { HABIT_IDS } from '../data/habits.ts';
+import { LADDERS, NUMBERS } from '../data/numbers.ts';
+import { OPTIONS, type Options } from '../data/options.ts';
+import { TABLES, type Players } from '../data/tables.ts';
+import { ladderTotal, stepGain } from './ladder.ts';
+import { whyNot } from './moves.ts';
+import { below, createRandom, deck, next, rollDie, sample, shuffle } from './random.ts';
+import {
+  caseValue, changeSeals, copyGame, district, findCase, gain, isEvent, isLast, isSmezhnik, isThick,
+  note, putCase, replaceCase, takeCase,
+} from './state.ts';
+import type {
+  Case, ClosedBy, ConsentAnswer, ConsequenceRule, CourtRule, DecidedBy, District, EventRule, Game,
+  Ladders, Move, Numbers, RollFor, Rules, Special, Step,
+} from './types.ts';
+
+// ── Создание ──
+
+export interface Setup {
+  players: Players;
+  seed: number;
+  // Другие ответы развилок и чужие таблицы — для тестов и проб; чего нет — из src/data/.
+  numbers?: Partial<Numbers>;
+  ladders?: Partial<Ladders>;
+  options?: Partial<Options>;
+  events?: readonly EventRule[];
+  court?: readonly CourtRule[];
+  consequences?: readonly ConsequenceRule[];
+}
+
+function createRules(setup: Setup): Rules {
+  const table = TABLES[setup.players];
+  const options = { ...OPTIONS, ...setup.options };
+  // Infinity («без предела», У-02) в JSON не живёт.
+  options.specialsPerTurn = Math.min(options.specialsPerTurn, Number.MAX_SAFE_INTEGER);
+  return {
+    numbers: { ...NUMBERS, ...setup.numbers },
+    ladders: { ...LADDERS, ...setup.ladders },
+    options,
+    quarters: table.quarters,
+    zones: table.zones.length,
+    smezhnik: table.smezhnik,
+    // Тексты карт в партию не кладутся: их правка не должна её менять.
+    events: (setup.events ?? EVENTS).map((c): EventRule => c.kind === 'calm'
+      ? { kind: c.kind, event: c.event, count: c.count }
+      : { kind: c.kind, gain: c.gain, loss: c.loss, count: c.count }),
+    court: (setup.court ?? COURT).map(({ veto, count }) => ({ veto, count })),
+    consequences: (setup.consequences ?? CONSEQUENCES).map(({ kind, count }) => ({ kind, count })),
+  };
+}
+
+function createDistrict(g: Game, player: boolean): District {
+  const { numbers } = g.rules;
+  const d: District = {
+    bans: sample(g.random, HABIT_IDS, numbers.bansPerDistrict),
+    open: [], residents: [], seals: player ? numbers.startSeals : 0, points: 0, departed: 0,
+    plan: player ? newPlan(g) : null, planDone: 0, streak: 0, contracts: 0, folders: 0, forced: 0,
+    veto: {}, fewerActions: 0, hosted: 0,
+  };
+  // На старте раздают только дела «лишних»: законные возвращаются в колоду.
+  while (player && d.open.length < numbers.startCases) putCase(d, newCase(g));
+  d.residents = [];
+  return d;
+}
+
+export function newGame(setup: Setup): Game {
+  const rules = createRules(setup);
+  const g: Game = {
+    seed: setup.seed, random: createRandom(setup.seed), rules, players: setup.players,
+    quarter: 0, event: null, deck: [], districts: [], zones: [], nextCase: 0,
+    queue: [], turn: null, ask: null, answers: 0, log: [], result: null,
+  };
+  // Номера дел — подряд с четырёхзначного: у двух партий они разные.
+  g.nextCase = 1000 + below(g.random, 8000);
+  g.deck = shuffle(g.random, deck(rules.events.map((card, index) => ({ index, count: card.count })))).map((c) => c.index);
+  for (let i = 0; i < setup.players; i++) g.districts.push(createDistrict(g, true));
+  if (rules.smezhnik) g.districts.push(createDistrict(g, false));
+  for (let z = 0; z < rules.zones; z++) g.zones.push([newCase(g)]);
+  advance(g);
+  return g;
+}
+
+// ── Ход ──
+
+// Новое состояние; прежнее не меняется. Недопустимый ход — ошибка с причиной.
+export function act(game: Game, move: Move): Game {
+  const why = whyNot(game, move);
+  if (why) throw new Error(`Ход «${move.kind}» недопустим: ${why}`);
+  const g = copyGame(game);
+  const ask = g.ask!;
+  g.ask = null;
+  g.answers++;
+  if (ask.kind === 'turn') takeTurn(g, ask.seat, move);
+  else if (ask.kind === 'risk' && move.kind === 'risk') {
+    note(g, { kind: 'riskAnswer', seat: ask.seat, take: move.take });
+    if (move.take) roll(g, ask.seat, { for: 'risk' }, 0);
+  } else if (ask.kind === 'rollSeal' && move.kind === 'seal') {
+    if (move.use) changeSeals(g, ask.seat, -ask.cost, 'roll');
+    finishRoll(g, ask.seat, ask.roll, ask.die, move.use);
+  } else if (ask.kind === 'auditSeal' && move.kind === 'seal') {
+    if (move.use) changeSeals(g, ask.seat, -1, 'audit');
+    finishAudit(g, ask.seat, ask.by, !move.use);
+  } else if (ask.kind === 'consent' && move.kind === 'consent') {
+    answerNeighbour(g, ask.from, ask.seat, ask.case, move.answer);
+  }
+  advance(g);
+  return g;
+}
+
+// Ведёт партию до следующего вопроса или до конца.
+function advance(g: Game): void {
+  for (;;) {
+    if (g.result || g.ask) return;
+    if (checkInstantWin(g)) return;
+    if (g.turn) {
+      g.ask = { kind: 'turn', seat: g.turn.seat };
+      return;
+    }
+    const step = g.queue.shift();
+    if (step) runStep(g, step);
+    else if (isLast(g)) finish(g);
+    else startQuarter(g);
+  }
+}
+
+function runStep(g: Game, step: Step): void {
+  switch (step.do) {
+    case 'audit':
+      if (district(g, step.seat).folders > 0) audit(g, step.seat, null);
+      return;
+    case 'risk': {
+      const card = g.event === null ? undefined : g.rules.events[g.event];
+      if (card?.kind === 'risk') g.ask = { kind: 'risk', seat: step.seat, gain: card.gain, loss: card.loss };
+      return;
+    }
+    case 'turn':
+      startTurn(g, step.seat);
+  }
+}
+
+// ── Квартал и событие ──
+
+function startQuarter(g: Game): void {
+  g.quarter++;
+  const first = (g.quarter - 1) % g.players;
+  const seats = Array.from({ length: g.players }, (_, i) => (first + i) % g.players);
+  note(g, { kind: 'quarter', quarter: g.quarter, first });
+  for (const d of g.districts) d.hosted = 0;
+  for (const seat of seats) changeSeals(g, seat, g.rules.numbers.sealsPerQuarter, 'quarter');
+  if (isLast(g)) {
+    g.event = null;
+    note(g, { kind: 'finalAudit' });
+    for (const seat of seats) g.queue.push({ do: 'audit', seat });
+  } else {
+    openEvent(g, seats);
+  }
+  for (const seat of seats) g.queue.push({ do: 'turn', seat });
+}
+
+function openEvent(g: Game, seats: readonly number[]): void {
+  g.event = g.deck[g.quarter - 1] ?? null;
+  const card = g.event === null ? undefined : g.rules.events[g.event];
+  if (g.event === null || !card) return;
+  note(g, { kind: 'event', card: g.event });
+  if (card.kind === 'risk') {
+    for (const seat of seats) g.queue.push({ do: 'risk', seat });
+    return;
+  }
+  switch (card.event) {
+    case 'redaction':
+      redaction(g);
+      return;
+    case 'revision':
+      for (const seat of seats) g.queue.push({ do: 'audit', seat });
+      return;
+    case 'seals':
+      for (const seat of seats) changeSeals(g, seat, 1, 'event');
+      return;
+    case 'arrivals':
+      for (const seat of seats) drawToDistrict(g, seat, newCase(g), null);
+      return;
+    case 'amnesty': {
+      // Поровну — первая по порядку, как в расчёте.
+      const zone = g.zones.reduce((best, z, i) => (z.length > g.zones[best]!.length ? i : best), 0);
+      note(g, { kind: 'amnesty', zone, cases: g.zones[zone]!.map((c) => c.id) });
+      g.zones[zone] = [];
+      return;
+    }
+    case 'quiet':
+    case 'short':
+    case 'jubilee':
+      return;                               // действуют весь квартал: смотрит тот, кого касается
+  }
+}
+
+// Новая редакция: у половины участков, считая «Смежника», меняется один запрет.
+function redaction(g: Game): void {
+  const seats = g.districts.map((_, seat) => seat);
+  for (const seat of sample(g.random, seats, Math.max(1, Math.floor(seats.length / 2)))) {
+    const d = district(g, seat);
+    const at = below(g.random, d.bans.length);
+    const free = HABIT_IDS.filter((h) => !d.bans.includes(h));
+    const removed = d.bans[at]!;
+    const added = free[below(g.random, free.length)]!;
+    d.bans[at] = added;
+    note(g, { kind: 'redaction', seat, removed, added });
+    const all = [...d.open, ...d.residents];
+    d.open = [];
+    d.residents = [];
+    for (const c of all) putCase(d, c);
+  }
+}
+
+// ── Дела ──
+
+function newPlan(g: Game) {
+  return HABIT_IDS[below(g.random, HABIT_IDS.length)]!;
+}
+
+function newCase(g: Game): Case {
+  const [a, b] = sample(g.random, HABIT_IDS, 2);
+  const { thicknessDraw } = g.rules.numbers;
+  const thickness = thicknessDraw[below(g.random, thicknessDraw.length)]!;
+  return { id: g.nextCase++, habits: [a!, b!], thickness, signs: 0 };
+}
+
+function drawToDistrict(g: Game, seat: number, c: Case, crowded: number | null): void {
+  const settled = putCase(district(g, seat), c);
+  note(g, { kind: 'drawn', seat, case: c, zone: null, crowded, settled });
+}
+
+function drawCard(g: Game, seat: number): void {
+  const c = newCase(g);
+  if (next(g.random) >= g.rules.numbers.zoneShare) return drawToDistrict(g, seat, c, null);
+  const zone = below(g.random, g.zones.length);
+  const list = g.zones[zone]!;
+  if (list.length >= g.rules.numbers.zoneCapacity) return drawToDistrict(g, seat, c, zone);
+  list.push(c);
+  note(g, { kind: 'drawn', seat, case: c, zone, crowded: null, settled: false });
+}
+
+// Зверь убыл — любым способом: баллы, счёт убывших, личный план.
+function close(g: Game, seat: number, c: Case, by: ClosedBy): void {
+  const { numbers } = g.rules;
+  const d = district(g, seat);
+  note(g, { kind: 'closed', seat, case: c, by });
+  gain(g, seat, by === 'move' ? Math.max(numbers.moveMinimum, caseValue(g, c) - numbers.moveCut) : caseValue(g, c), by);
+  // Переселённое дело не закрыто, а передано соседу: юбилей архива его не считает.
+  if (by !== 'move' && isThick(g, c) && isEvent(g, 'jubilee')) gain(g, seat, 1, 'jubilee');
+  d.departed++;
+  if (d.plan && c.habits.includes(d.plan) && ++d.planDone >= numbers.planCases) {
+    note(g, { kind: 'planDone', seat });
+    gain(g, seat, numbers.planGain, 'plan');
+    d.planDone = 0;
+    d.plan = newPlan(g);
+  }
+}
+
+// ── Ход участка ──
+
+function startTurn(g: Game, seat: number): void {
+  const d = district(g, seat);
+  for (let i = 0; i < g.rules.numbers.casesPerTurn; i++) drawCard(g, seat);
+  const actions = Math.max(0, g.rules.numbers.actionsPerTurn - d.fewerActions - (isEvent(g, 'short') ? 1 : 0));
+  d.fewerActions = 0;
+  g.turn = { seat, actions, signed: 0, specials: [], clean: true, refused: false };
+  note(g, { kind: 'turn', seat, actions });
+}
+
+function endTurn(g: Game, seat: number): void {
+  const d = district(g, seat);
+  if (g.turn!.clean && d.open.length <= g.rules.numbers.openCasesForPennant) {
+    const amount = stepGain(g.rules.ladders.pennants, d.streak);
+    d.streak++;
+    note(g, { kind: 'pennant', seat, streak: d.streak });
+    gain(g, seat, amount, 'pennant');
+  } else if (d.streak > 0) {
+    note(g, { kind: 'streakLost', seat, streak: d.streak });
+    d.streak = 0;
+  }
+  g.turn = null;
+}
+
+function spend(g: Game, kind: Special): void {
+  const turn = g.turn!;
+  turn.specials.push(kind);
+  if (kind !== 'folder') turn.actions--;
+  if (kind !== 'complaint') turn.clean = false;
+}
+
+function takeTurn(g: Game, seat: number, move: Move): void {
+  switch (move.kind) {
+    case 'end':
+      return endTurn(g, seat);
+    case 'sign': {
+      const turn = g.turn!;
+      turn.actions--;
+      turn.signed++;
+      const { case: c } = findCase(g, seat, move.case)!;
+      const signed: Case = { ...c, signs: c.signs + 1 };
+      note(g, { kind: 'signed', seat, case: c.id, signs: signed.signs });
+      if (signed.signs < signed.thickness) return replaceCase(g, seat, signed);
+      takeCase(g, seat, c.id);
+      return close(g, seat, signed, 'sign');
+    }
+    case 'force':
+      spend(g, 'force');
+      return roll(g, seat, { for: 'force', case: move.case }, findCase(g, seat, move.case)!.case.signs);
+    case 'meeting':
+      spend(g, 'meeting');
+      return roll(g, seat, { for: 'meeting', cases: [...move.cases] }, 0);
+    case 'move':
+      note(g, { kind: 'asked', seat, to: move.to, case: move.case });
+      if (isSmezhnik(g, move.to)) return relocate(g, seat, move.to, move.case, true);
+      g.ask = { kind: 'consent', seat: move.to, from: seat, case: move.case };
+      return;
+    case 'folder': {
+      spend(g, 'folder');
+      const folders = ++district(g, seat).folders;
+      return note(g, { kind: 'folder', seat, folders });
+    }
+    case 'complaint':
+      spend(g, 'complaint');
+      note(g, { kind: 'complaint', seat, target: move.target });
+      return audit(g, move.target, seat);
+    case 'send': {
+      spend(g, 'send');
+      const c = takeCase(g, seat, move.case);
+      district(g, move.to).open.push(c);
+      return note(g, { kind: 'sent', seat, to: move.to, case: c.id });
+    }
+  }
+}
+
+// ── Переселение ──
+
+function answerNeighbour(g: Game, seat: number, to: number, id: number, answer: ConsentAnswer): void {
+  note(g, { kind: 'consent', seat: to, from: seat, case: id, answer });
+  if (answer === 'refuse') g.turn!.refused = true;
+  else relocate(g, seat, to, id, answer === 'fee');
+}
+
+function relocate(g: Game, seat: number, to: number, id: number, fee: boolean): void {
+  spend(g, 'move');
+  const host = district(g, to);
+  const c = takeCase(g, seat, id);
+  note(g, { kind: 'moved', seat, to, case: id, fee });
+  if (fee) changeSeals(g, seat, -1, 'fee');
+  host.hosted++;
+  host.residents.push({ ...c, signs: 0 });  // на новом месте дело заводят с чистого листа
+  district(g, seat).contracts++;
+  close(g, seat, c, 'move');
+  if (isSmezhnik(g, to)) return;            // автомат: ни баллов, ни печатей
+  gain(g, to, g.rules.numbers.hostGain, 'host');
+  if (fee) changeSeals(g, to, 1, 'fee');
+}
+
+// ── Кубик ──
+
+function roll(g: Game, seat: number, what: RollFor, bonus: number): void {
+  const { successFrom, sealsPerRoll } = g.rules.numbers;
+  const die = rollDie(g.random);
+  note(g, { kind: 'roll', seat, what: what.for, die, bonus });
+  const cost = successFrom - bonus - die;
+  if (die !== 1 && cost > 0 && cost <= Math.min(sealsPerRoll, district(g, seat).seals)) {
+    g.ask = { kind: 'rollSeal', seat, die, bonus, cost, roll: what };
+    return;
+  }
+  finishRoll(g, seat, what, die, die !== 1 && cost <= 0);
+}
+
+function finishRoll(g: Game, seat: number, what: RollFor, die: number, success: boolean): void {
+  note(g, { kind: 'rollResult', seat, what: what.for, success });
+  switch (what.for) {
+    case 'risk': {
+      const card = g.rules.events[g.event!];
+      if (card?.kind === 'risk') gain(g, seat, success ? card.gain : -card.loss, 'risk');
+      return;
+    }
+    case 'force':
+      if (!success) return court(g, seat, what.case, die === 1);
+      close(g, seat, takeCase(g, seat, what.case), 'force');
+      gain(g, seat, g.rules.numbers.forceBonus, 'record');
+      district(g, seat).forced++;
+      return;
+    case 'meeting':
+      if (!success) return consequence(g, seat, what.cases);
+      for (const id of what.cases) close(g, seat, takeCase(g, seat, id), 'meeting');
+  }
+}
+
+// Карта открывается и возвращается в колоду: колода не кончается.
+function openCard(g: Game, cards: readonly { count: number }[]): number {
+  let at = below(g.random, cards.reduce((sum, c) => sum + c.count, 0));
+  return cards.findIndex((c) => (at -= c.count) < 0);
+}
+
+function court(g: Game, seat: number, id: number, lost: boolean): void {
+  const d = district(g, seat);
+  const card = openCard(g, g.rules.court);
+  const { veto } = g.rules.court[card]!;
+  const until = Math.max(d.veto[veto] ?? 0, g.quarter + (lost ? 2 : 1));
+  d.veto[veto] = until;
+  note(g, { kind: 'court', seat, card, until, case: id, lost });
+  gain(g, seat, -g.rules.numbers.courtFee, 'court');
+  if (lost) takeCase(g, seat, id);          // зверь выиграл дело и остаётся
+  else replaceCase(g, seat, { ...findCase(g, seat, id)!.case, signs: 0 });
+}
+
+function consequence(g: Game, seat: number, cases: readonly number[]): void {
+  const d = district(g, seat);
+  const card = openCard(g, g.rules.consequences);
+  const { kind } = g.rules.consequences[card]!;
+  const best = cases.map((id) => findCase(g, seat, id)!.case).reduce((a, b) => (caseValue(g, b) > caseValue(g, a) ? b : a));
+  note(g, { kind: 'consequence', seat, card, case: kind === 'thicker' ? best.id : null });
+  switch (kind) {
+    case 'fee1':
+      return gain(g, seat, -1, 'consequence');
+    case 'fee2':
+      return gain(g, seat, -2, 'consequence');
+    case 'seal':
+      return d.seals > 0 ? changeSeals(g, seat, -1, 'consequence') : gain(g, seat, -1, 'consequence');
+    case 'thicker':
+      return replaceCase(g, seat, { ...best, thickness: Math.min(g.rules.numbers.maxThickness, best.thickness + 1) });
+    case 'action':
+      d.fewerActions++;
+      return;
+    case 'neighbour':
+      gain(g, seat, -1, 'consequence');
+      return gain(g, (seat + 1) % g.players, 1, 'consequence');
+    case 'nothing':
+      return;
+  }
+}
+
+// ── Проверка приписок ──
+
+// by — кто нажаловался; null — ревизия или годовая сверка.
+function audit(g: Game, seat: number, by: number | null): void {
+  const d = district(g, seat);
+  const { auditFrom } = g.rules.numbers;
+  const die = rollDie(g.random);
+  note(g, { kind: 'audit', seat, by, die, folders: d.folders });
+  const sum = die + d.folders - 1;
+  if (die === 1 || sum < auditFrom || d.folders < 1) return finishAudit(g, seat, by, false);
+  if (sum === auditFrom && die !== auditFrom && d.seals > 0) {
+    g.ask = { kind: 'auditSeal', seat, die, by };
+    return;
+  }
+  finishAudit(g, seat, by, true);
+}
+
+function finishAudit(g: Game, seat: number, by: number | null, caught: boolean): void {
+  const { numbers } = g.rules;
+  const d = district(g, seat);
+  const lost = caught ? Math.max(1, Math.floor(d.folders / 2)) : 0;
+  d.folders -= lost;
+  note(g, { kind: 'auditResult', seat, caught, lost });
+  if (caught) gain(g, seat, -numbers.auditFee, 'audit');
+  if (by !== null) gain(g, by, caught ? numbers.complaintGain : -numbers.complaintFee, 'complaint');
+}
+
+// ── Конец партии ──
+
+function finish(g: Game): void {
+  const { numbers, ladders } = g.rules;
+  for (let seat = 0; seat < g.players; seat++) {
+    const d = district(g, seat);
+    gain(g, seat, -numbers.openCaseFee * d.open.length, 'openCases');
+    gain(g, seat, Math.min(numbers.sealsCounted, d.seals), 'seals');
+    gain(g, seat, ladderTotal(ladders.folders, d.folders), 'folders');
+    gain(g, seat, ladderTotal(ladders.contracts, d.contracts), 'contracts');
+  }
+  settle(g, null);
+}
+
+// Сумма, затем убывшие, затем печати, затем жребий.
+function settle(g: Game, instant: number | null): void {
+  const rows = g.districts.slice(0, g.players)
+    .map((d, seat) => ({ seat, points: d.points, departed: d.departed, seals: d.seals, lot: next(g.random) }));
+  const keys = ['points', 'departed', 'seals', 'lot'] as const;
+  rows.sort((a, b) => Number(b.seat === instant) - Number(a.seat === instant)
+    || b.points - a.points || b.departed - a.departed || b.seals - a.seals || b.lot - a.lot);
+  const [first, second] = [rows[0]!, rows[1]!];
+  const by: DecidedBy = instant === null ? keys.find((k) => first[k] !== second[k]) ?? 'lot' : 'instant';
+  g.result = { winner: first.seat, order: rows.map((r) => r.seat), by };
+  g.queue = [];
+  g.turn = null;
+  g.ask = null;
+  note(g, { kind: 'finish', winner: first.seat, by });
+}
+
+// У-01, другой ответ: путь пройден — партия кончена сразу, без годового отчёта.
+function checkInstantWin(g: Game): boolean {
+  const win = g.rules.options.instantWin;
+  if (!win) return false;
+  const reached = (d: District) =>
+    d.contracts >= (win.contracts ?? Infinity) || d.streak >= (win.pennants ?? Infinity)
+    || d.folders >= (win.folders ?? Infinity) || d.forced >= (win.forced ?? Infinity);
+  const seat = g.districts.findIndex((d, i) => i < g.players && reached(d));
+  if (seat < 0) return false;
+  settle(g, seat);
+  return true;
+}
