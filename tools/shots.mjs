@@ -4,8 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { launch, sleep } from './browser.mjs';
 import {
-  DEALS, PAPERS, QUARTERS, RISKS, ROOT, endTurn, hurryOn, measure, nowOn, openGame, openRisk, passTurns, playToReport, readCard,
-  seeStep, serve, startParty, toFinalAudit, withSeed, writeFolders,
+  DEALS, PAPERS, QUARTERS, RISKS, ROOT, choose, endTurn, hurryOn, litPlaces, look, measure, motionOver, nowOn, openComplaint, openDeal,
+  openFolder, openGame as open, openRisk, passTurns, pieceId, playToReport, readCard, resizeTo, seeStep, serve, sign, startParty, toFinalAudit,
+  withSeed, writeFolders,
 } from './play.mjs';
 
 const DIR    = path.join(ROOT, 'shots');
@@ -14,6 +15,9 @@ const WIDTHS = [[320, 640, true], [768, 1024, true], [1920, 1080, false]];   // 
 const SEED   = 7;                           // партии на снимках всегда одни и те же
 
 const problems = [];
+// Подсказки — только на своих снимках: на остальных они заслоняли бы карту.
+const noHints = () => localStorage.setItem('ou_hints', '{"seen":[],"off":true}');
+const openGame = (context, url, options) => open(context, url, { setup: noHints, ...options });
 
 async function fits(game, name, width) {
   for (const what of await game.page.evaluate(measure)) problems.push(`${name}, ширина ${width}: ${what}`);
@@ -22,37 +26,37 @@ async function fits(game, name, width) {
 async function shoot(game, name) {
   await game.page.evaluate(() => document.fonts.ready.then(() => null));
   for (const [width, height, mobile] of WIDTHS) {
-    await game.page.resize(width, height, mobile);
+    await resizeTo(game, width, height, mobile);
     await fits(game, name, width);
   }
   for (const [width, height, mobile] of SHOTS) {
-    await game.page.resize(width, height, mobile);
+    await resizeTo(game, width, height, mobile);
     await game.page.evaluate(() => window.scrollTo(0, 0));
     await fits(game, name, width);
-    // Окно — по всей странице: панели, прижатые к краям, встают на свои места.
-    const all = await game.page.evaluate(() => document.documentElement.scrollHeight);
-    await game.page.resize(width, Math.max(height, all), mobile);
+    // Страница — целиком, а поле — как есть: оно всегда ростом с экран.
+    const all = await game.has('.map') ? height : await game.page.evaluate(() => document.documentElement.scrollHeight);
+    await resizeTo(game, width, Math.max(height, all), mobile);
     await game.page.screenshot(path.join(DIR, `${name}-${width}.png`));
   }
-  await game.page.resize(390, 844, true);
+  await resizeTo(game, 390, 844, true);
   console.log(`✓ ${name}`);
 }
 
 // Подсказка — как она видна в окне телефона, а не на странице целиком; замер — на всех ширинах.
 async function shootHint(game, name) {
   await game.see('.hinted');
-  for (const [width, height, mobile] of [...WIDTHS, ...SHOTS, [320, 640, true], [390, 844, true]]) {
-    await game.page.resize(width, height, mobile);
-    await game.page.evaluate(() => document.getElementById('hint').scrollIntoView({ block: 'center' }));
+  for (const [width, height, mobile] of [...WIDTHS, ...SHOTS]) {
+    await resizeTo(game, width, height, mobile);
+    await game.see('#hint');                 // встаёт на место заново
     await fits(game, name, width);
-    if (mobile && (width === 320 || width === 390)) await game.page.screenshot(path.join(DIR, `${name}-${width}.png`));
+    if (width !== 768 && width !== 1920) await game.page.screenshot(path.join(DIR, `${name}-${width}.png`));
   }
   console.log(`✓ ${name}`);
 }
 
 // Первая партия: подсказки по очереди. И «Правила» — свёрнутые и раскрытые.
 async function firstParty(context, url) {
-  const game = await openGame(context, withSeed(url, SEED));
+  const game = await open(context, withSeed(url, SEED));
   await game.click('#rules');
   await shoot(game, 'rules');
   for (const id of ['actions', 'die', 'paths', 'end']) await game.click(`#rules-${id} summary`);
@@ -60,7 +64,7 @@ async function firstParty(context, url) {
   await game.click('#back');
   await startParty(game, 3);
   await shootHint(game, 'hint-first');
-  await game.click('#mine h2');
+  await game.click('#turnLine');
   for (const name of ['hint-sign', 'hint-zone']) {
     await game.click(`#${(await nowOn(game)).toSign}`);
     await shootHint(game, name);
@@ -74,15 +78,16 @@ async function field(game, bots) {
   await game.click('#newGame');
   await game.click(`#bots${bots}`);
   await game.click('#start');
-  await game.see('#mine');
+  await game.see('#yard-0');
   await playToReport(game, async (now) => !now.quarter.startsWith('3'));
+  await shoot(game, `field-${bots + 1}`);
   while (!(await game.has('.gone'))) {
     const { toSign } = await nowOn(game);
     if (!toSign) break;
-    await game.click(`#${toSign}`);
+    await sign(game, pieceId(toSign));
   }
   await sleep(1200);                        // чемодан доехал
-  await shoot(game, `field-${bots + 1}`);
+  await shoot(game, `field-gone-${bots + 1}`);
 }
 
 // Окно поверх поля: на снимке — целиком, даже если на телефоне оно прокручивается.
@@ -90,16 +95,16 @@ async function shootWindow(game, name) {
   await game.page.evaluate(() => document.fonts.ready.then(() => null));
   await sleep(600);                         // чемоданы доехали, кнопки ожили
   for (const [width, height, mobile] of [...WIDTHS, ...SHOTS]) {
-    await game.page.resize(width, height, mobile);
+    await resizeTo(game, width, height, mobile);
     await fits(game, name, width);
   }
   for (const [width, height, mobile] of SHOTS) {
-    await game.page.resize(width, height, mobile);
+    await resizeTo(game, width, height, mobile);
     const all = await game.page.evaluate(() => document.getElementById('window').scrollHeight + 40);
-    await game.page.resize(width, Math.max(height, all), mobile);
+    await resizeTo(game, width, Math.max(height, all), mobile);
     await game.page.screenshot(path.join(DIR, `${name}-${width}.png`));
   }
-  await game.page.resize(390, 844, true);
+  await resizeTo(game, 390, 844, true);
   console.log(`✓ ${name}`);
 }
 
@@ -135,11 +140,14 @@ async function deal(context, url, what, name, after) {
   const game = await openGame(context, withSeed(url, seed));
   await startParty(game, bots);
   if (move) {
-    await game.click(`#${move.kind}-${move.case}`);
-    await seeStep(game, move.kind);
+    // Главное на карте: выбран зверь — видно, куда его можно деть.
+    await choose(game, move.case);
+    if (after) await shoot(game, `map-${what}`);
+    if (!(await litPlaces(game))) problems.push(`map-${what}: ничего не светится`);
+    await openDeal(game, move);
   } else {
     await endTurn(game);
-    await hurryOn(game);
+    while (!(await nowOn(game)).window) await hurryOn(game);
     await seeStep(game, 'consent');
   }
   await shootWindow(game, name);
@@ -169,13 +177,13 @@ async function faker(url, players) {
   const game = await openPapers(await browser.newContext(), url, PAPERS.final(players - 1));
   await writeFolders(game, 2);
   for (const what of ['folder', 'complaint']) {
-    await game.click(`#${what}`);
-    await seeStep(game, what);
+    await (what === 'folder' ? openFolder(game) : openComplaint(game, 1));
     await shootWindow(game, `${what}-${players}`);
     await game.click('#notNow');
   }
-  await game.click('#folder');
+  await openFolder(game);
   await game.click('#toSafe');
+  await look(game, 'place-d0');
   await game.see('#papers');
   await shoot(game, `field-papers-${players}`);
   await closePapers(game);
@@ -193,7 +201,7 @@ async function faker(url, players) {
 async function complaint(context, url, { move, turns, ...found }, name) {
   const game = await openPapers(context, url, found);
   await passTurns(game, turns);
-  await game.click('#complaint');
+  await openComplaint(game, move.target);
   await game.click(`#${move.safe ? 'onSafe' : 'onReport'}-${move.target}`);
   if (move.safe) {
     await seeStep(game, 'safeSeal');
@@ -229,7 +237,7 @@ async function quarter(context, url, what, names) {
   if (what === 'redaction') {               // карта второго квартала
     await readCard(game);
     await endTurn(game);
-    await game.click('#next');
+    while (!(await nowOn(game)).window) await hurryOn(game);
     await game.see('#closeCard');
   }
   if (names.card) await shootWindow(game, names.card);
@@ -239,13 +247,33 @@ async function quarter(context, url, what, names) {
     await shootWindow(game, names.seal ?? names.outcome);
     if (names.after) await game.click('#closeWindow');
   } else if (names.after) await readCard(game);
-  for (const id of found.signs ?? []) await game.click(`#case-${id}`);
+  for (const id of found.signs ?? []) await sign(game, id);
   if (names.after) {
     await sleep(1200);
     await shoot(game, names.after);
   }
   problems.push(...game.page.errors.map((e) => `консоль: ${e}`));
   await game.page.close();
+}
+
+// Движение: кадры хода соседей, без касаний; и поле в тёмной теме.
+async function moving(context, url) {
+  const game = await openGame(context, withSeed(url, SEED), { width: 360, height: 740 });
+  await startParty(game, 3);
+  await endTurn(game);
+  for (let frame = 1; frame <= 4; frame++) {
+    await game.page.waitFor('карта движется', () => document.querySelector('.fx').childNodes.length > 0);
+    await sleep(700);
+    await game.page.screenshot(path.join(DIR, `moving-${frame}-360.png`));
+    await motionOver(game);
+  }
+  while (!(await nowOn(game)).mine) {
+    if ((await nowOn(game)).window) await readCard(game);
+    else await hurryOn(game);
+  }
+  await game.page.media({ 'prefers-color-scheme': 'dark' });
+  await shoot(game, 'field-dark');
+  await closePapers(game);
 }
 
 let server, browser;
@@ -268,13 +296,10 @@ try {
   for (const bots of [1, 3, 5]) {
     await field(game, bots);
     if (bots === 3) {
-      // Как видно на телефоне сразу, без прокрутки.
-      await game.page.evaluate(() => window.scrollTo(0, 0));
-      await game.page.screenshot(path.join(DIR, 'field-4-first-look-390.png'));
       await game.click('#protocol');
       await shoot(game, 'protocol');
       await game.click('#back');
-      await game.see('#mine');
+      await game.see('#yard-0');
       await game.click('#leave');
       await game.see('#resume');
       await shoot(game, 'title-started');
@@ -282,7 +307,7 @@ try {
       await shoot(game, 'title-question');
       await game.click('#keepParty');
       await game.click('#resume');
-      await game.see('#mine');
+      await game.see('#yard-0');
     }
     await playToReport(game);
     if (bots > 1) await shoot(game, `report-${bots + 1}`);
@@ -293,6 +318,7 @@ try {
   problems.push(...game.page.errors.map((e) => `консоль: ${e}`));
 
   await firstParty(await browser.newContext(), server.url);
+  await moving(await browser.newContext(), server.url);
 
   for (const [what, names] of Object.entries({
     forceDone:     { stakes: 'risk-force', outcome: 'risk-force-done' },

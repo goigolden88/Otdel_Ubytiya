@@ -202,6 +202,8 @@ async function openPage(cdp, browserContextId, { width, height, mobile = false, 
 
   return {
     errors, evaluate, waitFor, resize,
+    // Настройки телефона: { 'prefers-color-scheme': 'dark', 'prefers-reduced-motion': 'reduce' }.
+    media: (features) => send('Emulation.setEmulatedMedia', { features: Object.entries(features).map(([name, value]) => ({ name, value })) }),
     goto: (url) => load(async () => {
       const { errorText } = await send('Page.navigate', { url });
       if (errorText) throw new Error(`${url}: ${errorText}`);
