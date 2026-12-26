@@ -39,8 +39,10 @@ export const NUMBERS = {
   // Самовывоз картотеки
   raidFrom: 6,
   raidActions: 2,
-  raidSigns: 2,               // больше подписей к броску не прибавить
-  raidFee: 4,
+  raidSigns: 3,               // больше подписей к броску не прибавить
+  raidCaseGain: 2,            // за каждое вынесенное дело: описи нет, полной цены тоже
+  raidThickGain: 1,           // …и ещё за толстое
+  raidFee: 3,
   raidFewerActions: 1,        // вынесли стул начальника
 
   // События
@@ -62,6 +64,8 @@ export const NUMBERS = {
   safeCapacity: 3,
   safeFrom: 5,                // жалоба на сейф: бросок жалобщика
   safeFee: 2,                 // за каждую папку вскрытого сейфа
+  safeGain: 2,                // …и столько же за каждую — жалобщику
+  safeSorry: 1,               // сейф вскрыли по жалобе, а он пуст: хозяину — извинения
   complaintGain: 2,
   complaintFee: 1,
 
@@ -78,6 +82,6 @@ export const NUMBERS = {
 // Лестницы путей: сколько даёт первая, вторая… ступень; последнее число — для всех следующих.
 export const LADDERS = {
   pennants: [0, 3, 5, 7, 8],
-  contracts: [1, 1, 2, 3, 3],
-  folders: [2, 5, 8, 11, 12],
+  contracts: [1, 1, 3, 4, 2],
+  folders: [2, 6, 10, 12, 13],
 } as const;

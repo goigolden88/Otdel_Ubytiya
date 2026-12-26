@@ -12,7 +12,7 @@ import { raidCases, specialCost, whyNot } from './moves.ts';
 import { below, createRandom, deck, next, rollDie, sample, shuffle } from './random.ts';
 import {
   caseValue, changeSeals, copyGame, district, findCase, gain, isEvent, isLast, isSmezhnik, isThick,
-  note, putCase, replaceCase, takeCase,
+  note, putCase, raidValue, replaceCase, takeCase,
 } from './state.ts';
 import type {
   Case, ClosedBy, ConsentAnswer, ConsequenceRule, CourtRule, DecidedBy, District, EventRule, Game,
@@ -59,7 +59,7 @@ function createDistrict(g: Game, player: boolean): District {
   const d: District = {
     bans: sample(g.random, HABIT_IDS, numbers.bansPerDistrict),
     open: [], residents: [], seals: player ? numbers.startSeals : 0, points: 0, departed: 0,
-    plan: player ? newPlan(g) : null, planDone: 0, streak: 0, contracts: 0, folders: 0, safe: 0, safeSince: null, forced: 0,
+    plan: player ? newPlan(g) : null, planDone: 0, streak: 0, contracts: 0, folders: 0, safe: 0, doors: 0, forced: 0,
     veto: {}, fewerActions: 0, hosted: 0,
   };
   // На старте раздают только дела «лишних»: законные возвращаются в колоду.
@@ -132,7 +132,7 @@ function runStep(g: Game, step: Step): void {
   switch (step.do) {
     case 'audit': {
       const d = district(g, step.seat);
-      if (d.folders + d.safe > 0) audit(g, step.seat, null);
+      if (d.folders + d.doors > 0) audit(g, step.seat, null);
       return;
     }
     case 'risk': {
@@ -251,7 +251,8 @@ function close(g: Game, seat: number, c: Case, by: ClosedBy): void {
   const { numbers } = g.rules;
   const d = district(g, seat);
   note(g, { kind: 'closed', seat, case: c, by });
-  gain(g, seat, by === 'move' ? Math.max(numbers.moveMinimum, caseValue(g, c) - numbers.moveCut) : caseValue(g, c), by);
+  gain(g, seat, by === 'move' ? Math.max(numbers.moveMinimum, caseValue(g, c) - numbers.moveCut)
+    : by === 'raid' ? raidValue(g, c) : caseValue(g, c), by);
   // Переселённое дело не закрыто, а передано соседу: юбилей архива его не считает.
   if (by !== 'move' && isThick(g, c) && isEvent(g, 'jubilee')) gain(g, seat, numbers.jubileeGain, 'jubilee');
   d.departed++;
@@ -289,10 +290,10 @@ function endTurn(g: Game, seat: number): void {
   g.turn = null;
 }
 
-function spend(g: Game, kind: Special, cost = specialCost(g, kind)): void {
+function spend(g: Game, kind: Special): void {
   const turn = g.turn!;
   turn.specials.push(kind);
-  turn.actions -= cost;
+  turn.actions -= specialCost(g, kind);
   if (kind !== 'complaint') turn.clean = false;
 }
 
@@ -328,16 +329,17 @@ function takeTurn(g: Game, seat: number, move: Move): void {
       g.ask = { kind: 'consent', seat: move.to, from: seat, case: move.case };
       return;
     case 'folder': {
+      spend(g, 'folder');
+      const folders = ++district(g, seat).folders;
+      return note(g, { kind: 'folder', seat, folders });
+    }
+    case 'door': {
       const d = district(g, seat);
-      if (!move.safe) {
-        spend(g, 'folder');
-        return note(g, { kind: 'folder', seat, folders: ++d.folders });
-      }
-      spend(g, 'folder', g.rules.numbers.safeActions);
-      note(g, { kind: 'safe', seat, folders: ++d.safe });
-      if (d.safeSince !== null) return;
-      d.safeSince = g.quarter;
-      return note(g, { kind: 'light', seat });
+      spend(g, 'door');
+      d.doors++;
+      if (move.folder) d.safe++;
+      note(g, { kind: 'door', seat });
+      return note(g, { kind: 'safe', seat, folder: move.folder, folders: d.safe });
     }
     case 'complaint':
       spend(g, 'complaint');
@@ -418,9 +420,13 @@ function finishRoll(g: Game, seat: number, what: RollFor, die: number, success: 
       if (!success) return raidFailed(g, seat, what.zone);
       for (const { id } of raidCases(g, seat, what.zone)) close(g, seat, takeCase(g, seat, id), 'raid');
       return;
-    case 'safe':
-      if (success) openSafe(g, what.target, seat);
-      settleComplaint(g, seat, success);
+    case 'safe': {
+      const { safeGain, safeSorry } = g.rules.numbers;
+      const lost = success ? openSafe(g, what.target, seat) : 0;
+      if (lost) return gain(g, seat, safeGain * lost, 'complaint');
+      if (success) gain(g, what.target, safeSorry, 'complaint');
+      return settleComplaint(g, seat, false);
+    }
   }
 }
 
@@ -478,19 +484,20 @@ function raidFailed(g: Game, seat: number, zone: number): void {
   changeSeals(g, seat, -d.seals, 'raidFailed');
   d.fewerActions += raidFewerActions;
   for (const c of raidCases(g, seat, zone)) if (c.signs) replaceCase(g, seat, { ...c, signs: 0 });
-  if (d.safe > 0) openSafe(g, seat, null);
+  if (d.doors > 0) openSafe(g, seat, null);
 }
 
 // ── Проверка приписок ──
 
-// Сейф вскрыт: пропадает всё, и штраф за каждую папку.
-function openSafe(g: Game, seat: number, by: number | null): void {
+// Сейф вскрыт: пропадает всё, и штраф за каждую папку. Ответ — сколько их было.
+function openSafe(g: Game, seat: number, by: number | null): number {
   const d = district(g, seat);
   const lost = d.safe;
   d.safe = 0;
-  d.safeSince = null;
+  d.doors = 0;
   note(g, { kind: 'safeOpened', seat, by, lost });
   gain(g, seat, -g.rules.numbers.safeFee * lost, 'safe');
+  return lost;
 }
 
 function settleComplaint(g: Game, by: number, success: boolean): void {
@@ -505,8 +512,8 @@ function audit(g: Game, seat: number, by: number | null): void {
   const die = rollDie(g.random);
   note(g, { kind: 'audit', seat, by, die, folders: d.folders });
   const sum = die + d.folders - 1, sure = die >= auditSure;
-  const found = sure && d.safe > 0;         // нашли сейф: жалоба подтвердилась, даже если отчёт чист
-  if (found) openSafe(g, seat, by);
+  // Нашли сейф с папками — жалоба подтвердилась, даже если отчёт чист.
+  const found = sure && d.doors > 0 && openSafe(g, seat, by) > 0;
   if (die === 1 || sum < auditFrom || d.folders < 1) return finishAudit(g, seat, by, false, found);
   if (sum === auditFrom && !sure && d.seals > 0) {
     g.ask = { kind: 'auditSeal', seat, die, by };

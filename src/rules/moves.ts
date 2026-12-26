@@ -14,9 +14,10 @@ function whyNotSign(g: Game, turn: Turn): string | null {
   return null;
 }
 
-// Во что обходится особое действие. Папка в отчёт — бесплатно, в сейф — отдельно.
+// Во что обходится особое действие. Папка в отчёт — бесплатно.
 export function specialCost(g: Game, kind: Special): number {
-  return kind === 'folder' ? 0 : kind === 'raid' ? g.rules.numbers.raidActions : 1;
+  const { raidActions, safeActions } = g.rules.numbers;
+  return kind === 'folder' ? 0 : kind === 'raid' ? raidActions : kind === 'door' ? safeActions : 1;
 }
 
 // Каждое особое действие — раз за ход, даже когда их число не ограничено (У-02):
@@ -37,6 +38,7 @@ export function whyNotSpecial(g: Game, turn: Turn, kind: Special): string | null
       if (turn.refused) return 'сосед уже отказал в этом ходу';
       return isVetoed(g, turn.seat, 'move') ? 'вето суда' : null;
     case 'folder':
+    case 'door':
     case 'complaint':
       return isLast(g) ? 'в последнем квартале приписок и кляуз нет' : null;
     case 'send':
@@ -46,11 +48,7 @@ export function whyNotSpecial(g: Game, turn: Turn, kind: Special): string | null
 
 // ── Проверки по делу и адресату ──
 
-function whyNotSafe(g: Game, turn: Turn): string | null {
-  const { safeActions, safeCapacity } = g.rules.numbers;
-  if (turn.actions < safeActions) return 'на сейф не осталось действий';
-  return district(g, turn.seat).safe >= safeCapacity ? 'сейф полон' : null;
-}
+const isSafeFull = (g: Game, seat: number): boolean => district(g, seat).safe >= g.rules.numbers.safeCapacity;
 
 // Дела, которые вынесут: все свои и все из зоны.
 export function raidCases(g: Game, seat: number, zone: number): readonly Case[] {
@@ -101,18 +99,25 @@ function whyNotTurnMove(g: Game, turn: Turn, move: Move): string | null {
     case 'raid': {
       const why = whyNotSpecial(g, turn, 'raid');
       if (why) return why;
-      if (!g.zones[move.zone]) return 'такой зоны нет';
+      if (!Number.isInteger(move.zone) || !g.zones[move.zone]) return 'такой зоны нет';
       return raidCases(g, seat, move.zone).length ? null : 'выносить нечего';
     }
     case 'folder':
-      return whyNotSpecial(g, turn, 'folder') ?? (move.safe ? whyNotSafe(g, turn) : null);
+      return whyNotSpecial(g, turn, 'folder');
+    case 'door': {
+      const why = whyNotSpecial(g, turn, 'door');
+      if (why) return why;
+      if (typeof move.folder !== 'boolean') return 'за дверью — папка или ничего';
+      return move.folder && isSafeFull(g, seat) ? 'сейф полон' : null;
+    }
     case 'complaint': {
       const why = whyNotSpecial(g, turn, 'complaint');
       if (why) return why;
       const rival = Number.isInteger(move.target) && move.target >= 0 && move.target < g.players && move.target !== seat;
       if (!rival) return 'жаловаться можно на другого начальника';
-      // Есть ли в сейфе что-то, знают все — по свету; сколько — только хозяин.
-      return move.safe && district(g, move.target).safeSince === null ? 'в окне темно: сейф пуст' : null;
+      if (typeof move.safe !== 'boolean') return 'жалуются на отчёт или на сейф';
+      // Закрытую дверь видели все, что за ней — только хозяин.
+      return move.safe && district(g, move.target).doors === 0 ? 'дверь не закрывали: сейф пуст' : null;
     }
     case 'send': {
       const why = whyNotSpecial(g, turn, 'send') ?? whyNotSendTo(g, seat, move.to);
@@ -179,7 +184,7 @@ function turnMoves(g: Game, turn: Turn): Move[] {
       for (let target = 0; target < g.players; target++) {
         if (target === seat) continue;
         out.push({ kind: 'complaint', target, safe: false });
-        if (district(g, target).safeSince !== null) out.push({ kind: 'complaint', target, safe: true });
+        if (district(g, target).doors > 0) out.push({ kind: 'complaint', target, safe: true });
       }
     }
     if (can('send')) {
@@ -190,9 +195,10 @@ function turnMoves(g: Game, turn: Turn): Move[] {
       }
     }
   }
-  if (can('folder')) {
-    out.push({ kind: 'folder', safe: false });
-    if (!whyNotSafe(g, turn)) out.push({ kind: 'folder', safe: true });
+  if (can('folder')) out.push({ kind: 'folder' });
+  if (can('door')) {
+    if (!isSafeFull(g, seat)) out.push({ kind: 'door', folder: true });
+    out.push({ kind: 'door', folder: false });
   }
   out.push({ kind: 'end' });
   return out;

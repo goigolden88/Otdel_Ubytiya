@@ -24,7 +24,7 @@ export const SEED = 7;
 // Что сверяется за партию; названия — как в эталоне.
 export const COUNTED = [
   'выслано', 'выезды', 'собрания', 'самовывозы', 'самовывозы удачные', 'переселением',
-  'приписки', 'в сейф', 'вскрыто сейфов', 'кляузы', 'жалобы на сейф', 'вымпелы',
+  'приписки', 'двери', 'в сейф', 'вскрыто сейфов', 'кляузы', 'жалобы на сейф', 'вымпелы',
 ] as const;
 export type Counted = (typeof COUNTED)[number];
 
@@ -66,7 +66,8 @@ export function playSeries(table: readonly BotStyle[], games: number, seed = SEE
       } else if (e.kind === 'rollResult') {
         if (e.what === 'raid' && e.success) total['самовывозы удачные']++;
       } else if (e.kind === 'folder') total.приписки++;
-      else if (e.kind === 'safe') total['в сейф']++;
+      else if (e.kind === 'door') total.двери++;
+      else if (e.kind === 'safe') total['в сейф'] += Number(e.folder);
       else if (e.kind === 'safeOpened') total['вскрыто сейфов']++;
       else if (e.kind === 'complaint') total[e.safe ? 'жалобы на сейф' : 'кляузы']++;
       else if (e.kind === 'pennant') total.вымпелы++;

@@ -5,14 +5,15 @@
 import json, multiprocessing, os, random, collections, sys, time
 HAB=6
 P=dict(bans=2, ap=3, cards=2, zone_share=.45, zone_cap=2, start=2, seal0=1, seal_inc=1, seal_cap=4, seal_end=1, end_seals=3, max_seals=1,
-       val={1:2,2:3,3:5}, thick=(1,2,2,3,3), need=5, meet_need=4, raid_need=6, raid_signs=2, raid_fee=4, raid_ap=2, raid_cut=1, plan_need=2, plan_bonus=3, force_plus=3, court_fee=1, veto=1, veto_lost=2, cons_fee=1, cons_fee2=2, cons_ap=1, jub=1, ev_seal=1, ev_cut=1,
+       val={1:2,2:3,3:5}, thick=(1,2,2,3,3), need=5, meet_need=4, raid_need=6, raid_signs=3, raid_fee=3, raid_ap=2, raid_cut=1, raid_val=2, raid_thick=1, plan_need=2, plan_bonus=3, force_plus=3, court_fee=1, veto=1, veto_lost=2, cons_fee=1, cons_fee2=2, cons_ap=1, jub=1, ev_seal=1, ev_cut=1,
        move_val=1, move_cut=2, host_gain=1, host_cap=1, left=1, pen=True, fakes=True, stop=1, meet_max=2, meet_thick=2,
-       step=(2,5,8,11,12), pen_step=(0,3,5,7,8), move_step=(1,1,2,3,3), found_fee=1, hunter=2, hunter_fee=1, aud=6, aud_sure=6, safe_cap=3, safe_ap=1, safe_need=5, safe_fee=2, slack=1,
+       step=(2,6,10,12,13), pen_step=(0,3,5,7,8), move_step=(1,1,3,4,2), found_fee=1, hunter=2, hunter_fee=1, aud=6, aud_sure=6, safe_cap=3, safe_ap=1, safe_need=5, safe_fee=2, safe_gain=2, sorry=1, k_bluff=.45, k_loss=.3, slack=1,
        special=1, rotate=True, notes=False, deck=True, goal='points', dice=True, events=True, counter=True,
        quarters={2:8,3:7,4:7,5:6,6:6}, zones={2:2,3:3,4:3,5:4,6:5}, auto={2:1})
+# k_… — привычки ботов, а не правила: как часто за дверью пусто и какая доля расчётной потери от проверок их пугает
 # что бот делает сам (хозяином при переселении соглашается быть любой); margin — запас выгоды, без которого не бросает
 A=lambda *a,margin=0,**k:dict(does=set(a),margin=margin,love=k)       # love — верность своему пути
-BOTS=dict(paper=A('sign','send','audit'), risk=A('sign','force','meet','raid','event','audit',margin=-.3,force=2,meet=2,raid=2), trade=A('sign','move','event','send','audit',margin=.5,move=4), faker=A('sign','fake','event','audit',margin=.5,fake=9),
+BOTS=dict(paper=A('sign','send','audit'), risk=A('sign','force','meet','raid','event','audit',margin=-.3,force=2,meet=1,raid=3), trade=A('sign','move','event','send','audit',margin=.5,move=4), faker=A('sign','fake','event','audit',margin=.5,fake=9),
           careful=A('sign','move','force','event','send','audit',margin=.7), mixed=A('sign','move','force','meet','raid','event','fake','send','audit'))
 BOTS['cheat']=BOTS['novice']=BOTS['blind']=BOTS['mixed']
 SLIP=dict(novice=.5,blind=1)                             # доля ходов наугад
@@ -29,12 +30,12 @@ def game(st,rng,P=P):
     legal=lambda c,j: not (c[0][0] in bans[j] or c[0][1] in bans[j])
     sec=[[] for _ in N]; res=[[] for _ in range(na)]; zone=[[case()] for _ in range(nz)]
     seals=[P['seal0']]*n; pts=[0]*n; cnt=[0]*n; plan=[rng.randrange(HAB) for _ in N]; prog=[0]*n
-    pen=[0]*n; con=[0]*n; fake=[0]*n; safe=[0]*n; lit=[0]*n   # чистых кварталов подряд, договоры, папки в отчёте и в сейфе, с какого квартала в окне свет
+    pen=[0]*n; con=[0]*n; fake=[0]*n; safe=[0]*n; doors=[0]*n   # чистых кварталов подряд, договоры, папки в отчёте и в сейфе, сколько раз закрывал дверь
     veto=[dict() for _ in N]; ap_cut=[0]*n; debts=[]; black=set(); S=collections.Counter(); src=collections.Counter(); lead=[]
     mar=lambda t,k: P[t][min(k,len(P[t])-1)]             # сколько даёт следующая ступень лестницы
     tot=lambda t,k: sum(mar(t,x) for x in range(k))
     look=lambda t,k: (mar(t,k)+mar(t,k+1))/2
-    seen=lambda me,j: safe[j] if me==j or not safe[j] else min(P['safe_cap'],1+(q-lit[j])//2)   # чужой сейф: виден только свет в окне
+    seen=lambda me,j: safe[j] if me==j else min(P['safe_cap'],int(doors[j]*(1-P['k_bluff'])+.5))   # чужой сейф: видны только закрытые двери
     shown=lambda me,i: pts[i]+tot('step',fake[i]+seen(me,i))+tot('move_step',con[i])
     def put(i,c): (res if legal(c,i) else sec)[i].append(c)
     for i in N:
@@ -66,16 +67,16 @@ def game(st,rng,P=P):
             lack=max(0,need-bonus-d); e+= -lose if d==1 or lack>min(seals[i],P['max_seals']) else win-lack*.9
         return e/6
     def open_safe(i,k):                                 # вскрыли сейф: пропало всё, и штраф за каждую
-        S['вскрыто сейфов']+=1; S['вскрыт: '+k]+=1; gain(i,-P['safe_fee']*safe[i],'провалы'); safe[i]=0
+        S['вскрыто сейфов']+=1; S['вскрыт: '+k]+=1; gain(i,-P['safe_fee']*safe[i],'провалы'); safe[i]=0; doors[i]=0
     def caught(i,d):                                    # проверка: бросок + папки отчёта сверх первой >= aud; хозяин может отбиться печатью. Чистая 6 — нашли и сейф
         s=d+fake[i]-1; hit=d>=P['aud_sure'] and safe[i]>0
-        if hit: open_safe(i,'проверкой')
+        if d>=P['aud_sure'] and doors[i]: open_safe(i,'проверкой')
         if d==1 or s<P['aud'] or not fake[i]: return hit
         if s==P['aud'] and d<P['aud_sure'] and seals[i]: seals[i]-=1; S['отбились печатью']+=1; return False
         S['поймано приписок']+=1; k=max(1,fake[i]//2); fake[i]-=k; gain(i,-P['found_fee'],'провалы'); return True
     def fake_loss(i,o,s):                               # чего ждать от проверок: хозяин считает по оставшимся кварталам
         t=tot('step',o+s); rest=max(0,Q-1-q)
-        return min(5,o)/6*(1+.35*rest)*(t-tot('step',o+s-max(1,o//2))+P['found_fee'] if o else 0)+(1/6+.15*rest if s else 0)*(t-tot('step',o)+P['safe_fee']*s)
+        return P['k_loss']*(min(5,o)/6*(1+.35*rest)*(t-tot('step',o+s-max(1,o//2))+P['found_fee'] if o else 0)+(1/6+.15*rest if s else 0)*(t-tot('step',o)+P['safe_fee']*s))
     safe_worth=lambda i: tot('step',fake[i]+safe[i])-tot('step',fake[i])+P['safe_fee']*safe[i]
     pb=lambda i,c: P['plan_bonus']/P['plan_need'] if plan[i] in c[0] else 0
     val=lambda c: V[c[1]]
@@ -98,7 +99,7 @@ def game(st,rng,P=P):
             for i in N: put(i,case())
         elif ev=='revision':
             for i in N:
-                if fake[i] or safe[i]: caught(i,rng.randint(1,6))
+                if fake[i] or doors[i]: caught(i,rng.randint(1,6))
         elif ev=='quiet': quiet=True
         elif ev=='blank': seals=[min(P['seal_cap'],s+P['ev_seal']) for s in seals]
         elif ev=='short': cut=P['ev_cut']
@@ -118,6 +119,8 @@ def game(st,rng,P=P):
                 else: put(i,c)
             v_=lambda k: veto[i].get(k,-1)>=q
             ap=P['ap']-ap_cut[i]-cut; ap_cut[i]=0; signs=0; used=set(); last=q==Q-1; b=B[i]; does=b['does']; clean=P['pen']
+            for j in N:
+                if j!=i and doors[j]: S['окон']+=1; S['точно']+=safe[j]==min(P['safe_cap'],doors[j]); S['точно умно']+=safe[j]==seen(i,j)
             while True:
                 opts=[]; need=sum(sorted(c[1]-c[2] for c in sec[i])[:max(0,len(sec[i])-P['slack'])])
                 pv=mar('pen_step',pen[i]) if clean and need<=ap and not v_('sign') else 0   # вымпел ещё достижим
@@ -137,7 +140,7 @@ def game(st,rng,P=P):
                 if P['dice'] and not quiet and 'raid' in does and 'raid' not in used and not v_('meet') and ap>=P['raid_ap']:
                     for z in zone:
                         th=sec[i]+z; sg=sum(c[2] for c in th)
-                        if th: opts.append((ev_roll(i,min(P['raid_signs'],sg),sum(val(c)+pb(i,c)+(jub if c[1]>=3 else 0) for c in th)+.5*len(sec[i]),P['raid_fee']+1.3+.9*seals[i]+1.5*sg+safe_worth(i),P['raid_need'])-b['margin']-pv,'raid',z,th))
+                        if th: opts.append((ev_roll(i,min(P['raid_signs'],sg),sum(P['raid_val']+(c[1]>=3)*P['raid_thick']+pb(i,c)+(jub if c[1]>=3 else 0) for c in th)+.5*len(sec[i]),P['raid_fee']+1.3+.9*seals[i]+1.5*sg+safe_worth(i),P['raid_need'])-b['margin']-pv,'raid',z,th))
                 if 'move' in does and not v_('move') and i not in black:
                     for j in {(i+1)%na,(i-1)%na}-{i}:
                         if took[j]>=P['host_cap'] or j in black: continue
@@ -157,9 +160,10 @@ def game(st,rng,P=P):
                             p=min(5,max(1,6+fake[j]-P['aud']))/6; p-= (1/6 if seals[j] else 0)
                             k=fake[j]+seen(i,j); share=1 if n==2 else 2 if j==top else n; harm=(tot('step',k)-tot('step',k-fake[j]//2)+P['found_fee'])/share
                             opts.append((p*(P['hunter']+harm)-(1-p)*1,'audit',j,None))
-                        if safe[j]:
+                        if doors[j]:
                             sk=seen(i,j); k=fake[j]+sk; harm=(tot('step',k)-tot('step',fake[j])+P['safe_fee']*sk)/(1 if n==2 else 2 if j==top else n)
-                            opts.append((ev_roll(i,0,P['hunter']+harm,1,P['safe_need']),'crack',j,None))
+                            full=1-P['k_bluff']**doors[j]          # пустой сейф: жалобщик извиняется
+                            opts.append((ev_roll(i,0,full*(P['safe_gain']*max(1,sk)+harm)-(1-full)*(P['hunter_fee']+P['sorry']),P['hunter_fee'],P['safe_need']),'crack',j,None))
                 if P['counter'] and 'send' in does and 'send' not in used:
                     for j in {(i+1)%n,(i-1)%n}-{i}:
                         if pen[j]>=2 and (j==top or n==2) and len(sec[j])<=P['slack']:
@@ -180,8 +184,11 @@ def game(st,rng,P=P):
                     S['кляузы']+=1; ok=caught(pl,rng.randint(1,6)); S['броски']+=1; gain(i,P['hunter'] if ok else -P['hunter_fee'],'кляузы'); continue
                 if a=='crack':
                     S['жалобы на сейф']+=1; ok,_=roll(i,0,P['safe_need'])
-                    if ok: open_safe(pl,'кляузой')
-                    gain(i,P['hunter'] if ok else -P['hunter_fee'],'кляузы'); continue
+                    if ok:
+                        found=safe[pl]; open_safe(pl,'кляузой')
+                        if found: gain(i,P['safe_gain']*found,'кляузы'); continue
+                        gain(pl,P['sorry'],'кляузы'); S['извинения']+=1
+                    gain(i,-P['hunter_fee'],'кляузы'); continue
                 clean=False                             # вымпел — только за ход на одной бумаге
                 if a=='force':
                     S['выезды']+=1; ok,d=roll(i,c[2])
@@ -198,15 +205,16 @@ def game(st,rng,P=P):
                     S['самовывозы']+=1; ok,d=roll(i,min(P['raid_signs'],sum(x[2] for x in c)),P['raid_need'])
                     if ok:
                         S['самовывозы удачные']+=1; sec[i].clear(); pl.clear()
-                        for x in c: close(i,x,val(x)+(jub if x[1]>=3 else 0),'самовывозом')
+                        for x in c: close(i,x,P['raid_val']+(x[1]>=3)*P['raid_thick']+(jub if x[1]>=3 else 0),'самовывозом')
                     else:                               # вынесли сам отдел: баллы, все печати, подписи, стул начальника — и сейф
                         gain(i,-P['raid_fee'],'провалы'); seals[i]=0; ap_cut[i]+=P['raid_cut']
                         for x in c: x[2]=0
-                        if safe[i]: open_safe(i,'самовывозом')
+                        if doors[i]: open_safe(i,'самовывозом')
                 elif a=='fake': fake[i]+=1; S['приписки']+=1
                 elif a=='hide':
-                    if not safe[i]: lit[i]=q
-                    safe[i]+=1; S['в сейф']+=1
+                    doors[i]+=1; S['двери']+=1          # что положил, знает только сам
+                    k=int(rng.random()>=P['k_bluff'])
+                    safe[i]+=k; S['в сейф']+=k; S['обманов']+=not k
                 elif a=='send': z,x=c; z.remove(x); sec[pl].append(x); S['переслано соседу']+=1
                 else:                                   # переселение
                     z,x,fee=c; z.remove(x); took[pl]+=1; con[i]+=1; close(i,x,max(1,val(x)-P['move_cut']),'переселением')
@@ -255,7 +263,7 @@ def etalon(N=6000):
     with multiprocessing.Pool() as pool: done=pool.starmap(quiet_run,[(st,N) for st in tables])
     for st,(wins,pts,S,_) in zip(tables,done):
         out.append(dict(bots=st,wins={k:round(v,3) for k,v in wins.items()},points={k:round(v,1) for k,v in pts.items()},
-                        perGame={RU:round(S[RU]/N,2) for RU in ('выслано','бумагой','выезды','собранием','переселением','приписки','поймано приписок','собрания','самовывозы','самовывозы удачные','самовывозом','в сейф','вскрыто сейфов','кляузы','жалобы на сейф','вымпелы','суды','переслано соседу','ввязались')}))
+                        perGame={RU:round(S[RU]/N,2) for RU in ('выслано','бумагой','выезды','собранием','переселением','приписки','поймано приписок','собрания','самовывозы','самовывозы удачные','самовывозом','двери','в сейф','вскрыто сейфов','кляузы','жалобы на сейф','вымпелы','суды','переслано соседу','ввязались')}))
         print(out[-1]['bots'],out[-1]['wins'],flush=True)
     data=dict(games=N,rules=P,events=dict(collections.Counter(map(str,EVENTS))),consequences=dict(collections.Counter(CONS)),court=COURT,tables=out)
     path=os.path.join(os.path.dirname(os.path.abspath(__file__)),'etalon.json')

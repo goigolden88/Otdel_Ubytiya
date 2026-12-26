@@ -2,18 +2,18 @@
 // Оценки — из tools/sim.py: поменял здесь — доли побед разойдутся с эталоном
 // (npm run bots). Чужой план, колоду событий и число папок в чужом сейфе не смотрит.
 
-import { BOTS, FEE_FROM_CONTRACTS, type Bot, type BotStyle } from '../data/bots.ts';
+import { BLUFF, BOTS, FEAR, FEE_FROM_CONTRACTS, type Bot, type BotStyle } from '../data/bots.ts';
 import { ladderTotal, stepGain } from './ladder.ts';
 import { legalMoves, raidCases } from './moves.ts';
 import { below, next, type Random } from './random.ts';
 import {
-  caseValue, district, findCase, isEvent, isLast, isSmezhnik, isThick, isVetoed, workplaces,
+  caseValue, district, findCase, isEvent, isLast, isSmezhnik, isThick, isVetoed, raidValue, workplaces,
 } from './state.ts';
 import type { Case, Game, Move } from './types.ts';
 import { safeView } from './view.ts';
 
 const SEAL_COST = 0.9;                      // во что бот ценит печать
-const ACTION_COST = 1.3;                    // …и действие, отданное сейфу или стулу
+const ACTION_COST = 1.3;                    // …и действие, отданное двери или стулу
 
 export function botMove(game: Game, style: BotStyle): Move {
   const { ask } = game;
@@ -62,11 +62,10 @@ function rollWorth(g: Game, seat: number, from: number, bonus: number, win: numb
   return sum / 6;
 }
 
-// Папки в сейфе: свои — точно, чужие — догадка по свету в окне, по одной за два квартала.
+// Папки в сейфе: свои — точно, чужие — догадка по числу закрытых дверей.
 function safeGuess(g: Game, me: number, seat: number): number {
-  const { lit, quarters, folders } = safeView(g, me, seat);
-  if (folders !== null) return folders;
-  return lit ? Math.min(g.rules.numbers.safeCapacity, 1 + Math.floor((quarters - 1) / 2)) : 0;
+  const { doors, folders } = safeView(g, me, seat);
+  return folders ?? Math.min(g.rules.numbers.safeCapacity, Math.floor(doors * (1 - BLUFF) + 0.5));
 }
 
 // Сколько хозяин папок ждёт потерять на проверках до конца партии.
@@ -76,7 +75,7 @@ function foldersAtRisk(g: Game, report: number, safe: number): number {
   const all = total(report + safe), ahead = Math.max(0, quarters - g.quarter);
   const open = report ? all - total(report + safe - Math.max(1, Math.floor(report / 2))) + numbers.auditFee : 0;
   const hidden = safe ? (1 / 6 + 0.15 * ahead) * (all - total(report) + numbers.safeFee * safe) : 0;
-  return Math.min(5, report) / 6 * (1 + 0.35 * ahead) * open + hidden;
+  return FEAR * (Math.min(5, report) / 6 * (1 + 0.35 * ahead) * open + hidden);
 }
 
 function turnMove(g: Game, seat: number, bot: Bot, random: Random): Move {
@@ -92,7 +91,9 @@ function turnMove(g: Game, seat: number, bot: Bot, random: Random): Move {
   }
   if (!good.length) return { kind: 'end' };
   const from = next(random) < bot.slip ? good : best;
-  return from[below(random, from.length)]!;
+  const move = from[below(random, from.length)]!;
+  // Дверь закрыл — а папку кладёт не всегда: соперник пусть гадает.
+  return move.kind === 'door' ? { kind: 'door', folder: next(random) >= BLUFF } : move;
 }
 
 function scorer(g: Game, seat: number, bot: Bot): (move: Move) => number {
@@ -163,7 +164,7 @@ function scorer(g: Game, seat: number, bot: Bot): (move: Move) => number {
         // Свои дела впереди: за каждое в конце ещё и штраф.
         let win = 0.5 * me.open.length, signs = 0;
         for (const c of raidCases(g, seat, move.zone)) {
-          win += worth(c, false);
+          win += raidValue(g, c) + planWorth(c) + (jubilee && isThick(g, c) ? numbers.jubileeGain : 0);
           signs += c.signs;
         }
         const safe = ladderTotal(ladders.folders, me.folders + me.safe) - ladderTotal(ladders.folders, me.folders) + numbers.safeFee * me.safe;
@@ -177,9 +178,12 @@ function scorer(g: Game, seat: number, bot: Bot): (move: Move) => number {
         return Math.max(numbers.moveMinimum, caseValue(g, c) - numbers.moveCut) + planWorth(c) + (zone === null ? 0.5 : 0)
           - (fee ? SEAL_COST : 0) + climb(ladders.contracts, me.contracts) - pennant;
       }
-      case 'folder': {
-        const risk = foldersAtRisk(g, me.folders + (move.safe ? 0 : 1), me.safe + (move.safe ? 1 : 0)) - foldersAtRisk(g, me.folders, me.safe);
-        return climb(ladders.folders, me.folders + me.safe) - pennant - risk - (move.safe ? ACTION_COST * numbers.safeActions : 0);
+      case 'folder':
+      case 'door': {
+        const door = move.kind === 'door';
+        if (door && !move.folder) return -Infinity; // пустую дверь решает жребий в turnMove
+        const risk = foldersAtRisk(g, me.folders + (door ? 0 : 1), me.safe + (door ? 1 : 0)) - foldersAtRisk(g, me.folders, me.safe);
+        return climb(ladders.folders, me.folders + me.safe) - pennant - risk - (door ? ACTION_COST * numbers.safeActions : 0);
       }
       case 'complaint': {
         const rival = district(g, move.target);
@@ -187,7 +191,9 @@ function scorer(g: Game, seat: number, bot: Bot): (move: Move) => number {
         const all = ladderTotal(ladders.folders, report + safe);
         if (move.safe) {
           const harm = harmTo(move.target, all - ladderTotal(ladders.folders, report) + numbers.safeFee * safe);
-          return rollWorth(g, seat, numbers.safeFrom, 0, numbers.complaintGain + harm, numbers.complaintFee);
+          const empty = BLUFF ** safeView(g, seat, move.target).doors;
+          const win = (1 - empty) * (numbers.safeGain * Math.max(1, safe) + harm) - empty * (numbers.complaintFee + numbers.safeSorry);
+          return rollWorth(g, seat, numbers.safeFrom, 0, win, numbers.complaintFee);
         }
         if (report < 2) return -Infinity;
         const chance = Math.min(5, Math.max(1, 6 + report - numbers.auditFrom)) / 6 - (rival.seals ? 1 / 6 : 0);
@@ -205,7 +211,8 @@ function scorer(g: Game, seat: number, bot: Bot): (move: Move) => number {
   };
   return (move) => {
     if (move.kind === 'end' || move.kind === 'seal' || move.kind === 'consent') return -Infinity;
-    return bot.does.includes(move.kind) ? score(move) + (bot.love[move.kind] ?? 0) : -Infinity;
+    const kind = move.kind === 'door' ? 'folder' : move.kind; // приписчику всё равно, в отчёт или в сейф
+    return bot.does.includes(kind) ? score(move) + (bot.love[kind] ?? 0) : -Infinity;
   };
 }
 

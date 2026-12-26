@@ -56,15 +56,15 @@ export interface District {
   streak: number;                         // вымпелов подряд
   contracts: number;
   folders: number;                        // приписки в отчёте: видны всем
-  safe: number;                           // приписки в сейфе: соперники видят только свет в окне
-  safeSince: number | null;               // с какого квартала горит свет; null — сейф пуст
+  safe: number;                           // приписки в сейфе — тайна хозяина (view.ts)
+  doors: number;                          // сколько раз закрывал дверь с последнего вскрытия: видно всем
   forced: number;                         // удачных выездов
   veto: Partial<Record<VetoKind, number>>; // по какой квартал включительно
   fewerActions: number;                   // в следующий ход
   hosted: number;                         // принято переселений в этом квартале
 }
 
-export type Special = 'force' | 'meeting' | 'raid' | 'move' | 'folder' | 'complaint' | 'send';
+export type Special = 'force' | 'meeting' | 'raid' | 'move' | 'folder' | 'door' | 'complaint' | 'send';
 
 export interface Turn {
   seat: number;
@@ -99,7 +99,8 @@ export type Move =
   | { kind: 'meeting'; cases: number[] }
   | { kind: 'raid'; zone: number }        // свои дела и все дела этой зоны
   | { kind: 'move'; case: number; to: number }
-  | { kind: 'folder'; safe: boolean }     // в отчёт или в сейф
+  | { kind: 'folder' }                    // папка в отчёт
+  | { kind: 'door'; folder: boolean }     // закрыть дверь: папка в сейф или ничего
   | { kind: 'complaint'; target: number; safe: boolean } // на отчёт или на сейф
   | { kind: 'send'; case: number; to: number }
   | { kind: 'end' }
@@ -140,8 +141,8 @@ export type LogEntry =
   | { kind: 'moved'; seat: number; to: number; case: number; fee: boolean }
   | { kind: 'sent'; seat: number; to: number; case: number }
   | { kind: 'folder'; seat: number; folders: number }
-  | { kind: 'safe'; seat: number; folders: number } // тайна хозяина: чужому — visibleLog (view.ts)
-  | { kind: 'light'; seat: number }       // в окне зажёгся свет — это видят все
+  | { kind: 'door'; seat: number }        // закрыл дверь — это видят все
+  | { kind: 'safe'; seat: number; folder: boolean; folders: number } // что за дверью: чужому — visibleLog (view.ts)
   | { kind: 'safeOpened'; seat: number; by: number | null; lost: number }
   | { kind: 'complaint'; seat: number; target: number; safe: boolean }
   | { kind: 'audit'; seat: number; by: number | null; die: number; folders: number }

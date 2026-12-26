@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const SRC = fileURLToPath(new URL('../src/', import.meta.url));
-const BANNED = /погром|нелегал|депорт|мигрант|полици|арест|задерж|облав|решётк|конво|наручник|слёз|понаех/i;
+const BANNED = /погром|мародёр|мародер|нелегал|депорт|мигрант|полици|арест|задерж|облав|решётк|конво|наручник|слёз|понаех/i;
 
 test('в текстах игры нет запретных слов', () => {
   const files = fs.readdirSync(SRC, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.ts'));
