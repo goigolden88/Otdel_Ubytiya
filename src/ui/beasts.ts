@@ -14,7 +14,7 @@ export type Beast =
 // Кого называет имя: первое слово после «гр.», без адреса.
 export const BY_NAME: Readonly<Record<string, Beast>> = {
   Барсук: 'badger', Дятел: 'woodpecker', Енот: 'raccoon', Карась: 'carp', Суслик: 'gopher', Филин: 'owl', Тюлень: 'seal',
-  Чиж: 'siskin', Уж: 'snake', Журавль: 'crane', Тритон: 'newt', Бурундук: 'chipmunk', Ежов: 'hedgehog', Ёж: 'hedgehog',
+  Чиж: 'siskin', Уж: 'snake', Журавль: 'crane', Тритон: 'newt', Бурундук: 'chipmunk', Колючкин: 'hedgehog', Ёж: 'hedgehog',
   Тетерев: 'grouse', Лось: 'moose', Бобров: 'beaver', Бобр: 'beaver',
 };
 // Имени нет в таблице — это ловит тест, а игра не падает.
