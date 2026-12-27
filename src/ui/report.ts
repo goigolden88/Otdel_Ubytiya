@@ -7,7 +7,8 @@ import { button, el } from './dom.ts';
 import { oddities } from './oddities.ts';
 import { chief, count, place, signed } from './words.ts';
 
-export function reportScreen(g: Game, onAgain: () => void, onTitle: () => void): HTMLElement {
+// watched — в каких кварталах за меня ходил советчик: победа по советам так и называется.
+export function reportScreen(g: Game, onAgain: () => void, onTitle: () => void, watched: readonly number[] = []): HTMLElement {
   const { order, winner } = g.result!;
   const accounts = g.districts.slice(0, g.players).map((_, seat) => account(g, seat));
   const path = pathOf(accounts[winner]!), way = ARTICLES[path];
@@ -38,14 +39,20 @@ export function reportScreen(g: Game, onAgain: () => void, onTitle: () => void):
 
   return el('section', 'screen',
     el('h1', 'heading', 'Годовой отчёт'),
-    el('p', 'stamp', winner === ME ? 'Лучший отдел года — ваш' : `Лучший отдел года — ${chief(winner, g)}`),
-    how, mine, ...equal,
+    el('p', 'stamp', winner === ME ? `Лучший отдел года — ваш${watched.length ? ', по советам' : ''}` : `Лучший отдел года — ${chief(winner, g)}`),
+    how, mine, ...(watched.length ? [watchedLine(watched.length, g.rules.quarters)] : []), ...equal,
     rows,
     el('h2', '', 'Протокол нелепых дел'), odd,
     el('p', 'small', 'Все убывшие доехали, с чемоданами и суточными. Отдел — на прежнем месте.'),
     el('div', 'actions',
       button('again', 'Ещё партия', 'main', onAgain),
       button('toTitle', 'На титул', 'plain', onTitle)));
+}
+
+function watchedLine(n: number, all: number): HTMLElement {
+  const node = el('p', 'small', n >= all ? 'За вас всю партию ходил советчик: вы смотрели.' : `Кварталов, где за вас ходил советчик, — ${n} из ${all}.`);
+  node.id = 'watchedLine';
+  return node;
 }
 
 // Из чего сложился счёт: статьи у всех одни и в одном порядке — столбцы сравнимы.

@@ -47,7 +47,7 @@ export interface Board {
   advise(id: string | null): void;          // чего коснуться, по совету: стрелка у цели
   // Показать, что случилось: turn — кто сходил (null — начался квартал), done — всё доехало.
   // Движения нет — сразу done.
-  play(steps: readonly Step[], was: Game, turn: (actor: number | null) => void, done: (moved: boolean) => void): void;
+  play(steps: readonly Step[], was: Game, turn: (actor: number | null) => void, done: (moved: boolean) => void, haste?: number): void;
   busy(): boolean;
   finish(): void;                           // доиграть сразу
 }
@@ -484,7 +484,7 @@ export function board(does: BoardDoes): Board {
     node, draw, advise,
     busy: () => motion !== null,
     finish: () => motion?.finish(),
-    play(steps, was, turn, done) {
+    play(steps, was, turn, done, haste = 1) {
       const l = plan!, points = new Map(state!.g.districts.map((d, seat) => [seat, d.points - was.districts[seat]!.points]));
       if (calm() || !steps.length && ![...points.values()].some(Boolean)) return done(false);
       // Карта квартала и счёт меняются тогда, когда до них дойдёт рассказ.
@@ -499,7 +499,7 @@ export function board(does: BoardDoes): Board {
         turn(actor);
       };
       motion = play({
-        says,
+        says, haste,
         fx, live, steps, points, marks, before, pieces, stood, pawns: runners, wide: l.wide, table: now,
         yards: land!.yards, road: (a, b) => land!.lanes.get(roadKey(a, b)) ?? null, rails: land!.rails,
         gate: { x: l.margin, y: l.height * 0.45 }, kind: (c) => beastOf(now, c),

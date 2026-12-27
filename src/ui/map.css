@@ -202,7 +202,13 @@ button.advised, .choice.advised { outline: 3px solid var(--m-advice); outline-of
 .advice-foot button, .advice-on { flex: 1; min-height: 2.75rem; padding: 0.25rem 0.5rem; font-size: 0.9375rem; }
 /* Окно прокручено к кнопке из совета — сам совет остаётся сверху. */
 #windowTitle { position: relative; z-index: 2; } /* тень липкого совета не срезает буквы заголовка */
-@media (min-height: 37.5rem) { #windowAdvice { position: sticky; top: 0; z-index: 1; background: var(--sheet); box-shadow: 0 -1rem var(--sheet); } }
+/* Окно сразу листается к кнопке из совета — совет остаётся на виду. */
+#windowAdvice { position: sticky; top: 0; z-index: 1; background: var(--sheet); box-shadow: 0 -1rem var(--sheet); }
+@media (max-height: 37.49rem) { /* телефон боком: совет — сплошной строкой, иначе он займёт пол-окна */
+  #windowAdvice { display: block; padding: 0.25rem 0.375rem; font-size: 0.875rem; line-height: 1.2; }
+  #windowAdvice p { display: inline; }
+  #windowAdvice .advice-what::after { content: ". "; }
+}
 .advice-line { flex: none; width: 100%; min-height: 2.75rem; padding: 0.125rem 0.625rem; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: var(--sheet); font-size: 0.9375rem; line-height: 1.15; text-align: left; }
 .tabs .advised { outline-offset: -3px; }
 
@@ -220,7 +226,7 @@ button.advised, .choice.advised { outline: 3px solid var(--m-advice); outline-of
   bottom: 0;
   left: 0;
   display: grid;
-  grid-template: "hud" auto "map" minmax(0, 1fr) "panel" var(--panel, 10.5rem) "bar" auto / minmax(0, 1fr);
+  grid-template: "hud" auto "map" minmax(0, 1fr) "panel" var(--panel, 10.5rem) "bar" auto "watch" auto / minmax(0, 1fr);
   padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   background: var(--sheet);
 }
@@ -255,6 +261,15 @@ button.advised, .choice.advised { outline: 3px solid var(--m-advice); outline-of
 .field .turn-line { flex: 1; font-size: 0.9375rem; line-height: 1.1; }
 .field .turn-line.long { font-size: 0.8125rem; }
 .field > .bar .bar-buttons { flex: none; }
+/* Наблюдение: полоса — ниже всего и поверх окна; само окно её не накрывает. */
+.watch-bar { grid-area: watch; position: relative; z-index: 3; display: grid; grid-template-columns: 1fr 1fr 1.15fr 1fr; gap: 0.375rem; padding: 0.375rem 0.5rem; border-top: 2px solid var(--m-advice); background: var(--sheet); }
+.watch-bar[hidden] { display: none; }
+.watch-bar button { min-width: 0; min-height: 3rem; padding: 0.125rem; font-size: 1rem; line-height: 1.1; }
+.watch-bar .main { font-weight: 700; }
+.field.watching > .bar { padding-top: 0.25rem; padding-bottom: 0.25rem; }
+.field.watching .turn-row { height: auto; min-height: 1.75rem; }
+.watching > .shade { position: absolute; top: 0; right: 0; bottom: 0; left: 0; grid-area: 1 / 1 / watch-start / -1; padding: 0.5rem; }
+.watching .sheet .bar[inert] button:not(.advised) { opacity: 0.45; }
 .field > .bar button, .asked .bar-buttons button { min-height: 2.75rem; font-size: 1rem; line-height: 1.1; padding: 0.25rem 0.625rem; }
 
 .tabs { flex: none; display: flex; gap: 0.25rem; padding: 0.25rem 0.375rem 0; overflow-x: auto; border-bottom: 2px solid var(--m-ink); background: var(--paper); }
@@ -307,11 +322,17 @@ button.advised, .choice.advised { outline: 3px solid var(--m-advice); outline-of
   .field .turn-line { font-size: 0.875rem; }
   .field .turn-line.long { font-size: 0.75rem; }
   .field > .bar button { padding: 0.25rem 0.375rem; font-size: 0.875rem; }
+  .watch-bar button { font-size: 0.8125rem; }
   .acts-row { gap: 0.1875rem; }
   .act { font-size: 0.75rem; min-width: 3.75rem; padding-left: 0; padding-right: 0; }
 }
 @media (max-height: 43rem) {
   .field { --panel: 9rem; }
+  .field.watching { --panel: 8.25rem; }     /* полоса наблюдения — за счёт листа, а не карты */
+  .watch-bar { padding: 0.25rem 0.375rem; }
+  .watch-bar button { min-height: 2.75rem; }
+  .field.watching > .bar { padding-top: 0; padding-bottom: 0; }
+  .field.watching .turn-row { min-height: 1.5rem; }
   .panel-body { padding: 0.25rem 0.5rem; gap: 0.25rem; }
   .act { min-height: 2.75rem; gap: 0; }
   .acts-row { order: -1; } /* лист низкий: сперва — что можно сделать */
@@ -322,8 +343,9 @@ button.advised, .choice.advised { outline: 3px solid var(--m-advice); outline-of
 }
 /* Телефон боком и низкое окно: карта слева, лист справа. */
 @media (min-width: 33rem) and (max-width: 55.99rem) and (min-aspect-ratio: 11/10) {
-  .field { grid-template: "map hud" auto "map panel" minmax(0, 1fr) "map bar" auto / minmax(22.5rem, 1fr) minmax(17rem, 24rem); }
+  .field { grid-template: "map hud" auto "map panel" minmax(0, 1fr) "map bar" auto "map watch" auto / minmax(22.5rem, 1fr) minmax(17rem, 24rem); }
   .map-box { border: 0; border-right: 2px solid var(--m-ink); }
+  .watching > .shade { grid-area: 1 / map-start / -1 / map-end; box-shadow: 0 0 0 100vmax var(--shade); }
 }
 /* Лист совсем узкий: названию события нужнее место, чем картинке. */
 @media (min-width: 33rem) and (max-width: 44.99rem) and (min-aspect-ratio: 11/10) {
@@ -332,6 +354,7 @@ button.advised, .choice.advised { outline: 3px solid var(--m-advice); outline-of
   .hud .quarter-card { padding: 0 0.25rem; }
   .card-words .long { font-size: 0.75rem; line-height: 1.05; }
   .field .turn-row { height: auto; flex-wrap: wrap; gap: 0.25rem 0.5rem; }
+  .watch-bar { grid-template-columns: 1fr 1fr; gap: 0.25rem; } /* в четыре столбца слова не встают */
   .acts-row { flex-wrap: wrap; }
   .act { font-size: 0.75rem; min-width: 3.75rem; }
   .field .turn-line.long { flex: 1 0 100%; } /* длинные слова — строкой над кнопками */
@@ -352,8 +375,9 @@ button.advised, .choice.advised { outline: 3px solid var(--m-advice); outline-of
   .came .beast-picture { width: 1.75rem; height: 1.75rem; }
 }
 @media (min-width: 56rem) and (min-aspect-ratio: 11/10) {
-  .field { grid-template: "map hud" auto "map panel" minmax(15rem, auto) "map journal" minmax(0, 1fr) "map bar" auto / minmax(0, 1fr) clamp(22rem, 25vw, 28rem); }
+  .field { grid-template: "map hud" auto "map panel" minmax(15rem, auto) "map journal" minmax(0, 1fr) "map bar" auto "map watch" auto / minmax(0, 1fr) clamp(22rem, 25vw, 28rem); }
   .map-box { border: 0; border-right: 2px solid var(--m-ink); }
+  .watching > .shade { grid-area: 1 / map-start / -1 / map-end; box-shadow: 0 0 0 100vmax var(--shade); }
   .hud { padding: 0.5rem; }
   .hud { flex-wrap: wrap; gap: 0.375rem; border-bottom: 1px solid var(--line); }
   .hud .round { flex: 1; width: auto; border: 1px solid var(--line); }

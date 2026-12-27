@@ -2,7 +2,6 @@
 // нажать. Ровно то, чем пользуется src/ui/; время стоит — ходов сами собой здесь нет.
 
 type Handler = (e: object) => void;
-const EVENT = { stopPropagation() {}, preventDefault() {} };
 
 class Fake {
   tag: string;
@@ -14,6 +13,7 @@ class Fake {
   id = '';
   title = '';
   disabled = false;
+  hidden = false;
   offsetHeight = 0;
   clientWidth = 360;
   clientHeight = 480;
@@ -48,16 +48,29 @@ class Fake {
   }
   removeAttribute(name: string): void { delete this.attributes[name]; }
   addEventListener(_: string, handler: Handler): void { this.handlers.push(handler); }
-  contains(): boolean { return false; }
+  contains(node: Fake | null): boolean {
+    for (let at = node; at; at = at.parentNode) if (at === this) return true;
+    return false;
+  }
   focus(): void {}
   // Экран слушает раньше своих кнопок — как в браузере.
   click(): void {
-    if (root && this !== root) for (const handler of root.handlers) handler(EVENT);
-    for (const handler of this.handlers) handler(EVENT);
+    let stopped = false;
+    const event = { target: this, stopPropagation() { stopped = true; }, preventDefault() {} };
+    if (root && this !== root) for (const handler of root.handlers) handler(event);
+    if (!stopped) for (const handler of this.handlers) handler(event);
   }
   // Размеров здесь нет: карта встаёт как на телефоне, подписи никто не сжимает.
   querySelectorAll(): Fake[] { return []; }
-  querySelector(): Fake | null { return null; }
+  // Умеет только класс: больше полю на бумаге не нужно.
+  querySelector(selector: string): Fake | null {
+    if (!/^\.[\w-]+$/.test(selector)) return null;
+    for (const child of this.children) {
+      const found = child.className.split(' ').includes(selector.slice(1)) ? child : child.querySelector(selector);
+      if (found) return found;
+    }
+    return null;
+  }
   getBoundingClientRect() { return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }; }
 
 
@@ -80,8 +93,13 @@ class Fake {
 let root: Fake | null = null;
 const watching: (() => void)[] = [];         // карта ждёт, когда встанет на страницу
 
+const onDocument = new Map<string, Set<() => void>>();
+
 export function installDom(): void {
   const document = {
+    hidden: false,
+    addEventListener: (kind: string, run: () => void) => { onDocument.set(kind, (onDocument.get(kind) ?? new Set()).add(run)); },
+    removeEventListener: (kind: string, run: () => void) => { onDocument.get(kind)?.delete(run); },
     createElement: (tag: string) => new Fake(tag),
     createElementNS: (_: string, tag: string) => new Fake(tag),
     getElementById: (id: string) => root?.find(id) ?? null,
@@ -100,6 +118,39 @@ export function installDom(): void {
   Object.assign(globalThis, { document, window, ResizeObserver });
 }
 
+// Страницу скрыли или вернулись на неё.
+export function hide(hidden: boolean): void {
+  (document as unknown as { hidden: boolean }).hidden = hidden;
+  for (const run of onDocument.get('visibilitychange') ?? []) run();
+}
+
+// Часы, которые идут по слову теста: и setTimeout, и Date.now.
+export function installClock(): { pass(ms: number): void; stop(): void } {
+  let now = 1_000_000, last = 0;
+  const timers = new Map<number, { at: number; run: () => void }>(), real = Date.now, page = window as unknown as Record<string, unknown>;
+  const was = { setTimeout: page.setTimeout, clearTimeout: page.clearTimeout };
+  Date.now = () => now;
+  page.setTimeout = (run: () => void, ms = 0) => { timers.set(++last, { at: now + ms, run }); return last; };
+  page.clearTimeout = (id: number) => { timers.delete(id); };
+  return {
+    pass(ms) {
+      const till = now + ms;
+      for (;;) {
+        const due = [...timers].filter(([, { at }]) => at <= till).sort(([a, x], [b, y]) => x.at - y.at || a - b)[0];
+        if (!due) break;
+        timers.delete(due[0]);
+        now = Math.max(now, due[1].at);
+        due[1].run();
+      }
+      now = till;
+    },
+    stop() {
+      Date.now = real;
+      Object.assign(page, was);
+    },
+  };
+}
+
 // Экран на странице: дальше его ищет document.getElementById.
 export function show(screen: HTMLElement) {
   root = screen as unknown as Fake;
@@ -109,7 +160,12 @@ export function show(screen: HTMLElement) {
     html: () => root!.html(),
     has: (id: string) => find(id) !== null,
     text: (id: string) => find(id)?.textContent ?? '',
-    can: (id: string) => { const node = find(id); return node !== null && !node.disabled; },
+    // Человеку: стоит на экране, не под окном и не выключено.
+    can: (id: string) => {
+      const node = find(id);
+      for (let at = node; at; at = at.parentNode) if (at.hidden || 'inert' in at.attributes) return false;
+      return node !== null && !node.disabled;
+    },
     press: (id: string) => {
       const node = find(id);
       if (!node) throw new Error(`Нет кнопки ${id}`);

@@ -23,9 +23,12 @@ export interface CheckDoes {
   title(): void;
 }
 
+export type Paperwork = Extract<Move, { kind: 'folder' | 'door' | 'complaint' }>;
+
 export interface CheckWindow {
   folder(): void;
   complaint(seat?: number): void;          // seat — на кого: участок выбрали на карте
+  make(move: Paperwork): void;              // сразу, без окна выбора: что за ход, уже показано
   resume(): void;                           // партия ждёт моего ответа о печати
 }
 
@@ -74,9 +77,9 @@ export function checkWindow(screen: HTMLElement, party: Party, sheet: Sheet, doe
 
   // ── Приписать ──
 
-  function write(move: Move, words: string): void {
+  function write(move: Exclude<Paperwork, { kind: 'complaint' }>): void {
     does.become(act(party.game, move));
-    close(0, words);
+    close(0, move.kind === 'folder' ? 'Папка — в отчёте. ' : move.folder ? 'Дверь закрыта, папка — в сейфе. ' : 'Дверь закрыта, за ней пусто. ');
   }
 
   function folder(): void {
@@ -87,14 +90,14 @@ export function checkWindow(screen: HTMLElement, party: Party, sheet: Sheet, doe
     const open = el('li', 'offer',
       el('h3', '', 'В отчёт'), el('p', '', 'Даром, но на виду у всех.'),
       el('p', 'record', report.record), el('p', '', report.odds), el('p', '', report.loss),
-      choice('toReport', 'В отчёт', report.why, '', () => write({ kind: 'folder' }, 'Папка — в отчёте. ')));
+      choice('toReport', 'В отчёт', report.why, '', () => write({ kind: 'folder' })));
     const door = el('li', 'offer',
       el('h3', '', 'Закрыть дверь'), el('p', '', `Действий — ${specialCost(g, 'door')}, осталось — ${actions}.`),
       ...DOOR_RULES.map((rule) => el('p', 'rule', rule)),
       el('p', 'record', safe.record), el('p', '', safe.loss),
-      choice('toSafe', 'Папка в сейф', safe.why, '', () => write({ kind: 'door', folder: true }, 'Дверь закрыта, папка — в сейфе. ')),
+      choice('toSafe', 'Папка в сейф', safe.why, '', () => write({ kind: 'door', folder: true })),
       el('p', '', `Баллов дверь впустую не даёт. ${empty.loss}`),
-      choice('toNothing', 'Ничего — пусть гадают', empty.why, '', () => write({ kind: 'door', folder: false }, 'Дверь закрыта, за ней пусто. ')));
+      choice('toNothing', 'Ничего — пусть гадают', empty.why, '', () => write({ kind: 'door', folder: false })));
     const offers = el('ul', 'offers', open, door);
     offers.id = 'folderOffers';
     sheet.show('folder', 'Приписать', () => close(null), terms, offers,
@@ -200,6 +203,11 @@ export function checkWindow(screen: HTMLElement, party: Party, sheet: Sheet, doe
 
   return {
     folder, complaint,
+    make(move) {
+      if (move.kind !== 'complaint') return write(move);
+      sheet.hold();
+      complain(move.target, move.safe);
+    },
     resume() {
       if (mySafeAsk(party.game)) safeSeal();
       else if (myAuditAsk(party.game)) defend();

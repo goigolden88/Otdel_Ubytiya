@@ -1,0 +1,366 @@
+// Наблюдение (У-19): за человека ходит советчик. Проверяется кнопками и часами, как смотрел
+// бы человек: партия кончается тем же, чем ходы по совету подряд; забрать ход можно на любом
+// вопросе; пауза, скрытая страница, перезагрузка и двойное нажатие лишнего хода не делают.
+import assert from 'node:assert/strict';
+import { afterEach, beforeEach, test } from 'node:test';
+import { adviceMemory, type AdviceMemory } from '../src/advice.ts';
+import type { Players } from '../src/data/tables.ts';
+import {
+  answerNeighbour, cardWaits, createParty, isMyTurn, ME, myAuditAsk, myConsentAsk, myRiskAsk, mySafeAsk, mySealAsk, playOn, playToMe, restoreParty,
+  waitsForMe, type Party,
+} from '../src/party.ts';
+import { advise } from '../src/rules/advice.ts';
+import { act } from '../src/rules/game.ts';
+import type { Game, Move } from '../src/rules/types.ts';
+import { adviceText } from '../src/ui/advice-words.ts';
+import { gameScreen, newView, type View } from '../src/ui/game.ts';
+import { reportScreen } from '../src/ui/report.ts';
+import { PACES, STEP_GUARD_MS } from '../src/ui/watch.ts';
+import { hide, installClock, installDom, show } from './dom.ts';
+
+installDom();
+let clock: ReturnType<typeof installClock>;
+beforeEach(() => { clock = installClock(); });
+afterEach(() => { clock.stop(); hide(false); });
+
+const TABLE_SIZES: readonly Players[] = [2, 3, 4, 5, 6];
+const LONG = PACES[0].most + 1;
+const MINUTE = 60_000;
+
+function memoryStorage(): Map<string, string> {
+  const kept = new Map<string, string>();
+  Object.assign(globalThis, { localStorage: { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => { kept.set(k, v); }, removeItem: (k: string) => { kept.delete(k); } } });
+  return kept;
+}
+
+// Ход по совету, сделанный прямо в правилах, без экрана.
+const moveOf = (g: Game): Move => advise(g, new Set())!.move;
+function follow(g: Game, styles: Party['styles']): Game {
+  if (!waitsForMe(g)) return playToMe(g, styles);
+  const move = moveOf(g);
+  return move.kind === 'consent' ? answerNeighbour({ game: g, styles }, move.answer as 'accept' | 'fee' | 'refuse') : act(g, move);
+}
+function toEnd({ game, styles }: Party): Game {
+  let g = game;
+  while (g.ask) g = follow(g, styles);
+  return g;
+}
+
+interface Watched { party: Party; memory: AdviceMemory; saves: () => number; view: View; page: ReturnType<typeof show> }
+function open(party: Party, view: Partial<View> = {}, memory = adviceMemory()): Watched {
+  let saves = 0;
+  const does = { moved() { saves++; }, title() {}, protocol() {}, rules() {}, report() {}, ask() {}, answered() {} };
+  const own = { ...newView(), paused: false, ...view };
+  return { party, memory, view: own, saves: () => saves, page: show(gameScreen(party, does, null, own, memory)) };
+}
+const watching = (players: Players, seed: number): Party => ({ ...createParty(players, seed), watch: true });
+
+test('партия сама доходит до отчёта, и она — та же, что ходы по совету подряд; всё сделанное было показано', () => {
+  for (const players of TABLE_SIZES) {
+    for (const seed of [1, 2, 3]) {
+      memoryStorage();
+      const party = watching(players, seed), expected = toEnd(party);
+      const { page, memory } = open(party);
+      memory.hurry(seed % PACES.length);
+      let steps = 0;
+      while (!party.game.result) {
+        const g = party.game;
+        if (waitsForMe(g) && !cardWaits(party) || myRiskAsk(g)) {
+          if (isMyTurn(g) && !page.has('window')) assert.ok(page.text('advice').includes(adviceText(g, advise(g, memory.tried())!).what), 'на листе — не тот ход');
+          else if (!isMyTurn(g)) assert.ok(page.text('windowAdvice').includes(adviceText(g, advise(g, memory.tried())!).what), 'в окне — не тот ответ');
+        }
+        clock.pass(200);
+        assert.ok(++steps < 100_000, `партия стоит: ${JSON.stringify(g.ask)}`);
+      }
+      assert.deepEqual(party.game, expected, `за столом ${players}, зерно ${seed}`);
+      assert.deepEqual([...party.watched!], Array.from({ length: expected.quarter }, (_, i) => i + 1));
+      assert.equal(memory.tried().size, 0, 'сделанное советчиком игрок ещё не пробовал');
+      assert.ok(page.can('report') && !page.can('watchPause'), 'год закончен: дальше — отчёт, полосы нет');
+      const end = page.html();
+      clock.pass(MINUTE);
+      assert.equal(page.html(), end);
+    }
+  }
+});
+
+// ── «Играть самому» на каждом вопросе ──
+
+const asks: Readonly<Record<string, { at(p: Party): boolean; other: string; after(was: Game, now: Game): boolean }>> = {
+  'ход': { at: ({ game: g }) => isMyTurn(g) && moveOf(g).kind === 'sign', other: 'endTurn', after: (was, now) => was === now },
+  'конец хода': { at: ({ game: g }) => isMyTurn(g) && moveOf(g).kind === 'end' && !g.turn!.actions, other: 'endTurn', after: (_, now) => !isMyTurn(now) },
+  'риск': { at: ({ game: g }) => myRiskAsk(g), other: 'refuseRisk', after: (was, now) => now.districts[ME]!.points === was.districts[ME]!.points && !myRiskAsk(now) },
+  'печать после броска': { at: ({ game: g }) => mySealAsk(g) !== null, other: 'skipSeal', after: (was, now) => now.districts[ME]!.seals === was.districts[ME]!.seals && !mySealAsk(now) },
+  'печать на сейф': { at: ({ game: g }) => mySafeAsk(g) !== null, other: 'skipSeal', after: (_, now) => !mySafeAsk(now) },
+  'проверка': { at: ({ game: g }) => myAuditAsk(g) !== null, other: 'takeAudit', after: (was, now) => now.districts[ME]!.folders < was.districts[ME]!.folders },
+  'просьба соседа': { at: ({ game: g }) => myConsentAsk(g) !== null, other: 'refuseIt', after: (was, now) => now.districts[ME]!.residents.length === was.districts[ME]!.residents.length && !myConsentAsk(now) },
+  'карта квартала': { at: (p) => cardWaits(p) && !myRiskAsk(p.game) && !myAuditAsk(p.game), other: 'closeCard', after: (was, now) => was === now },
+};
+// Советчик жалуется на сейф редко, поэтому ищем и среди других ходов.
+function spots(): Map<string, Party> {
+  const found = new Map<string, Party>();
+  for (let seed = 1; found.size < Object.keys(asks).length; seed++) {
+    assert.ok(seed < 3000, `не нашлось: ${Object.keys(asks).filter((one) => !found.has(one))}`);
+    const { game, styles } = createParty(TABLE_SIZES[seed % 5]!, seed);
+    for (let g = game, read = 0; g.ask;) {
+      const p: Party = { game: g, styles, read };
+      for (const [name, { at }] of Object.entries(asks)) if (!found.has(name) && at(p)) found.set(name, p);
+      if (cardWaits(p)) read = g.quarter;
+      const target = isMyTurn(g) && !found.has('печать на сейф') && g.turn!.actions === 3
+        ? g.districts.findIndex((d, seat) => seat !== ME && d.doors > 0 && canComplain(g, seat)) : -1;
+      g = target > 0 ? act(g, { kind: 'complaint', target, safe: true }) : follow(g, styles);
+    }
+  }
+  return found;
+}
+function canComplain(g: Game, target: number): boolean {
+  try {
+    return act(g, { kind: 'complaint', target, safe: true }) !== g;
+  } catch {
+    return false;
+  }
+}
+
+test('«Играть самому» — на любом вопросе: он остаётся мой, и ответить можно не по совету', () => {
+  memoryStorage();
+  for (const [name, found] of spots()) {
+    const { other, after } = asks[name]!;
+    for (const paused of [false, true]) {
+      const party: Party = { ...structuredClone(found), watch: true }, was = party.game, { page } = open(party, { paused });
+      clock.pass(STEP_GUARD_MS);
+      if (name !== 'ход' && name !== 'конец хода' && name !== 'карта квартала') {
+        assert.ok(!page.can(other), `${name}: пока смотрят, кнопки ответа чужие`);
+        page.press(other);
+        assert.equal(party.game, was, `${name}: ответил человек, хотя смотрел`);
+      }
+      page.press('watchSelf');
+      assert.ok(!page.can('watchPause') && !party.watch, name);
+      clock.pass(MINUTE);
+      assert.equal(party.game, was, `${name}: ход забрали, а он сделан`);
+      assert.ok(page.can(other), `${name}: ответить нечем`);
+      page.press(other);
+      assert.ok(after(was, party.game), `${name}: ответ человека не сработал`);
+      assert.equal(party.watched, undefined, `${name}: советчик ничего не решал`);
+    }
+  }
+});
+
+test('после «Играть самому» «Закончить ход» полсекунды не слушает: палец ещё там же', () => {
+  memoryStorage();
+  const party: Party = { ...structuredClone(spots().get('конец хода')!), watch: true }, was = party.game, { page } = open(party);
+  clock.pass(100);
+  page.press('watchSelf');
+  page.press('endTurn');
+  assert.equal(party.game, was);
+});
+
+// ── Кнопки и часы ──
+
+// Поле на моём ходу; карту квартала уже закрыли.
+function atMyTurn(seed = 1): Party {
+  const { game, styles } = createParty(4, seed);
+  let g = game;
+  while (!isMyTurn(g)) g = follow(g, styles);
+  return { game: g, styles, read: g.quarter, watch: true };
+}
+
+test('ход — не раньше, чем фраза прочитана; чем выше скорость, тем раньше; скорость помнится', () => {
+  const kept = memoryStorage(), waits: number[] = [];
+  PACES.forEach((_, pace) => {
+    const party = atMyTurn(), was = party.game, { page, memory } = open(party);
+    while (memory.pace() !== pace) page.press('watchPace');
+    const letters = page.text('advice').length;
+    let ms = 0;
+    while (party.game === was) {
+      clock.pass(100);
+      ms += 100;
+    }
+    waits.push(ms);
+    if (!pace) assert.ok(ms >= Math.min(PACES[0].most, letters * 40), `${letters} знаков за ${ms} мс`);
+  });
+  assert.ok(waits[0]! > waits[1]! && waits[1]! > waits[2]!, String(waits));
+  assert.equal(adviceMemory().pace(), 2);
+  kept.set('ou_advice', JSON.stringify({ on: true, tried: ['sign'] }));
+  assert.deepEqual([adviceMemory().pace(), adviceMemory().on()], [0, true], 'память прошлой сборки');
+  kept.set('ou_advice', JSON.stringify({ on: true, tried: [], pace: 9 }));
+  assert.equal(adviceMemory().pace(), 0);
+});
+
+test('пауза стоит сколько угодно, «Дальше» продолжает', () => {
+  memoryStorage();
+  const party = atMyTurn(), was = party.game, { page } = open(party);
+  page.press('watchPause');
+  assert.match(page.text('watchPause') + page.text('turnLine'), /^Дальше.*Пауза/);
+  clock.pass(10 * MINUTE);
+  assert.equal(party.game, was);
+  page.press('watchPause');
+  assert.equal(page.text('watchPause'), 'Пауза');
+  clock.pass(LONG);
+  assert.notEqual(party.game, was);
+});
+
+test('«Один ход» — ровно один шаг и пауза; второе нажатие подряд не считается', () => {
+  memoryStorage();
+  for (const paused of [true, false]) {
+    const party = atMyTurn(), was = party.game, { page, view } = open(party, { paused });
+    clock.pass(STEP_GUARD_MS);
+    page.press('watchStep');
+    page.press('watchStep');
+    const now = party.game;
+    assert.deepEqual(now, act(was, moveOf(was)));
+    assert.ok(view.paused);
+    clock.pass(MINUTE);
+    assert.equal(party.game, now, 'после одного хода — пауза');
+    // Итог броска закрывают отдельным шагом.
+    if (page.has('window')) page.press('watchStep');
+    clock.pass(STEP_GUARD_MS);
+    page.press('watchStep');
+    assert.notEqual(party.game, now, 'следующее нажатие — следующий ход');
+  }
+});
+
+test('«Играть самому» и пауза в тот же миг, что и ход: ход сделан один раз', () => {
+  memoryStorage();
+  for (const button of ['watchSelf', 'watchPause']) {
+    const party = atMyTurn(), was = party.game, { page } = open(party);
+    while (party.game === was) clock.pass(10);
+    page.press(button);
+    clock.pass(MINUTE);
+    assert.deepEqual(party.game, act(was, moveOf(was)), button);
+  }
+});
+
+test('страницу скрыли — стоит, вернулись — время на чтение заново', () => {
+  memoryStorage();
+  const party = atMyTurn(), was = party.game, { page } = open(party);
+  clock.pass(1000);
+  hide(true);
+  clock.pass(10 * MINUTE);
+  assert.equal(party.game, was);
+  hide(false);
+  clock.pass(1000);
+  assert.equal(party.game, was);
+  clock.pass(LONG);
+  assert.notEqual(party.game, was);
+  const now = party.game;
+  page.press('watchPause');
+  hide(true);
+  hide(false);
+  clock.pass(MINUTE);
+  assert.equal(party.game, now, 'пауза пережила скрытую страницу');
+});
+
+test('с поля ушли — часы не идут; вернулись — та же пауза или тот же ход', () => {
+  memoryStorage();
+  const party = atMyTurn(), was = party.game, first = open(party);
+  first.view.left!();
+  clock.pass(MINUTE);
+  hide(true);
+  hide(false);
+  clock.pass(MINUTE);
+  assert.equal(party.game, was);
+  open(party, first.view);
+  clock.pass(LONG);
+  assert.notEqual(party.game, was);
+});
+
+test('перезагрузка посреди показа: тот же совет, на паузе, ход не потерян и не сделан дважды', () => {
+  memoryStorage();
+  const party = atMyTurn(), first = open(party), said = first.page.text('advice');
+  clock.pass(700);
+  first.view.left!();
+  const again = restoreParty(JSON.parse(JSON.stringify(party)))!;
+  assert.deepEqual(again, party);
+  const { page } = open(again, { paused: newView().paused });
+  assert.equal(page.text('advice'), said);
+  assert.equal(page.text('watchPause'), 'Дальше');
+  clock.pass(MINUTE);
+  assert.deepEqual(again.game, party.game);
+  page.press('watchPause');
+  clock.pass(LONG);
+  assert.deepEqual(again.game, act(party.game, moveOf(party.game)));
+});
+
+test('ход соседа: наблюдение ведёт и его, на паузе он ждёт, а забрали — соседи ходят сами', () => {
+  memoryStorage();
+  const start = atMyTurn(), rival = act(start.game, { kind: 'end' });
+  assert.ok(!waitsForMe(rival));
+  const make = (): Party => ({ ...start, game: rival });
+  const [stood, went, own] = [make(), make(), make()];
+  open(stood, { paused: true });
+  clock.pass(MINUTE);
+  assert.equal(stood.game, rival);
+  const w = open(went);
+  clock.pass(STEP_GUARD_MS);
+  w.page.press('watchStep');
+  assert.deepEqual(went.game, playOn(rival, start.styles));
+  const { page } = open(own, { paused: true });
+  page.press('watchSelf');
+  clock.pass(MINUTE);
+  assert.ok(waitsForMe(own.game) || cardWaits(own), 'соседи встали');
+});
+
+test('касание карты в наблюдении — посмотреть: ходов и жетонов нет, часы стоят, «Дальше» возвращает к совету', () => {
+  memoryStorage();
+  const party = atMyTurn(), was = party.game, { page, view } = open(party), id = party.game.districts[ME]!.open[0]!.id;
+  page.press(`piece-${id}`);
+  page.press(`piece-${id}`);
+  page.press('place-d1');
+  assert.equal(party.game, was);
+  assert.ok(view.paused);
+  for (const button of [`sign-${id}`, `go-sign-${id}`, 'endTurn', 'complaint', 'go-complaint', 'next']) assert.ok(!page.has(button), button);
+  clock.pass(STEP_GUARD_MS);
+  page.press('watchStep');
+  assert.equal(party.game, was, 'сперва показан ход, потом он сделан');
+  assert.ok(page.has('advice'));
+  clock.pass(STEP_GUARD_MS);
+  page.press('watchStep');
+  assert.notEqual(party.game, was);
+});
+
+test('посреди партии: «Смотреть» — и без советчика, и с ним; его выбор от этого не меняется', () => {
+  for (const on of [true, false]) {
+    memoryStorage();
+    const memory = adviceMemory(), { watch: _, ...party } = atMyTurn(), was = party.game;
+    memory.choose(on);
+    const { page, saves } = open(party, { paused: true }, memory);
+    assert.ok(!page.can('watchPause'));
+    page.press('watchOn');
+    assert.ok(saves() > 0 && (party as Party).watch, 'о наблюдении записано');
+    assert.ok(page.can('watchPause') && page.has('advice'));
+    for (const id of ['adviserOff', 'untried', 'adviceMore', 'endTurn']) assert.ok(!page.has(id), `${id} в наблюдении ни к чему`);
+    clock.pass(LONG);
+    assert.notEqual(party.game, was);
+    page.press('watchSelf');
+    assert.equal(memory.on(), on);
+    assert.equal(page.has('adviceLine') || page.has('adviserOff'), on, 'советчик остался, каким был');
+  }
+});
+
+test('запись без наблюдения открывается как была; негодные поля не мешают', () => {
+  const plain = createParty(4, 5), record = (extra: object) => restoreParty(JSON.parse(JSON.stringify({ ...plain, ...extra })));
+  assert.deepEqual(record({}), plain);
+  assert.deepEqual(record({ watch: true, watched: [1, 2] }), { ...plain, watch: true, watched: [1, 2] });
+  assert.deepEqual(record({ watch: 'да', watched: 'все' }), plain);
+  assert.deepEqual(record({ watch: false, watched: [1, 'x'] }), plain);
+});
+
+test('без памяти о советчике смотреть некому: поле обычное', () => {
+  const party = atMyTurn(), was = party.game;
+  const page = show(gameScreen(party, { moved() {}, title() {}, protocol() {}, rules() {}, report() {}, ask() {}, answered() {} }));
+  assert.ok(page.can('endTurn') && !page.can('watchPause'));
+  clock.pass(MINUTE);
+  assert.equal(party.game, was);
+});
+
+test('отчёт честный: победа по советам так и названа, своя — без оговорок', () => {
+  let g: Game;
+  for (let seed = 1; ; seed++) {
+    g = toEnd(createParty(3, seed));
+    if (g.result!.winner === ME) break;
+  }
+  const said = (watched?: number[]) => show(reportScreen(g, () => {}, () => {}, watched)).html();
+  assert.match(said(), /Лучший отдел года — ваш</);
+  assert.doesNotMatch(said(), /совет/);
+  assert.match(said([2, 3]), new RegExp(`Лучший отдел года — ваш, по советам<.*ходил советчик, — 2 из ${g.rules.quarters}`, 's'));
+  assert.match(said(Array.from({ length: g.quarter }, (_, i) => i + 1)), /всю партию ходил советчик/);
+});

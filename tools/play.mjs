@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { preview } from 'vite';
 import {
-  createParty, isMyTurn, ME, myAuditAsk, myConsentAsk, myRiskAsk, mySafeAsk, mySealAsk, openQuarter, playOn, playToMe, waitsForMe,
+  answerNeighbour, createParty, isMyTurn, ME, myAuditAsk, myConsentAsk, myRiskAsk, mySafeAsk, mySealAsk, openQuarter, playOn, playToMe, waitsForMe,
 } from '../src/party.ts';
 import { advise } from '../src/rules/advice.ts';
 import { asksFee, paysFee } from '../src/rules/bots.ts';
@@ -195,6 +195,43 @@ export async function playByAdvice(game, onStep = async () => {}) {
     else await sleep(30);
   }
   throw new Error('партия по советам не дошла до отчёта');
+}
+
+// Что видит тот, кто смотрит. Выполняется в странице.
+function watchedNow() {
+  const has = (id) => document.getElementById(id) !== null, bar = document.getElementById('watchBar');
+  return {
+    window: document.getElementById('window')?.dataset.step ?? null, finished: has('report'), plan: document.getElementById('advice')?.innerText ?? null,
+    paused: document.getElementById('watchPause').innerText === 'Дальше', on: !bar.hidden, moving: document.querySelector('.fx').childNodes.length > 0,
+    quarter: document.getElementById('quarter').innerText,
+  };
+}
+export const watched = (game) => game.page.evaluate(watchedNow);
+
+// Наблюдение по одному ходу, пока не покажут нужное; seen — на каждом шаге, вернул false — хватит.
+export async function watchSteps(game, seen) {
+  for (let step = 0; step < 600; step++) {
+    const now = await watched(game);
+    if (now.moving || now.window === 'roll') { await sleep(40); continue; }
+    if (await seen(now) === false || now.finished) return;
+    await sleep(520);                       // раньше «Один ход» не слушает: ход ещё не разглядели
+    await game.click('#watchStep');
+  }
+  throw new Error('наблюдение не дошло до нужного');
+}
+
+// Чем кончится партия, если каждый ход — по совету.
+export function endByAdvice(seed, bots) {
+  const { game, styles } = createParty(bots + 1, seed);
+  let g = game;
+  while (g.ask) {
+    if (!waitsForMe(g)) g = playToMe(g, styles);
+    else {
+      const { move } = advise(g, new Set());
+      g = move.kind === 'consent' ? answerNeighbour({ game: g, styles }, move.answer) : act(g, move);
+    }
+  }
+  return g;
 }
 
 // Партия, где человек слушает советчика: на каком вопросе он скажет нужное и как скоро.
@@ -520,14 +557,15 @@ export const OPENER = { force: (m) => `#force-${m.case}`, meeting: () => '#meeti
 
 // До первого хода; unread — остановиться на карте квартала. Новичку советчика предлагают
 // сразу, а шагам прогона он нужен не всем: кому нужен — просят сами.
-export async function startParty(game, bots, { unread = false, adviser = false, own = null } = {}) {
+export async function startParty(game, bots, { unread = false, adviser = false, own = null, watch = false } = {}) {
   await game.click('#newGame');
   await game.click(`#bots${bots}`);
   if (await game.page.evaluate(() => document.getElementById('adviser').checked) !== adviser) await game.click('#adviser');
+  if (watch) await game.click('#watch');
   if (own !== null) await game.click(`#own${own}`);
   await game.click('#start');
   await game.see('#yard-0');
-  if (!unread) await readCard(game);
+  if (!unread && !watch) await readCard(game);
 }
 
 // С карты — до окна «что на кону»; дела собрания выбраны.

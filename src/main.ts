@@ -6,7 +6,6 @@ import { Capacitor } from '@capacitor/core';
 import { adviceMemory } from './advice.ts';
 import { hintMemory, type Hints } from './hints.ts';
 import { createParty, restoreParty, type Party } from './party.ts';
-import type { Game } from './rules/types.ts';
 import { erase, load, save } from './save.ts';
 import { fill } from './ui/dom.ts';
 import { gameScreen, newView } from './ui/game.ts';
@@ -22,10 +21,10 @@ const root = document.querySelector<HTMLElement>('#app')!;
 const hints = hintMemory();
 const advice = adviceMemory();
 // Советчик говорит о том же и подробнее: при нём подсказки первой партии молчат.
-const quiet: Hints = { ...hints, wants: (id) => !advice.on() && hints.wants(id) };
+const quiet: Hints = { ...hints, wants: (id) => !advice.on() && !party?.watch && hints.wants(id) };
 
 let party: Party | null = restoreParty(load()); // начатая: до годового отчёта
-let report: Game | null = null;             // последняя сданная в этом запуске
+let report: Party | null = null;            // последняя сданная в этом запуске
 let drawn: Screen = 'title';                // что на экране: от истории отстаёт на миг
 let closeQuestion: (() => void) | null = null;
 const view = newView();                     // каким оставили поле
@@ -42,16 +41,17 @@ function takeSeed(): number {
 // ── Партия ──
 
 // Поле встаёт на место «Новой партии» или отчёта: «Назад» с него — титул.
-function start({ players, own, adviser }: Start): void {
+function start({ players, own, adviser, watch }: Start): void {
   advice.choose(adviser);
   hints.newParty();
-  party = createParty(players, takeSeed(), own);
+  party = { ...createParty(players, takeSeed(), own), ...(watch ? { watch } : {}) };
+  view.paused = false;
   save(party);
   open('game', true);
 }
 
 function finish(): void {
-  report = party!.game;
+  report = party;
   party = null;
   erase();
   open('report', true);
@@ -82,8 +82,8 @@ const question = {
 function build(screen: Screen): HTMLElement {
   if (screen === 'new-game') return newGameScreen(start, back, advice.chosen() ? advice.on() : !hints.restorable() && !party);
   if (screen === 'report' && report) {
-    const { players } = report;
-    return reportScreen(report, () => start({ players, own: null, adviser: advice.on(), watch: false }), toTitle);
+    const { game, watch = false, watched } = report;
+    return reportScreen(game, () => start({ players: game.players, own: null, adviser: advice.on(), watch }), toTitle, watched);
   }
   if (screen === 'rules') return rulesScreen(hints, back, advice, section);
   if (screen === 'title' || !party) {
@@ -114,6 +114,8 @@ function build(screen: Screen): HTMLElement {
 function draw(screen: Screen): void {
   drawn = screen;
   closeQuestion = null;
+  view.left?.();
+  view.left = null;
   fill(root, build(screen));
   window.scrollTo(0, 0);
   if (screen === 'rules' && section) document.getElementById(`rules-${section}`)?.scrollIntoView();

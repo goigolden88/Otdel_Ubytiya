@@ -33,6 +33,7 @@ export interface Stage {
   rails: readonly Point[];
   kind(c: Case): Beast;                     // чей рисунок на фишке
   says(actor: number | null): void;         // чей ход пошёл сейчас
+  haste: number;                            // во сколько раз быстрее обычного
   gate: Point;                              // откуда приезжают, когда колоды на карте нет
 }
 
@@ -323,7 +324,7 @@ export function play(stage: Stage, done: () => void): Motion {
 
   // ── Часы ──
 
-  const total = Math.max(...items.map((one) => one.to)), speed = Math.max(1, total / LONGEST_MS);
+  const total = Math.max(...items.map((one) => one.to)), speed = Math.max(1, total / LONGEST_MS) * stage.haste;
   let start = -1, asked = 0, over_ = false;
 
   function finish(): void {

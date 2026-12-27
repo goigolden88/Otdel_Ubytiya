@@ -1,17 +1,19 @@
 // Советчик на экране: строка на листе под картой, в окнах — под заголовком, и знак на том,
-// чего коснуться следующим. Сам не нажимает ничего. Что советовать, решают правила
+// чего коснуться следующим. Сам не нажимает ничего: в наблюдении (watch.ts) ход, который он
+// показал, делает поле. Что советовать, решают правила
 // (src/rules/advice.ts), слова — в advice-words.ts, память — в src/advice.ts.
 
 import type { AdviceMemory } from '../advice.ts';
 import { isMyTurn, ME } from '../party.ts';
 import { advise, deedsIn, type Advice, type Choice } from '../rules/advice.ts';
 import { findCase } from '../rules/state.ts';
-import type { Game, Move } from '../rules/types.ts';
+import type { Game, LogEntry, Move } from '../rules/types.ts';
 import { adviceText, rollReason, whatWords, whyWords } from './advice-words.ts';
 import type { Chosen } from './aims.ts';
 import { button, el, within } from './dom.ts';
 import { samePlace } from './map/board.ts';
 import type { PlaceId } from './map/story.ts';
+import { ANSWERS } from './sheet.ts';
 import { caseText, chief } from './words.ts';
 
 // Вопрос поля, на который ответ — тоже шаг к совету.
@@ -24,6 +26,8 @@ export interface AdviserDoes {
   back(): void;                             // снять выбор и показать совет целиком
   redraw(): void;                           // включили, выключили, выбрали пробу
   rules(section: string): void;
+  watching(): boolean;                      // ходит он, а игрок смотрит
+  watch(): void;                            // «Смотреть»: пусть ходит он
 }
 
 export interface Adviser {
@@ -37,7 +41,8 @@ export interface Adviser {
   opening(what: Opened): void;              // сейчас откроется окно этого хода
   inWindow(step: string): HTMLElement[];
   markWindow(sheet: HTMLElement): HTMLElement | null; // …и отметить в нём кнопку; она же — ответ
-  note(g: Game): void;                      // запомнить, что игрок уже пробовал
+  move(): Move;                             // ход, который сейчас на экране
+  note(added: readonly LogEntry[]): void;   // запомнить, что игрок уже пробовал
 }
 
 const MARK = 'advised';
@@ -87,6 +92,14 @@ export function targets(g: Game, move: Move, chosen: Chosen, asking: Asking | nu
   }
   // Зверь выбран: касание места — уже ход им, а не выбор места.
   return chosen.case === null ? [placeKey(at)] : here ? ['tabPlace'] : ['adviceLine'];
+}
+
+// Всё, о чём ход: нажимать не нужно, поэтому видно сразу и зверя, и соседа.
+function goals(g: Game, move: Move): string[] {
+  const beasts = move.kind === 'meeting' ? move.cases : 'case' in move ? [move.case] : [], at = placeOf(g, move);
+  const marks = beasts.length ? beasts.map((id) => [`piece-${id}`, placeKey(at!)]) : at ? [[placeKey(at)]] : [];
+  if (move.kind === 'move' || move.kind === 'send') marks.push([placeKey({ seat: move.to })]);
+  return marks.flatMap((ids) => onScreen(ids) ?? []);
 }
 
 // Следующий шаг словами — по тому, на чём стоит знак. Надпись — её же словами.
@@ -141,7 +154,6 @@ function fits(move: Move, w: Opened): boolean {
   return 'case' in move && move.case === w.case;
 }
 
-const ANSWERS: readonly string[] = ['gamble', 'seal', 'safeSeal', 'defence', 'consent'];
 const RESULTS: readonly string[] = ['outcome', 'check'];
 const MOVES: readonly string[] = ['stakes', 'folder', 'complaint', 'move', 'send'];
 
@@ -149,25 +161,39 @@ const onScreen = (ids: readonly string[]): string | null => ids.find((id) => doc
 const small = (words: string | null): HTMLElement[] => (words ? [el('p', 'small', words)] : []);
 const titled = (what: string): HTMLElement => el('p', 'advice-what', el('span', 'advice-who', 'Советчик'), ' ', el('b', '', what));
 
+interface Known { g: Game; is: Advice }
+
 // memory — выбор игрока; нет её — поле без советчика. game — партия сейчас: окно броска
 // открывается раньше, чем поле под ним перерисуют.
 export function adviser(memory: AdviceMemory | null, game: () => Game, does: AdviserDoes): Adviser {
-  let advice: { g: Game; is: Advice } | null = null; // совет на мой ход
+  let known: Known | null = null; // ответ на вопрос мне: на экране и в деле — один
+  let advice: Known | null = null;          // …если это мой ход
   let trial: { g: Game; choice: Choice } | null = null; // выбрали попробовать — знак на ней
   let chosen: Chosen = { place: null, case: null }, asking: Asking | null = null;
   let opened: Opened | null = null, buttons: readonly string[] = [];
   let step: HTMLElement | null = null;      // слова строки: известны, когда лист уже встал
-  const on = (): boolean => memory?.on() ?? false;
+  const on = (): boolean => does.watching() || (memory?.on() ?? false);
   const active = (is: Advice): Choice => trial?.choice ?? is;
   const target = (g: Game, is: Advice): string | null => onScreen(targets(g, active(is).move, chosen, asking));
 
-  // Совет на этот ход; null — советчик выключен или ход не мой.
-  function find(g: Game): typeof advice {
-    if (trial?.g !== g) trial = null;
-    if (!on() || !isMyTurn(g)) advice = null;
-    else if (advice?.g !== g) advice = { g, is: advise(g, memory!.tried())! };
-    return advice;
+  // Совет считается один раз на вопрос.
+  function answer(g: Game): Advice {
+    if (known?.g !== g) known = { g, is: advise(g, memory!.tried())! };
+    return known.is;
   }
+  // Совет на этот ход; null — советчик выключен или ход не мой.
+  function find(g: Game): Known | null {
+    if (trial?.g !== g || does.watching()) trial = null;
+    return advice = on() && isMyTurn(g) ? { g, is: answer(g) } : null;
+  }
+
+  // Смотрят — без кнопок и «попробуйте»: что он сделает, почему и к чему ведёт.
+  function plan(g: Game, is: Advice): HTMLElement {
+    const text = adviceText(g, is), node = el('div', 'advice', titled(text.what), el('p', '', text.why), ...(text.goal ? [el('p', '', text.goal)] : []));
+    node.id = 'advice';
+    return node;
+  }
+  const watchOn = (): HTMLElement => button('watchOn', 'Смотреть', 'plain advice-on', does.watch);
 
   function full(g: Game, is: Advice): HTMLElement {
     const text = adviceText(g, is), choice = active(is), trying = choice !== is;
@@ -184,6 +210,7 @@ export function adviser(memory: AdviceMemory | null, game: () => Game, does: Adv
       el('p', 'small', 'Это хороший ход, но не единственный: решаете вы.'),
       el('div', 'advice-foot',
         button('adviceMore', 'Подробнее', 'plain', () => does.rules(trying ? 'actions' : text.rules)),
+        watchOn(),
         button('adviserOff', 'Без советчика', 'plain', () => { memory!.choose(false); trial = null; does.redraw(); })));
     node.id = 'advice';
     return node;
@@ -200,9 +227,9 @@ export function adviser(memory: AdviceMemory | null, game: () => Game, does: Adv
       find(g);
     },
     card() {
-      if (advice) return [full(advice.g, advice.is)];
+      if (advice) return [(does.watching() ? plan : full)(advice.g, advice.is)];
       return memory && !on() && isMyTurn(game())
-        ? [button('adviserOn', 'Позвать советчика', 'plain advice-on', () => { memory.choose(true); does.redraw(); })] : [];
+        ? [el('div', 'advice-foot', button('adviserOn', 'Позвать советчика', 'plain advice-on', () => { memory.choose(true); does.redraw(); }), watchOn())] : [];
     },
     line() {
       if (!advice) return [];
@@ -214,12 +241,12 @@ export function adviser(memory: AdviceMemory | null, game: () => Game, does: Adv
     settle() {
       if (!step || !advice) return;
       const { g, is } = advice;
-      step.textContent = stepWords(g, active(is).move, chosen, target(g, is));
+      step.textContent = does.watching() ? `${whatWords(g, is.move)}. Вернуться к совету` : stepWords(g, active(is).move, chosen, target(g, is));
     },
     point: () => {
-      const id = advice && target(advice.g, advice.is);
-      if (id) document.getElementById(id)!.classList.add(MARK);
-      return id;
+      const ids = !advice ? [] : does.watching() ? (chosen.place ? [] : goals(advice.g, advice.is.move)) : [target(advice.g, advice.is)];
+      for (const id of ids) if (id) document.getElementById(id)!.classList.add(MARK);
+      return ids[0] ?? null;
     },
     opening(what) { opened = what; },
     inWindow(name) {
@@ -235,7 +262,7 @@ export function adviser(memory: AdviceMemory | null, game: () => Game, does: Adv
         return said ? put(titled(said.what), el('p', '', said.why)) : [];
       }
       if (ANSWERS.includes(name)) {
-        const is = advise(g, memory!.tried())!, text = adviceText(g, is);
+        const is = answer(g), text = adviceText(g, is);
         buttons = answerButton(g, is.move);
         return put(titled(text.what), el('p', '', text.why));
       }
@@ -251,6 +278,7 @@ export function adviser(memory: AdviceMemory | null, game: () => Game, does: Adv
       for (const node of found) node.classList.add(MARK);
       return found[0] ?? null;
     },
-    note(g) { memory?.note(deedsIn(g.log, ME)); },
+    move: () => answer(game()).move,
+    note(added) { memory?.note(deedsIn(added, ME)); },
   };
 }

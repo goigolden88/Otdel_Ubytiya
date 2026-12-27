@@ -28,6 +28,7 @@ export interface RiskDoes {
 
 export interface RiskWindow {
   open(bet: Bet, choice?: readonly Case[]): void; // choice — из чего выбирать дела собранию
+  roll(bet: Bet): void;                     // бросить сразу: на что идём, уже показано
   resume(): void;                           // партия ждёт ответа: рисковая карта или печать
 }
 
@@ -263,6 +264,10 @@ export function riskWindow(screen: HTMLElement, party: Party, sheet: Sheet, does
 
   return {
     open,
+    roll(bet) {
+      hold();
+      roll(bet);
+    },
     resume() {
       if (mySealAsk(party.game)) seal();
       else if (myRiskAsk(party.game)) gamble();

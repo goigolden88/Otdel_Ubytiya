@@ -16,6 +16,8 @@ export interface Party {
   game: Game;
   styles: readonly BotStyle[];              // боты по местам, начиная с первого после человека
   read?: number;                            // квартал, карту которого человек уже закрыл
+  watch?: boolean;                          // наблюдение: за человека ходит советчик
+  watched?: readonly number[];              // кварталы, где он за него ходил
 }
 
 // Половина ходов наугад — мерка для расчёта, а не сосед по столу.
@@ -57,7 +59,7 @@ function alike(value: object, pattern: object): boolean {
 // null — продолжить это нельзя: запись битая или от другой сборки правил.
 export function restoreParty(value: unknown): Party | null {
   try {
-    const { game: { faces, ...game }, styles, read } = value as Party;
+    const { game: { faces, ...game }, styles, read, watch, watched } = value as Party;
     const { faces: _, ...sample } = createParty(game.players, 0).game;
     const good = styles.length === game.players - 1 && styles.every((style) => STYLES.includes(style))
       && alike(game, sample) && alike(game.random, sample.random)
@@ -66,7 +68,12 @@ export function restoreParty(value: unknown): Party | null {
       && game.zones.length === sample.zones.length && game.districts.length === sample.districts.length
       && game.districts.every((d) => alike(d, sample.districts[0]!))
       && (game.result !== null || legalMoves(game).length > 0);
-    return good ? { game: seated(faces, game.players) ? { ...game, faces } : game, styles, ...(typeof read === 'number' ? { read } : {}) } : null;
+    if (!good) return null;
+    return {
+      game: seated(faces, game.players) ? { ...game, faces } : game, styles,
+      ...(typeof read === 'number' ? { read } : {}), ...(watch === true ? { watch } : {}),
+      ...(Array.isArray(watched) && watched.every((quarter) => Number.isInteger(quarter)) ? { watched } : {}),
+    };
   } catch {
     return null;
   }
