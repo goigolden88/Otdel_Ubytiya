@@ -8,6 +8,7 @@ import { build } from 'vite';
 import { ROOT } from './play.mjs';
 
 const FILE = path.join(ROOT, 'dist-web', 'otdel-ubytiya.html');
+const LIMIT_KB = 400;
 
 function fail(why) {
   console.error(`✗ web: ${why}`);
@@ -48,6 +49,9 @@ if (outside) fail(`осталась ссылка наружу: ${outside[0]}`);
 // Замена функцией: «$&» и подобное в коде игры — просто знаки.
 const html = shell.replace('</head>', () => `<style>${css}</style>\n<script type="module">${js}</script>\n</head>`);
 
+const size = Math.round(Buffer.byteLength(html) / 1024);
+if (size > LIMIT_KB) fail(`файл — ${size} КБ, а должен быть не больше ${LIMIT_KB}`);
+
 fs.mkdirSync(path.dirname(FILE), { recursive: true });
 fs.writeFileSync(FILE, html);
-console.log(`✓ web: ${path.relative(ROOT, FILE)}, ${Math.round(Buffer.byteLength(html) / 1024)} КБ`);
+console.log(`✓ web: ${path.relative(ROOT, FILE)}, ${size} КБ`);

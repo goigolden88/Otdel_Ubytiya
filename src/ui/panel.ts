@@ -135,9 +135,10 @@ function beastBody(g: Game, at: PlaceId, c: Case, look: Look): HTMLElement[] {
   const bonus = mine ? planBonus(g, c) : 0, marks = mine ? look.trace.marks(c) : [];
   return [
     el('div', 'about',
-      el('p', 'about-name', el('b', '', name), ' ', el('span', 'small', `${THICKNESS[c.thickness]}, подписей ${c.signs} из ${c.thickness}`), el('b', 'worth', signed(caseValue(g, c) + jubileeValue(g, c)))),
+      el('p', 'about-name', el('b', '', name), ' ', el('span', 'small', `подписей ${c.signs} из ${c.thickness}`)),
       el('p', 'habit-row', ...c.habits.map((h) => chip(h, bans.includes(h))),
-        ...(mine && plan && c.habits.includes(plan) ? [el('span', 'chip planned', bonus ? `план ${signed(bonus)}` : 'в план')] : []), ...marks.map((mark) => el('span', 'chip mark', mark)))),
+        ...(mine && plan && c.habits.includes(plan) ? [el('span', 'chip planned', bonus ? `план ${signed(bonus)}` : 'в план')] : []), ...marks.map((mark) => el('span', 'chip mark', mark)),
+        el('span', 'small', THICKNESS[c.thickness]!), el('b', 'worth', signed(caseValue(g, c) + jubileeValue(g, c))))),
     ...acts(look.acts),
     ...(mine && lawful.length ? [el('p', 'small', `Законен у соседа: ${lawful.join(', ')}`)] : []),
     ...(text ? [el('p', 'card-text', text)] : []),
@@ -211,8 +212,10 @@ function rivalBody(g: Game, seat: number, look: Look): HTMLElement[] {
   const d = district(g, seat), { doors, folders } = safeView(g, ME, seat), at = side(g, ME, seat), automat = isAutomat(seat, g.players);
   const name = chief(seat, g.players), face = chiefPicture(name);
   return [
-    el('p', 'chief', ...(face ? [face] : []), el('span', '', el('b', '', name), automat ? ' — автомат: принимает за печать, сам не ходит' : '', ...(at ? [' ', el('span', 'side', at)] : []))),
-    bansRow(g, seat, look.trace.district(seat).added),
+    // Лицо — сбоку от двух строк: высоты листа не отнимает.
+    el('div', 'chief', ...(face ? [face] : []), el('div', 'chief-words',
+      el('p', '', el('b', '', name), automat ? ' — автомат: принимает за печать, сам не ходит' : '', ...(at ? [' ', el('span', 'side', at)] : [])),
+      bansRow(g, seat, look.trace.district(seat).added))),
     ...acts(look.acts),
     ...changed(look.trace, seat), ...vetoes(g, seat),
     ...(automat ? [] : [facts([['Баллы', d.points], ['Печати', d.seals], ['Открытые дела', d.open.length], ['Вымпелы подряд', d.streak], ['Договоры', d.contracts],
