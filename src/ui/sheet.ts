@@ -1,7 +1,7 @@
 // Окно поверх поля — одно на бросок, договор и просьбу соседа. Пока открыто, поле под
 // ним не нажимается.
 
-import type { Case } from '../rules/types.ts';
+import type { Case, Game } from '../rules/types.ts';
 import { THICKNESS } from './case.ts';
 import { el, fill } from './dom.ts';
 import { caseText, signed } from './words.ts';
@@ -76,5 +76,5 @@ export function late(node: HTMLButtonElement): HTMLButtonElement {
 export const term = (label: string, amount: number): HTMLElement =>
   el('li', 'term', el('span', '', label), el('b', 'worth', signed(amount)));
 
-export const caseFacts = (c: Case): HTMLElement[] =>
-  [el('b', '', caseText(c).name), el('span', 'small', `№ ${c.id}, ${THICKNESS[c.thickness] ?? ''}`)];
+export const caseFacts = (g: Game, c: Case): HTMLElement[] =>
+  [el('b', '', caseText(g, c).name), el('span', 'small', `№ ${c.id}, ${THICKNESS[c.thickness] ?? ''}`)];

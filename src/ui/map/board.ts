@@ -14,7 +14,8 @@ import { STATION, type Aim, type Aims, type Chosen } from '../aims.ts';
 import { calm } from '../die.ts';
 import { el, fill } from '../dom.ts';
 import { quarterCard } from '../quarter.ts';
-import { caseText, chief, count, isAutomat, place, twins } from '../words.ts';
+import { beastOf, twins } from '../beasts.ts';
+import { caseText, chief, count, isAutomat, place } from '../words.ts';
 import { layout, mapScale, mapSize, OWN, RIVAL, ZONE, type Layout, type Spot } from './layout.ts';
 import { arrange, around, type Block, type Rect, type Want } from './pills.ts';
 import { play, type Marks, type Motion, type Pawn, type Piece } from './motion.ts';
@@ -155,7 +156,7 @@ export function board(does: BoardDoes): Board {
   function zoneNode(g: Game, z: number, spot: Spot, chosen: Chosen, aims: Aims): SVGGElement {
     const id: PlaceId = { zone: z }, name = TABLES[g.players].zones[z]!, cases = g.zones[z]!, open = samePlace(chosen.place, id);
     const size = LABEL * Math.max(1, 1 / spot.scale), k = size / LABEL, width = (name.length * 7.3 + 14) * k;
-    const aim = z === STATION ? aims.station : null, alike = twins(cases);
+    const aim = z === STATION ? aims.station : null, alike = twins(g, cases);
     // Кто что нажимает: один зверь — половина зверя, половина места; двое — под ними табличка
     // места. Не хватает росту на два ряда — первое касание открывает зону, второе берёт зверя:
     // открытая зона вся отдана им.
@@ -192,7 +193,7 @@ export function board(does: BoardDoes): Board {
     area: Rect | null = null): SVGGElement {
     const mine = 'zone' in id || id.seat === ME, on = chosen.case === c.id, { gather } = aims, base = y - (on ? 3 : 0);
     const { plan: habit, bans } = district(g, ME), planned = mine && habit !== null && c.habits.includes(habit);
-    const node = at(x, base, scale, token(c, planned, twin));
+    const node = at(x, base, scale, token(beastOf(g, c), c, planned, twin));
     const fits = gather && samePlace(id, chosen.place) && gather.fit.includes(c.id), picked = gather?.picked.includes(c.id) ?? false;
     node.setAttribute('class', ['token', mine && aims.ready ? 'can' : '', on || picked ? 'chosen-token' : fits ? 'fit-token' : ''].filter(Boolean).join(' '));
     node.dataset.case = String(c.id);
@@ -203,7 +204,7 @@ export function board(does: BoardDoes): Board {
     } : null, mine });
     if (mine && area) {
       const habits = c.habits.map((h) => `${HABITS[h].short}${'seat' in id && bans.includes(h) ? ' — запрет' : ''}`).join(', ');
-      const name = `${caseText(c).name}: ${habits}. Подписей ${c.signs} из ${c.thickness}, баллов ${count(caseValue(g, c) + jubileeValue(g, c))}${planned ? ', в личный план' : ''}`;
+      const name = `${caseText(g, c).name}: ${habits}. Подписей ${c.signs} из ${c.thickness}, баллов ${count(caseValue(g, c) + jubileeValue(g, c))}${planned ? ', в личный план' : ''}`;
       node.append(hit(`piece-${c.id}`, (area.x - x) / scale, (area.y - base) / scale, area.w / scale, area.h / scale, `${name}${on ? told(aims.sign) : ''}`, () => does.pick(id, c.id), on || picked));
     }
     return node;
@@ -240,7 +241,7 @@ export function board(does: BoardDoes): Board {
   function rivalNode(g: Game, seat: number, spot: Spot, chosen: Chosen, c: Case | null, aims: Aims): SVGGElement {
     const id: PlaceId = { seat }, d = district(g, seat), automat = isAutomat(seat, g.players), { doors } = safeView(g, ME, seat);
     const shown = d.open.slice(0, d.open.length > 4 ? 3 : 4), more = d.open.length - shown.length;
-    const step = Math.min(29, 100 / Math.max(1, shown.length + (more ? 1 : 0))), alike = twins(d.open), near = neighbours(g, ME).includes(seat);
+    const step = Math.min(29, 100 / Math.max(1, shown.length + (more ? 1 : 0))), alike = twins(g, d.open), near = neighbours(g, ME).includes(seat);
     for (const [key, x, y] of [['seat', 22, 62], ['plate', 54, 9], ['tray', 73, 62], ['safe', 54, 62], ['ban', 76, 35], ['flag', 60, 21], ['feet', 54, 90]] as const) mark(`${key}-${seat}`, spot, x, y, RIVAL);
     const node = at(spot.x - (RIVAL.width * spot.scale) / 2, spot.y - (RIVAL.height * spot.scale) / 2, spot.scale,
       ...huts(d.residents.length, spot.x < plan!.width / 2 ? [[112, 96], [115, 34], [113, 62]] : [[-4, 96], [-7, 34], [-5, 62]], spot.scale),
@@ -274,7 +275,7 @@ export function board(does: BoardDoes): Board {
     const hidden = d.open.filter((one, i) => i >= first.length && on(one)), stay = first.slice();
     // Спрятанный выбран — уступает место последний из невыбранных.
     for (let i = stay.length - 1, left = hidden.length; left && i >= 0; i--) if (!on(stay[i]!)) { stay.splice(i, 1); left--; }
-    const shown = [...stay, ...hidden], alike = twins(d.open);
+    const shown = [...stay, ...hidden], alike = twins(g, d.open);
     const step = Math.min(52, 260 / Math.max(1, shown.length + (more ? 0.8 : 0))), { planCases } = g.rules.numbers;
     const actions = g.turn?.seat === ME ? g.turn.actions : 0;
     for (const [key, x, y] of [['seat', 33, 112], ['plate', 62, 9], ['tray', 190, 60], ['safe', 219, 60], ['ban', 100, 36], ['flag', 180, 6], ['feet', 168, 118], ['own', 260, 0]] as const) mark(`${key}-${ME}`, spot, x, y, OWN);
@@ -477,7 +478,7 @@ export function board(does: BoardDoes): Board {
         says,
         fx, live, steps, points, marks, before, pieces, stood, pawns: runners, wide: l.wide, players: state!.g.players,
         yards: land!.yards, road: (a, b) => land!.lanes.get(roadKey(a, b)) ?? null, rails: land!.rails,
-        gate: { x: l.margin, y: l.height * 0.45 },
+        gate: { x: l.margin, y: l.height * 0.45 }, kind: (c) => beastOf(now, c),
       }, () => {
         motion = null;
         old?.replaceWith(fresh!);

@@ -9,7 +9,7 @@ import { ladderTotal } from '../rules/ladder.ts';
 import { caseValue, district, isLawful, isVetoed, jubileeValue, neighbours } from '../rules/state.ts';
 import type { Case, Game } from '../rules/types.ts';
 import { safeView } from '../rules/view.ts';
-import { beastPicture } from './beasts.ts';
+import { beastPicture, chiefPicture } from './beasts.ts';
 import { goneCard, THICKNESS, type Gone } from './case.ts';
 import { button, el } from './dom.ts';
 import type { Chosen } from './aims.ts';
@@ -85,7 +85,7 @@ function latest(g: Game, look: Look): HTMLElement[] {
     const to = zone !== null ? `в зону «${name(zone)}»` : crowded !== null ? `зона «${name(crowded)}» полна; ${home}` : home;
     const here: PlaceId = zone !== null ? { zone } : { seat: ME };
     const node = button(`came-${c.id}`, '', 'came', () => look.pick(here, settled ? null : c.id));
-    node.append(beastPicture(c), el('span', '', el('b', '', caseText(c).name), el('span', 'small', to)), el('span', 'habits', ...c.habits.map((h) => habitPicture(h, zone === null && bans.includes(h)))));
+    node.append(beastPicture(g, c), el('span', '', el('b', '', caseText(g, c).name), el('span', 'small', to)), el('span', 'habits', ...c.habits.map((h) => habitPicture(h, zone === null && bans.includes(h)))));
     return el('li', '', node);
   });
   const list = el('ul', 'arrivals', ...rows);
@@ -104,8 +104,8 @@ function tabs(g: Game, at: PlaceId, look: Look): HTMLElement {
   const left = [...gone.values()].filter((one) => samePlace(one.place, at)).map((one) => one.was);
   return el('div', 'tabs', here, ...[...casesAt(g, at), ...left].map((c) => {
     const node = button(`tab-${c.id}`, '', gone.has(c.id) ? 'tab left' : 'tab', () => pick(at, c.id));
-    node.append(beastPicture(c));
-    node.setAttribute('aria-label', caseText(c).name);
+    node.append(beastPicture(g, c));
+    node.setAttribute('aria-label', caseText(g, c).name);
     node.setAttribute('aria-pressed', String(gather ? gather.picked.includes(c.id) : chosen.case === c.id));
     node.disabled = gather !== null && !gather.fit.includes(c.id);
     return node;
@@ -117,7 +117,7 @@ function body(g: Game, at: PlaceId, look: Look): HTMLElement[] {
   const c = casesAt(g, at).find(({ id }) => id === chosen.case);
   if (c) return beastBody(g, at, c, look);
   const left = chosen.case === null ? undefined : gone.get(chosen.case);
-  if (left) return [goneCard(left.was, { ...left.left, height: 0 }, true)];
+  if (left) return [goneCard(caseText(g, left.was).name,{ ...left.left, height: 0 }, true)];
   if ('zone' in at) return zoneBody(g, at.zone, look);
   return at.seat === ME ? ownBody(g, look) : rivalBody(g, at.seat, look);
 }
@@ -129,15 +129,16 @@ const chip = (habit: keyof typeof HABITS, banned: boolean): HTMLElement => {
 };
 
 function beastBody(g: Game, at: PlaceId, c: Case, look: Look): HTMLElement[] {
-  const { name, text } = caseText(c), mine = !('seat' in at) || at.seat === ME, { plan } = district(g, ME);
+  const { name, text } = caseText(g, c), mine = !('seat' in at) || at.seat === ME, { plan } = district(g, ME);
   const bans = 'seat' in at ? district(g, at.seat).bans : [];
   const lawful = neighbours(g, ME).filter((seat) => isLawful(district(g, seat), c)).map((seat) => place(seat, g.players));
   const bonus = mine ? planBonus(g, c) : 0, marks = mine ? look.trace.marks(c) : [];
   return [
     el('div', 'about',
-      el('p', 'about-name', el('b', '', name), ' ', el('span', 'small', `${THICKNESS[c.thickness]}, подписей ${c.signs} из ${c.thickness}`), el('b', 'worth', signed(caseValue(g, c) + jubileeValue(g, c)))),
+      el('p', 'about-name', el('b', '', name), ' ', el('span', 'small', `подписей ${c.signs} из ${c.thickness}`)),
       el('p', 'habit-row', ...c.habits.map((h) => chip(h, bans.includes(h))),
-        ...(mine && plan && c.habits.includes(plan) ? [el('span', 'chip planned', bonus ? `план ${signed(bonus)}` : 'в план')] : []), ...marks.map((mark) => el('span', 'chip mark', mark)))),
+        ...(mine && plan && c.habits.includes(plan) ? [el('span', 'chip planned', bonus ? `план ${signed(bonus)}` : 'в план')] : []), ...marks.map((mark) => el('span', 'chip mark', mark)),
+        el('span', 'small', THICKNESS[c.thickness]!), el('b', 'worth', signed(caseValue(g, c) + jubileeValue(g, c))))),
     ...acts(look.acts),
     ...(mine && lawful.length ? [el('p', 'small', `Законен у соседа: ${lawful.join(', ')}`)] : []),
     ...(text ? [el('p', 'card-text', text)] : []),
@@ -157,8 +158,8 @@ const forContracts = (g: Game, seat: number): number => ladderTotal(g.rules.ladd
 function residents(g: Game, seat: number): HTMLElement[] {
   const { residents: list } = district(g, seat);
   return list.length ? [el('p', 'small', `Жильцы, законные — ${list.length}`), el('p', 'crowd', ...list.map((c) => {
-    const node = el('span', '', beastPicture(c));
-    node.title = caseText(c).name;
+    const node = el('span', '', beastPicture(g, c));
+    node.title = caseText(g, c).name;
     return node;
   }))] : [];
 }
@@ -171,7 +172,7 @@ function opened(trail: Papers, seat: number): HTMLElement[] {
 // Кто поселился по договору и до сих пор законен.
 function settled(g: Game, seat: number): HTMLElement[] {
   const came = new Set(g.log.flatMap((e) => (e.kind === 'moved' && e.to === seat ? [e.case] : [])));
-  const names = district(g, seat).residents.filter((c) => came.has(c.id)).map((c) => caseText(c).name);
+  const names = district(g, seat).residents.filter((c) => came.has(c.id)).map((c) => caseText(g, c).name);
   return names.length ? [el('p', 'small', `${names.length > 1 ? 'Поселились' : 'Поселился'} по договору: ${names.join(', ')}`)] : [];
 }
 
@@ -209,9 +210,12 @@ function ownBody(g: Game, look: Look): HTMLElement[] {
 
 function rivalBody(g: Game, seat: number, look: Look): HTMLElement[] {
   const d = district(g, seat), { doors, folders } = safeView(g, ME, seat), at = side(g, ME, seat), automat = isAutomat(seat, g.players);
+  const name = chief(seat, g.players), face = chiefPicture(name);
   return [
-    el('p', '', el('b', '', chief(seat, g.players)), automat ? ' — автомат: принимает за печать, сам не ходит' : '', ...(at ? [' ', el('span', 'side', at)] : [])),
-    bansRow(g, seat, look.trace.district(seat).added),
+    // Лицо — сбоку от двух строк: высоты листа не отнимает.
+    el('div', 'chief', ...(face ? [face] : []), el('div', 'chief-words',
+      el('p', '', el('b', '', name), automat ? ' — автомат: принимает за печать, сам не ходит' : '', ...(at ? [' ', el('span', 'side', at)] : [])),
+      bansRow(g, seat, look.trace.district(seat).added))),
     ...acts(look.acts),
     ...changed(look.trace, seat), ...vetoes(g, seat),
     ...(automat ? [] : [facts([['Баллы', d.points], ['Печати', d.seals], ['Открытые дела', d.open.length], ['Вымпелы подряд', d.streak], ['Договоры', d.contracts],

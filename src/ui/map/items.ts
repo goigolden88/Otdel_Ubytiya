@@ -12,9 +12,9 @@ const someone = (signs: number): Case => ({ id: 0, habits: ['tail', 'sleep'], th
 const DRAW: Readonly<Record<MapItem, () => SVGGElement>> = {
   pen: () => group('', at(-12, 16, 1.6, pen()), at(14, 16, 1.6, pen())),
   stamp: () => at(0, 22, 2.8, stamp()),
-  case: () => at(0, 25, 0.96, token(someone(1))),
-  star: () => at(0, 25, 0.96, token(someone(0), true)),
-  twin: () => at(0, 25, 0.96, token(someone(0), false, 1)),
+  case: () => at(0, 25, 0.96, token('badger', someone(1))),
+  star: () => at(0, 25, 0.96, token('badger', someone(0), true)),
+  twin: () => at(0, 25, 0.96, token('badger', someone(0), false, 1)),
   more: () => at(0, 0, 1.2, moreTag(0, 0, 3)),
   ban: () => at(0, 0, 1.6, banSign('sleep')),
   plan: () => at(-18, -24, 1, planCard('tail', 1, 2)),

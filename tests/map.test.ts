@@ -161,7 +161,7 @@ test('бросок с карты — через окно с шансами: вы
   for (const id of [1, 2, 3, 1]) meeting.press(`piece-${id}`); // последний выбор вытесняет первый
   meeting.press('gatherGo');
   assert.ok(meeting.has('throw'));
-  assert.match(meeting.text('window'), new RegExp(caseText(g.districts[ME]!.open[2]!).name));
+  assert.match(meeting.text('window'), new RegExp(caseText(g, g.districts[ME]!.open[2]!).name));
   assert.equal(meeting.party.game, g);
 });
 
@@ -207,7 +207,7 @@ test('собрание: выбранное на карте второй раз �
   assert.ok(page.asked() && page.can('gatherGo') && page.has('piece-8'), 'выбранный виден на карте');
   page.press('gatherGo');
   assert.ok(page.has('throw') && !page.has('pick-1') && !page.has('pick-3'));
-  assert.match(page.text('window'), new RegExp(caseText(many[7]!).name));
+  assert.match(page.text('window'), new RegExp(caseText(g, many[7]!).name));
 });
 
 test('число на жетоне — ровно столько баллов и прибавится, с личным планом тоже', () => {

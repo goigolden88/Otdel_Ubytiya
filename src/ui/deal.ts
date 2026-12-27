@@ -38,7 +38,7 @@ export interface DealWindow {
 
 export function dealWindow(party: Party, sheet: Sheet, does: DealDoes): DealWindow {
   const caseLine = (c: Case, plan: Habit | null = null): HTMLElement =>
-    el('p', 'case-line', ...caseFacts(c), habitChips(c, district(party.game, ME).bans, plan));
+    el('p', 'case-line', ...caseFacts(party.game, c), habitChips(c, district(party.game, ME).bans, plan));
 
   function whereFrom(g: Game, seat: number, id: number): string {
     const { zone } = findCase(g, seat, id)!;

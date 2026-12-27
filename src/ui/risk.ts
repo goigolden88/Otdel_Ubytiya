@@ -36,8 +36,8 @@ export interface RiskWindow {
 const signsRow = (n: number): HTMLElement[] =>
   (n ? [el('span', 'small signs', 'подписи ', ...Array.from({ length: n }, () => el('b', 'plus', '+1')))] : []);
 
-const facts = (c: Case, amount: number): (HTMLElement | string)[] =>
-  [...caseFacts(c), ...signsRow(c.signs), el('b', 'worth', signed(amount))];
+const facts = (g: Game, c: Case, amount: number): (HTMLElement | string)[] =>
+  [...caseFacts(g, c), ...signsRow(c.signs), el('b', 'worth', signed(amount))];
 
 const list = (id: string, rows: readonly string[]): HTMLElement => {
   const node = el('ul', 'losses', ...rows.map((row) => el('li', '', row)));
@@ -107,7 +107,7 @@ export function riskWindow(screen: HTMLElement, party: Party, sheet: Sheet, does
       return [
         el('p', 'small', `Выберите дела, до ${meetingCases}. Толстые собранию не по силам.`),
         el('div', 'picks', ...choice.map((c) => {
-          const node = el('button', 'choice pick', ...facts(c, stakes(g, { for: 'meeting', cases: [c.id] }).total));
+          const node = el('button', 'choice pick', ...facts(g, c, stakes(g, { for: 'meeting', cases: [c.id] }).total));
           const chosen = cases.includes(c.id);
           node.type = 'button';
           node.id = `pick-${c.id}`;
@@ -121,7 +121,7 @@ export function riskWindow(screen: HTMLElement, party: Party, sheet: Sheet, does
 
     function draw(): void {
       const now = stakes(g, bet), { cases, extra, total: sum, losses, from, signs, bonus } = now;
-      const rows = choice.length ? [] : cases.map(({ case: c, amount }) => el('li', 'term', ...facts(c, amount)));
+      const rows = choice.length ? [] : cases.map(({ case: c, amount }) => el('li', 'term', ...facts(g, c, amount)));
       const gains = el('ul', 'terms', ...rows, ...extra.map((t) => term(t.label, t.amount)));
       const all = el('b', 'gain', signed(sum));
       all.id = 'windowGain';

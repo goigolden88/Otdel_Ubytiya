@@ -1,5 +1,7 @@
 import { CHIEFS, DISTRICTS, SMEZHNIK, TABLES, type Players } from '../data/tables.ts';
+import { chiefPicture } from './beasts.ts';
 import { button, el, fill } from './dom.ts';
+import { seatPicture } from './map/pictures.ts';
 import { plural } from './words.ts';
 
 const BOTS = [1, 2, 3, 4, 5] as const;
@@ -26,9 +28,11 @@ export function newGameScreen(onStart: (players: Players) => void, onBack: () =>
     for (const b of choices.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.id === `bots${bots}`));
     summary.textContent = tableSummary(players);
     const rows = Array.from({ length: players }, (_, i) =>
-      el('li', i === 0 ? 'own' : '', el('b', '', CHIEFS[i]!), ` — участок «${DISTRICTS[i]!}»`));
+      el('li', i === 0 ? 'chief own' : 'chief', chiefPicture(CHIEFS[i]!) ?? seatPicture(i, false),
+        el('span', '', el('b', '', CHIEFS[i]!), ` — участок «${DISTRICTS[i]!}»`)));
     if (TABLES[players].smezhnik) {
-      rows.push(el('li', '', el('b', '', SMEZHNIK), ' — автомат: принимает за печать, сам не ходит'));
+      rows.push(el('li', 'chief', seatPicture(players, true),
+        el('span', '', el('b', '', SMEZHNIK), ' — автомат: принимает за печать, сам не ходит')));
     }
     fill(districts, ...rows);
   };

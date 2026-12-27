@@ -55,24 +55,27 @@ function rule(g: Game, entries: readonly LogEntry[]): string {
 
 // ── Кого коснулось ──
 
-const beasts = (cases: ReadonlyMap<number, Case>, ids: readonly number[]): string =>
-  ids.map((id) => { const c = cases.get(id); return c ? caseText(c).name : `дело № ${id}`; }).join(', ');
+type Names = (ids: readonly number[]) => string;
+function namesIn(g: Game): Names {
+  const cases = casesOf(g.log);
+  return (ids) => ids.map((id) => { const c = cases.get(id); return c ? caseText(g, c).name : `дело № ${id}`; }).join(', ');
+}
 
-function redactionWords(e: Entry<'redaction'>, cases: ReadonlyMap<number, Case>): string {
+function redactionWords(e: Entry<'redaction'>, beasts: Names): string {
   const { extra = [], lawful = [] } = e;
   return [
     `запрет «${HABITS[e.removed].short}» сменился на «${HABITS[e.added].short}»`,
-    ...(extra.length ? [`теперь ${extra.length > 1 ? '«лишние»' : '«лишний»'} — ${beasts(cases, extra)}`] : []),
-    ...(lawful.length ? [`теперь ${lawful.length > 1 ? 'законны' : 'законен'} — ${beasts(cases, lawful)}`] : []),
+    ...(extra.length ? [`теперь ${extra.length > 1 ? '«лишние»' : '«лишний»'} — ${beasts(extra)}`] : []),
+    ...(lawful.length ? [`теперь ${lawful.length > 1 ? 'законны' : 'законен'} — ${beasts(lawful)}`] : []),
     ...(extra.length + lawful.length ? [] : ['дела и жильцы прежние']),
   ].join('; ');
 }
 
-const cameWords = (e: Entry<'drawn'>): string => `${caseText(e.case).name} — ${e.settled ? 'законен, поселился' : '«лишний»'}`;
+const cameWords = (g: Game, e: Entry<'drawn'>): string => `${caseText(g, e.case).name} — ${e.settled ? 'законен, поселился' : '«лишний»'}`;
 
 // entries — начало любого квартала: протокол рассказывает и о прошлых.
 export function details(g: Game, entries: readonly LogEntry[], me = ME): string[] {
-  const cases = casesOf(g.log);
+  const beasts = namesIn(g);
   const who = (seat: number) => chief(seat, g.players);
   const where = (seat: number) => `${place(seat, g.players)}${seat === me ? ' (вы)' : ''}`;
   const zone = (z: number) => `«${TABLES[g.players].zones[z]!}»`;
@@ -83,12 +86,12 @@ export function details(g: Game, entries: readonly LogEntry[], me = ME): string[
   const event = card?.kind === 'calm' ? card.event : null;
 
   for (const e of all('redaction').sort((a, b) => Number(b.seat === me) - Number(a.seat === me) || a.seat - b.seat)) {
-    out.push(`${where(e.seat)}: ${redactionWords(e, cases)}`);
+    out.push(`${where(e.seat)}: ${redactionWords(e, beasts)}`);
   }
   for (const e of all('amnesty')) {
-    out.push(e.cases.length ? `Опустела зона ${zone(e.zone)}: ${e.cases.length > 1 ? 'уехали' : 'уехал'} ${beasts(cases, e.cases)}` : 'Зоны и так пусты');
+    out.push(e.cases.length ? `Опустела зона ${zone(e.zone)}: ${e.cases.length > 1 ? 'уехали' : 'уехал'} ${beasts(e.cases)}` : 'Зоны и так пусты');
   }
-  for (const e of all('drawn')) out.push(`${e.seat === me ? 'Вам' : who(e.seat)}: ${cameWords(e)}`);
+  for (const e of all('drawn')) out.push(`${e.seat === me ? 'Вам' : who(e.seat)}: ${cameWords(g, e)}`);
   if (event === 'seals') {
     const given = all('seals').filter((e) => e.why === 'event').map((e) => e.seat);
     const full = Array.from({ length: g.players }, (_, seat) => seat).filter((seat) => !given.includes(seat));
@@ -127,7 +130,7 @@ export interface Traces {
 }
 
 export function traces(g: Game): Traces {
-  const entries = opening(g), cases = casesOf(g.log);
+  const entries = opening(g), beasts = namesIn(g);
   const all = <K extends LogEntry['kind']>(kind: K) => entries.filter((e): e is Entry<K> => e.kind === kind);
   const redactions = all('redaction'), came = all('drawn'), emptied = all('amnesty')[0];
   const { jubileeGain, eventFewerActions } = g.rules.numbers;
@@ -138,13 +141,13 @@ export function traces(g: Game): Traces {
         added: change?.added ?? null,
         seals: all('seals').reduce((n, e) => (e.why === 'event' && e.seat === seat ? n + e.amount : n), 0),
         lines: [
-          ...(change ? [`Новая редакция: ${redactionWords(change, cases)}`] : []),
-          ...came.filter((e) => e.seat === seat).map((e) => `Прислали дело: ${cameWords(e)}`),
+          ...(change ? [`Новая редакция: ${redactionWords(change, beasts)}`] : []),
+          ...came.filter((e) => e.seat === seat).map((e) => `Прислали дело: ${cameWords(g, e)}`),
         ],
       };
     },
     zone: (z) => (emptied?.zone === z && emptied.cases.length
-      ? `Зона опустела: ${emptied.cases.length > 1 ? 'уехали' : 'уехал'} ${beasts(cases, emptied.cases)}` : null),
+      ? `Зона опустела: ${emptied.cases.length > 1 ? 'уехали' : 'уехал'} ${beasts(emptied.cases)}` : null),
     marks: (c) => [
       ...(redactions.some((e) => e.extra?.includes(c.id)) ? ['теперь «лишний»'] : []),
       ...(came.some((e) => e.case.id === c.id) ? ['по событию'] : []),

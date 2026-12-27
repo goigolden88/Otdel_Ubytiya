@@ -95,7 +95,7 @@ const CHECKS: Record<CalmEvent, (card: number) => void> = {
       // Порядок — с первого хода квартала: им начинает участок 1.
       const id = g.nextCase + (seat + 2) % 3, d = after.districts[seat]!;
       const open = d.open.find((c) => c.id === id), c = open ?? d.residents.find((x) => x.id === id)!;
-      assert.ok(details.includes(`${seat === ME ? 'Вам' : chief(seat, 3)}: ${caseText(c).name} — ${open ? '«лишний»' : 'законен, поселился'}`));
+      assert.ok(details.includes(`${seat === ME ? 'Вам' : chief(seat, 3)}: ${caseText(after, c).name} — ${open ? '«лишний»' : 'законен, поселился'}`));
       assert.deepEqual(traces(after).marks(c), ['по событию']);
       assert.equal(traces(after).district(seat).lines.length, 1);
     }
