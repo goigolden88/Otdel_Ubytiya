@@ -64,7 +64,7 @@ export function dueHint(g: Game, wants: (id: HintId) => boolean): Due | null {
     },
     door: () => {
       const seat = g.districts.findIndex((_, i) => i !== ME && i < g.players && safeView(g, ME, i).doors > 0);
-      return seat < 0 || g.quarter >= g.rules.quarters ? null : { id: 'door', target: `place-d${seat}`, text: doorText(chief(seat, g.players)) };
+      return seat < 0 || g.quarter >= g.rules.quarters ? null : { id: 'door', target: `place-d${seat}`, text: doorText(chief(seat, g)) };
     },
     pennant: () => (g.turn!.clean && district(g, ME).open.length <= g.rules.numbers.openCasesForPennant ? due('pennant', 'endTurn') : null),
     special: () => {

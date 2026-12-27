@@ -183,6 +183,9 @@ export interface Game {
   random: Random;
   rules: Rules;
   players: Players;
+  // Кто за каким местом: faces[место] — номер участка в DISTRICTS. Правилам всё равно, это для
+  // экрана; нет в записи — участки по порядку мест, как было до У-19.
+  faces?: readonly number[];
   quarter: number;                        // с единицы
   event: number | null;                   // карта квартала; в последнем её нет
   deck: readonly number[];                // номера карт событий; карта квартала q — deck[q − 1]

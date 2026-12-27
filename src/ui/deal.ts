@@ -65,7 +65,7 @@ export function dealWindow(party: Party, sheet: Sheet, does: DealDoes): DealWind
       node.append(' ', el('span', 'button-note', why));
     } else late(node);
     return el('li', 'offer',
-      el('p', '', el('b', '', chief(to, g.players)), ...(automat ? [] : [` — ${place(to, g.players)}`]), ' ', el('span', 'side', at)),
+      el('p', '', el('b', '', chief(to, g)), ...(automat ? [] : [` — ${place(to, g)}`]), ' ', el('span', 'side', at)),
       ...[here, ...lines].map((line) => el('p', '', line)), node);
   }
 
@@ -100,7 +100,7 @@ export function dealWindow(party: Party, sheet: Sheet, does: DealDoes): DealWind
     const g = party.game, ask = myConsentAsk(g);
     if (!ask) return;
     const { from } = ask, c = findCase(g, from, ask.case)!.case;
-    const who = chief(from, g.players), rival = district(g, from), me = district(g, ME);
+    const who = chief(from, g), rival = district(g, from), me = district(g, ME);
     const { hostGain, maxSeals } = g.rules.numbers;
     const { now, contract, later } = moveTerms(g, from, c);
     const reply = (id: string, label: string, answer: 'accept' | 'fee' | 'refuse', className: string) =>
@@ -118,7 +118,7 @@ export function dealWindow(party: Party, sheet: Sheet, does: DealDoes): DealWind
       reply('refuseIt', 'Отказать', 'refuse', 'plain'), reply('feeIt', 'Принять за печать', 'fee', 'plain'),
       reply('acceptIt', 'Принять', 'accept', 'main'));
     sheet.show('consent', 'Просьба соседа', does.title,
-      el('p', '', el('b', '', who), ` — ${place(from, g.players)} `, el('span', 'side', side(g, ME, from)),
+      el('p', '', el('b', '', who), ` — ${place(from, g)} `, el('span', 'side', side(g, ME, from)),
         ` просит принять зверя ${whereFrom(g, from, c.id)}`),
       caseLine(c), el('p', '', 'У вас законен: поселится жильцом, без дела'),
       terms,

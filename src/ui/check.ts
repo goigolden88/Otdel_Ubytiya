@@ -118,7 +118,7 @@ export function checkWindow(screen: HTMLElement, party: Party, sheet: Sheet, doe
     const onReport = node('onReport', 'На отчёт', false, report);
     if (!folders) onReport.className = 'plain'; // можно, но звать туда незачем
     return el('li', 'offer',
-      el('p', '', el('b', '', chief(seat, g.players)), ` — ${place(seat, g.players)}`),
+      el('p', '', el('b', '', chief(seat, g)), ` — ${place(seat, g)}`),
       el('p', '', report.words), ...(safe.words ? [el('p', '', safe.words)] : []),
       el('div', 'pair', onReport, node('onSafe', 'На сейф', true, safe)));
   }
@@ -143,7 +143,7 @@ export function checkWindow(screen: HTMLElement, party: Party, sheet: Sheet, doe
       tell();
     };
     sheet.show('safeSeal', 'Доплатить печатью?', does.title,
-      el('p', 'small', `Кляуза на сейф: ${chief(target, g.players)} — ${place(target, g.players)}`),
+      el('p', 'small', `Кляуза на сейф: ${chief(target, g)} — ${place(target, g)}`),
       el('div', 'die-box', dieFace(die)),
       el('p', 'roll-words', `${rollWords(die, 0, 0, rollFrom(g, 'safe'))}: не хватает ${cost}`),
       el('p', '', `Доплатите — сейф вскроют: ${signed(safeGain)} за каждую папку, а пуст — вам ${signed(-complaintFee)}, хозяину ${signed(safeSorry)}.`),
@@ -167,7 +167,7 @@ export function checkWindow(screen: HTMLElement, party: Party, sheet: Sheet, doe
     terms.id = 'checkTerms';
     const done = () => close(v.total, '');
     sheet.show('check', 'Карта проверки', done,
-      el('p', 'small', `Кляуза на ${v.safe ? 'сейф' : 'отчёт'}: ${chief(v.target, g.players)} — ${place(v.target, g.players)}`),
+      el('p', 'small', `Кляуза на ${v.safe ? 'сейф' : 'отчёт'}: ${chief(v.target, g)} — ${place(v.target, g)}`),
       el('div', 'die-line', dieFace(v.die), el('p', 'roll-words', v.roll)),
       card, found, ...recordList('checkRecords', v.records), terms,
       el('div', 'bar', el('div', 'bar-buttons', late(button('closeWindow', 'К участку', 'main', done)))));
@@ -187,7 +187,7 @@ export function checkWindow(screen: HTMLElement, party: Party, sheet: Sheet, doe
     // Ревизия и сверка идут по кругу: кого уже проверили — видно.
     const rows = d.by === null ? checkRows(g, opening(g)) : [];
     sheet.show('defence', d.by === null ? quarterCard(g)!.title : 'На вас кляуза', does.title,
-      el('p', '', d.by === null ? 'Проверяют ваш отчёт' : `Ваш отчёт проверяют по кляузе: ${chief(d.by, g.players)} — ${place(d.by, g.players)}`),
+      el('p', '', d.by === null ? 'Проверяют ваш отчёт' : `Ваш отчёт проверяют по кляузе: ${chief(d.by, g)} — ${place(d.by, g)}`),
       el('div', 'die-line', dieFace(d.die), el('p', 'roll-words', `${d.roll}. Ровно столько и вышло: можно отбиться`)),
       el('p', '', d.kept), el('p', '', d.loss), ...recordList('defenceRecords', d.records),
       ...(rows.length ? [el('h3', '', 'Уже проверены'), checkList(rows, g.players, false)] : []),

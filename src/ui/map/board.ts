@@ -30,7 +30,7 @@ export const samePlace = (a: PlaceId | null, b: PlaceId | null): boolean => JSON
 
 export const casesAt = (g: Game, at: PlaceId): Case[] => ('seat' in at ? district(g, at.seat).open : g.zones[at.zone]!);
 export const placeName = (g: Game, at: PlaceId): string =>
-  ('seat' in at ? place(at.seat, g.players).slice(1, -1) : TABLES[g.players].zones[at.zone]!);
+  ('seat' in at ? place(at.seat, g).slice(1, -1) : TABLES[g.players].zones[at.zone]!);
 
 export interface BoardDoes {
   pick(place: PlaceId | null, caseId: number | null): void;
@@ -265,7 +265,7 @@ export function board(does: BoardDoes): Board {
         at(46, 18.6, 1, line(56, d.streak, d.contracts))]),
       ...(vetoed(g, seat) ? [vetoStamp(24, 45, 0.98 * Math.max(1, 1 / spot.scale))] : []),
       plate(g, seat, 105, !automat, spot.scale),
-      hit(`place-d${seat}`, 0, 0, RIVAL.width, Math.max(RIVAL.height, finger / spot.scale), `Участок ${place(seat, g.players)}, ${chief(seat, g.players)}: баллы ${count(d.points)}, открытых дел ${d.open.length}${offered(aims.seats.get(seat))}`, () => does.pick(id, null), samePlace(chosen.place, id) && chosen.case === null),
+      hit(`place-d${seat}`, 0, 0, RIVAL.width, Math.max(RIVAL.height, finger / spot.scale), `Участок ${place(seat, g)}, ${chief(seat, g)}: баллы ${count(d.points)}, открытых дел ${d.open.length}${offered(aims.seats.get(seat))}`, () => does.pick(id, null), samePlace(chosen.place, id) && chosen.case === null),
       ...shown.map((one, i) => piece(g, one, 15 + i * step, 103, 0.66, id, { place: null, case: null }, aims, spot, RIVAL, alike[i]!)),
       ...(more ? [moreTag(17 + shown.length * step, 86, more, Math.max(1, 1 / spot.scale))] : []));
     node.setAttribute('class', seatClass(seat, automat));
@@ -302,7 +302,7 @@ export function board(does: BoardDoes): Board {
       at(176, 3, 1, line(100, d.streak, d.contracts)),
       plate(g, ME, 124, true, spot.scale),
       group('pens', ...Array.from({ length: actions }, (_, i) => at(294 + i * 15, 24, 1, pen()))),
-      hit('place-d0', 0, 0, OWN.width, OWN.height, `Ваш участок ${place(ME, g.players)}: баллы ${count(d.points)}, печатей ${d.seals}, действий ${actions}, открытых дел ${d.open.length}`, () => does.pick(id, null), samePlace(chosen.place, id) && chosen.case === null),
+      hit('place-d0', 0, 0, OWN.width, OWN.height, `Ваш участок ${place(ME, g)}: баллы ${count(d.points)}, печатей ${d.seals}, действий ${actions}, открытых дел ${d.open.length}`, () => does.pick(id, null), samePlace(chosen.place, id) && chosen.case === null),
       ...shown.map((one, i) => {
         const height = Math.max(tokenHeight(one) + 4, finger / spot.scale);
         return piece(g, one, FIRST + i * step, 122, 1, id, chosen, aims, spot, OWN, alike[d.open.indexOf(one)]!, { x: FIRST + (i - 0.5) * step, y: 127 - height, w: step, h: height });
@@ -441,7 +441,7 @@ export function board(does: BoardDoes): Board {
       const along = middle(cell) + (i - (seats.length - 1) / 2) * (cell ? 11.5 : 9.6) * size;
       const node = group('', ...(lap ? [svg('path', { class: 'lap', d: oval(0, 0, 10) })] : []), pawn(seat)), tag = lap ? lapTag(lap * LAPS) : null;
       if (tag) tags.push(tag);
-      node.append(svg('title', {}, `${chief(seat, g.players)}: ${count(district(g, seat).points)}`));
+      node.append(svg('title', {}, `${chief(seat, g)}: ${count(district(g, seat).points)}`));
       const rim = 9.4 * size;                // за край не выглядывает
       const put = (s: number) => {
         const p = point(s);

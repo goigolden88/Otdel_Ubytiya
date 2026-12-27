@@ -25,7 +25,7 @@ export function reportScreen(g: Game, onAgain: () => void, onTitle: () => void):
     const { points, departed } = g.districts[seat]!;
     return el('li', seat === ME ? 'own' : '',
       el('b', 'place', String(i + 1)),
-      el('span', 'place-name', el('b', '', chief(seat, g.players)), ` — ${place(seat, g.players)}`),
+      el('span', 'place-name', el('b', '', chief(seat, g)), ` — ${place(seat, g)}`),
       el('span', 'facts', el('span', 'fact', 'Баллы ', el('b', '', count(points))), el('span', 'fact', 'Убыло ', el('b', '', String(departed)))),
       articles(accounts[seat]!), el('p', 'small safe-open', safeWords(g, seat)));
   }));
@@ -38,7 +38,7 @@ export function reportScreen(g: Game, onAgain: () => void, onTitle: () => void):
 
   return el('section', 'screen',
     el('h1', 'heading', 'Годовой отчёт'),
-    el('p', 'stamp', winner === ME ? 'Лучший отдел года — ваш' : `Лучший отдел года — ${chief(winner, g.players)}`),
+    el('p', 'stamp', winner === ME ? 'Лучший отдел года — ваш' : `Лучший отдел года — ${chief(winner, g)}`),
     how, mine, ...equal,
     rows,
     el('h2', '', 'Протокол нелепых дел'), odd,

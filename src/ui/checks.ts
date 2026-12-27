@@ -141,7 +141,7 @@ export function verdict(g: Game): Verdict {
   const sum = (seat: number) => entries.reduce((all, e) => (e.kind === 'points' && e.seat === seat ? all + e.amount : all), 0);
   const terms = [
     { label: 'Вам', amount: sum(ME) },
-    ...(sum(target) ? [{ label: chief(target, g.players), amount: sum(target) }] : []),
+    ...(sum(target) ? [{ label: chief(target, g), amount: sum(target) }] : []),
   ];
   const base = { target, safe, terms, total: sum(ME) };
 
@@ -200,7 +200,7 @@ export interface Defence { die: number; by: number | null; roll: string; kept: s
 export function defence(g: Game): Defence {
   const { die, by } = myAuditAsk(g)!, { folders } = district(g, ME);
   const { auditFrom, auditFee, complaintGain, complaintFee } = g.rules.numbers;
-  const lost = auditLoss(folders), theirs = (amount: number) => (by === null ? '' : `, ${chief(by, g.players)} — ${points(amount)}`);
+  const lost = auditLoss(folders), theirs = (amount: number) => (by === null ? '' : `, ${chief(by, g)} — ${points(amount)}`);
   return {
     die, by, roll: auditRoll(die, folders, auditFrom),
     kept: `Отобьётесь: −1 печать, папки целы${theirs(-complaintFee)}`,

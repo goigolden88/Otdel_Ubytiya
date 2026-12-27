@@ -93,7 +93,7 @@ export function targets(g: Game, move: Move, chosen: Chosen, asking: Asking | nu
 const SIGN_AGAIN = 'Коснитесь его ещё раз — это подпись.';
 function stepWords(g: Game, move: Move, chosen: Chosen, at: string | null): string {
   if (move.kind === 'end') return 'Закончите ход — кнопка внизу. Почему?';
-  const to = 'to' in move ? chief(move.to, g.players) : '';
+  const to = 'to' in move ? chief(move.to, g) : '';
   const rows: readonly [RegExp, string][] = [
     [/^go-sign-/, 'Коснитесь надписи «подпись» в синей рамке.'], [/^sign-/, 'Осталась кнопка «Подписать» ниже.'],
     [/^piece-|^tab-\d/, 'case' in move && move.case === chosen.case ? SIGN_AGAIN : `Коснитесь зверя в синей рамке${'case' in move ? `: ${caseText(g, findCase(g, ME, move.case)!.case).name}` : ''}.`],

@@ -132,7 +132,7 @@ const chip = (habit: keyof typeof HABITS, banned: boolean): HTMLElement => {
 function beastBody(g: Game, at: PlaceId, c: Case, look: Look): HTMLElement[] {
   const { name, text } = caseText(g, c), mine = !('seat' in at) || at.seat === ME, { plan } = district(g, ME);
   const bans = 'seat' in at ? district(g, at.seat).bans : [];
-  const lawful = neighbours(g, ME).filter((seat) => isLawful(district(g, seat), c)).map((seat) => place(seat, g.players));
+  const lawful = neighbours(g, ME).filter((seat) => isLawful(district(g, seat), c)).map((seat) => place(seat, g));
   const bonus = mine ? planBonus(g, c) : 0, marks = mine ? look.trace.marks(c) : [];
   return [
     el('div', 'about',
@@ -211,7 +211,7 @@ function ownBody(g: Game, look: Look): HTMLElement[] {
 
 function rivalBody(g: Game, seat: number, look: Look): HTMLElement[] {
   const d = district(g, seat), { doors, folders } = safeView(g, ME, seat), at = side(g, ME, seat), automat = isAutomat(seat, g.players);
-  const name = chief(seat, g.players), face = chiefPicture(name);
+  const name = chief(seat, g), face = chiefPicture(name);
   return [
     // Лицо — сбоку от двух строк: высоты листа не отнимает.
     el('div', 'chief', ...(face ? [face] : []), el('div', 'chief-words',

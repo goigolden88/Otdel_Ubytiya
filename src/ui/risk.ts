@@ -78,7 +78,7 @@ export function riskWindow(screen: HTMLElement, party: Party, sheet: Sheet, does
   // ── Что на кону ──
 
   function where(g: Game, bet: Bet, choice: readonly Case[]): string {
-    const own = `Ваш участок ${place(ME, g.players)}`;
+    const own = `Ваш участок ${place(ME, g)}`;
     const zone = (z: number) => `«${TABLES[g.players].zones[z]!}»`;
     if (bet.for === 'raid') return `${own} и зона ${zone(bet.zone)} — все дела разом`;
     const id = bet.for === 'force' ? bet.case : (choice[0]?.id ?? (bet.for === 'meeting' ? bet.cases[0]! : 0));

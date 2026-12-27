@@ -201,7 +201,7 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
     if (done) {
       const { contracts } = district(party.game, ME);
       const { points, closed } = result(done.before, [done.case], done.deal === 'move' ? `Договор № ${contracts} заключён. ` : 'Дело переслано. ');
-      leave(done.before, done.case, closed ? 'left' : 'sent', points, place(done.to, party.game.players));
+      leave(done.before, done.case, closed ? 'left' : 'sent', points, place(done.to, party.game));
     }
     windowClosed();
   }
@@ -374,7 +374,7 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
   }
 
   function whyWords(at: PlaceId, { why }: Aim): string {
-    return `${'seat' in at && at.seat !== ME ? `${chief(at.seat, party.game.players)}: ` : ''}${why}`;
+    return `${'seat' in at && at.seat !== ME ? `${chief(at.seat, party.game)}: ` : ''}${why}`;
   }
 
   const go = (run: () => void) => () => {
@@ -432,7 +432,7 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
     const { deal: kind, id, offer } = question, c = findCase(g, ME, id)!.case, { streak } = district(g, ME);
     const { now, contract, later } = moveTerms(g, ME, c), plan = planBonus(g, c);
     return {
-      title: `${caseText(g, c).name} → ${chief(offer.to, g.players)}`, no,
+      title: `${caseText(g, c).name} → ${chief(offer.to, g)}`, no,
       lines: [...offer.lines, ...(kind === 'move' ? [`Вам: ${signed(now + plan)} сразу${plan ? ' — вместе с личным планом' : ''}, договор № ${contract} — ещё ${signed(later)} в отчёте.`] : []),
         ...(breaks(g) ? [`Серия вымпелов прервётся: подряд — ${streak}.`] : [])],
       yes: { id: 'dealGo', label: `${DEAL_TEXTS[kind].button}${offer.fee ? ' · −1 печать' : ''}`, off: false, run: go(() => make(kind, id, offer.to)) },
@@ -499,7 +499,7 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
       return;
     }
     if (showing) {
-      line.textContent = `${replied}${showing.actor === null ? 'Новый квартал' : showing.actor === ME ? 'Ваш ход' : `Ходит ${chief(showing.actor, g.players)}`}`;
+      line.textContent = `${replied}${showing.actor === null ? 'Новый квартал' : showing.actor === ME ? 'Ваш ход' : `Ходит ${chief(showing.actor, g)}`}`;
       buttons.append(next());
       return;
     }
@@ -518,7 +518,7 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
         : g.turn!.actions ? `Ваш ход: ${noSign(g)}` : 'Действия кончились'}`;
       buttons.append(button('endTurn', 'Закончить ход', 'main', () => endTurn(false)));
     } else {
-      line.textContent = `${replied || mover}${g.turn ? `Ходит ${chief(g.turn.seat, g.players)}` : 'Канцелярия совещается'}`;
+      line.textContent = `${replied || mover}${g.turn ? `Ходит ${chief(g.turn.seat, g)}` : 'Канцелярия совещается'}`;
       buttons.append(next());
     }
   }
@@ -542,7 +542,7 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
     helper.frame(g, chosen, question && (question.kind === 'deal' ? { kind: 'deal', move: { kind: question.deal, case: question.id, to: question.offer.to } } : question));
     screen.className = helper.on() ? 'field advised-field' : 'field';
     fill(sheetBox, ...panel(g, { chosen, advice: { card: cardWaits(party) ? [] : helper.card(), line: helper.line() }, acts: actsNow(g), trace: traces(g), trail: papers(g), gone, asked: asked(g), planned: last?.plan ?? 0, refused: refused?.why ?? null, pick: question?.kind === 'gather' ? touch : pick,
-      gather: targets.gather, pointed: hint ? `Ход — жетоном на карте. ${chief(pointed!, g.players)}: ${hint.words}${hint.note ? `. ${hint.note}` : ''}.` : null }));
+      gather: targets.gather, pointed: hint ? `Ход — жетоном на карте. ${chief(pointed!, g)}: ${hint.words}${hint.note ? `. ${hint.note}` : ''}.` : null }));
     fill(journal, ...news(g));
     bar(g);
     helper.settle();
@@ -573,7 +573,7 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
     const seat = turns[turns.length - 2];   // последняя запись — тот, кто ходит сейчас
     if (seat === undefined || seat === ME || !g.turn) return '';
     const gain = district(g, seat).points - district(was, seat).points;
-    return gain ? `${chief(seat, g.players)}: ${signed(gain)}. ` : '';
+    return gain ? `${chief(seat, g)}: ${signed(gain)}. ` : '';
   }
 
   render();

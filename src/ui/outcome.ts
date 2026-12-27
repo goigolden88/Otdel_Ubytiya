@@ -216,7 +216,7 @@ export function outcome(before: Game, after: Game, bet: Venture): Outcome {
     if (fee) out.changes.push(points(fee));
     for (const e of entries) {
       if (e.kind === 'seals' && e.why === 'consequence') out.changes.push(`Печатей ${count(e.amount)}`);
-      if (e.kind === 'points' && e.seat !== ME) out.changes.push(`${chief(e.seat, after.players)}: ${points(e.amount)}`);
+      if (e.kind === 'points' && e.seat !== ME) out.changes.push(`${chief(e.seat, after)}: ${points(e.amount)}`);
     }
     const thicker = id === null ? null : findCase(after, ME, id);
     if (thicker) out.changes.push(`${caseText(after, thicker.case).name}: дело теперь ${THICKNESS[thicker.case.thickness]}, подписей нужно ${thicker.case.thickness}`);

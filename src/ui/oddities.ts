@@ -23,7 +23,7 @@ export interface Oddity {
 const FATES = { handed: 'Дошла до годового отчёта', seized: 'Изъята проверкой', found: 'Найдена в сейфе' } as const;
 
 function candidates(g: Game): Oddity[][] {
-  const at = (seat: number) => place(seat, g.players);
+  const at = (seat: number) => place(seat, g);
   const own = (seat: number) => `${at(seat)}${seat === ME ? ' (вы)' : ''}`;
   const cases = casesOf(g.log);
   const lists: Record<Oddity['kind'], Oddity[]> = {

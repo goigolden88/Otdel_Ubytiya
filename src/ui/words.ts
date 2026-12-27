@@ -3,7 +3,8 @@
 import { CASES, type CaseText } from '../data/cases.ts';
 import { HABIT_IDS, type Habit } from '../data/habits.ts';
 import { DEPARTURES } from '../data/report.ts';
-import { CHIEFS, DISTRICTS, SMEZHNIK } from '../data/tables.ts';
+import { CHIEFS, DISTRICTS, SMEZHNIK, YOU } from '../data/tables.ts';
+import { ME } from '../party.ts';
 import { neighbours } from '../rules/state.ts';
 import type { Case, Game, LogEntry } from '../rules/types.ts';
 import { firstCase, pick } from './papers.ts';
@@ -28,10 +29,14 @@ export const until = (quarter: number, quarters: number): string =>
   (quarter >= quarters ? 'до конца года' : `до конца квартала ${quarter}`);
 
 export const isAutomat = (seat: number, players: number): boolean => seat >= players;
-export const chief = (seat: number, players: number): string => (isAutomat(seat, players) ? SMEZHNIK : CHIEFS[seat]!);
+// Кто за столом. Имя, начальник, цвет и фигура — от участка, а не от номера места.
+export type Seating = Pick<Game, 'players' | 'faces'>;
+export const faceOf = ({ faces }: Seating, seat: number): number => faces?.[seat] ?? seat;
+export const chief = (seat: number, g: Seating): string =>
+  (isAutomat(seat, g.players) ? SMEZHNIK : seat === ME ? YOU : CHIEFS[faceOf(g, seat)]!);
 // «Опушка»; у «Смежника» участок — он сам.
-export const place = (seat: number, players: number): string =>
-  `«${isAutomat(seat, players) ? SMEZHNIK : DISTRICTS[seat]!}»`;
+export const place = (seat: number, g: Seating): string =>
+  `«${isAutomat(seat, g.players) ? SMEZHNIK : DISTRICTS[faceOf(g, seat)]!}»`;
 
 // С какой стороны граничит; не граничит — пусто.
 export function side(g: Game, me: number, seat: number): string {

@@ -103,15 +103,15 @@ export function whatWords(g: Game, move: Move): string {
     case 'raid':
       return `Рискните самовывозом: ваш участок и ${zoneName(g, move.zone)}`;
     case 'move':
-      return `Переселите к соседу: ${nameOf(g, move.case)} → ${chief(move.to, g.players)}`;
+      return `Переселите к соседу: ${nameOf(g, move.case)} → ${chief(move.to, g)}`;
     case 'send':
-      return `Перешлите дело соседу: ${nameOf(g, move.case)} → ${chief(move.to, g.players)}`;
+      return `Перешлите дело соседу: ${nameOf(g, move.case)} → ${chief(move.to, g)}`;
     case 'folder':
       return 'Положите папку в отчёт';
     case 'door':
       return 'Спрячьте папку в сейф';
     case 'complaint':
-      return `Пожалуйтесь на ${move.safe ? 'сейф' : 'отчёт'}: ${chief(move.target, g.players)}`;
+      return `Пожалуйтесь на ${move.safe ? 'сейф' : 'отчёт'}: ${chief(move.target, g)}`;
     case 'end':
       return 'Закончите ход';
     case 'risk':
