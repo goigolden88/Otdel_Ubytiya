@@ -22,7 +22,10 @@ export interface Sheet {
   hint(id: 'seal' | 'consent'): HTMLElement[]; // подсказка первой партии, в панели окна
 }
 
-export function sheetWindow(screen: HTMLElement, does: SheetDoes, hint: Sheet['hint']): Sheet {
+// Советчик в окне: его слова — сразу под заголовком, его знак — на кнопке ответа.
+export interface SheetAdvice { inWindow(step: string): HTMLElement[]; markWindow(): void }
+
+export function sheetWindow(screen: HTMLElement, does: SheetDoes, hint: Sheet['hint'], advice: SheetAdvice): Sheet {
   const sheet = el('div', 'sheet');
   sheet.id = 'window';
   sheet.setAttribute('role', 'dialog');
@@ -51,7 +54,8 @@ export function sheetWindow(screen: HTMLElement, does: SheetDoes, hint: Sheet['h
       const heading = el('h2', '', title);
       heading.id = 'windowTitle';
       heading.tabIndex = -1;
-      fill(sheet, heading, ...children);
+      fill(sheet, heading, ...advice.inWindow(step), ...children);
+      advice.markWindow();
       sheet.scrollTop = 0;
       window.setTimeout(() => heading.focus({ preventScroll: true }));
     },

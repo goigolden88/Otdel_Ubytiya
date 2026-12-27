@@ -4,7 +4,8 @@
 import { App } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import type { Players } from './data/tables.ts';
-import { hintMemory } from './hints.ts';
+import { adviceMemory } from './advice.ts';
+import { hintMemory, type Hints } from './hints.ts';
 import { createParty, restoreParty, type Party } from './party.ts';
 import type { Game } from './rules/types.ts';
 import { erase, load, save } from './save.ts';
@@ -20,12 +21,16 @@ type Screen = 'title' | 'new-game' | 'game' | 'protocol' | 'rules' | 'report';
 
 const root = document.querySelector<HTMLElement>('#app')!;
 const hints = hintMemory();
+const advice = adviceMemory();
+// Советчик говорит о том же и подробнее: при нём подсказки первой партии молчат.
+const quiet: Hints = { ...hints, wants: (id) => !advice.on() && hints.wants(id) };
 
 let party: Party | null = restoreParty(load()); // начатая: до годового отчёта
 let report: Game | null = null;             // последняя сданная в этом запуске
 let drawn: Screen = 'title';                // что на экране: от истории отстаёт на миг
 let closeQuestion: (() => void) | null = null;
 const view = newView();                     // каким оставили поле
+let section: string | null = null;          // раздел «Правил», который открыл советчик
 
 // Прогон и разбор ошибок задают зерно в адресе: ?seed=7, следующая партия — 8.
 const givenSeed = new URLSearchParams(location.search).get('seed');
@@ -38,7 +43,8 @@ function takeSeed(): number {
 // ── Партия ──
 
 // Поле встаёт на место «Новой партии» или отчёта: «Назад» с него — титул.
-function start(players: Players): void {
+function start(players: Players, adviser = advice.on()): void {
+  advice.choose(adviser);
   hints.newParty();
   party = createParty(players, takeSeed());
   save(party);
@@ -75,18 +81,21 @@ const question = {
 };
 
 function build(screen: Screen): HTMLElement {
-  if (screen === 'new-game') return newGameScreen(start, back);
+  if (screen === 'new-game') return newGameScreen(start, back, advice.chosen() ? advice.on() : !hints.restorable() && !party);
   if (screen === 'report' && report) {
     const { players } = report;
     return reportScreen(report, () => start(players), toTitle);
   }
-  if (screen === 'rules') return rulesScreen(hints, back);
+  if (screen === 'rules') return rulesScreen(hints, back, advice, section);
   if (screen === 'title' || !party) {
     return titleScreen(party && party.game, {
       ...question,
       resume: () => open('game'),
       newGame: () => open('new-game', closeQuestion !== null),
-      rules: () => open('rules'),
+      rules: () => {
+        section = null;
+        open('rules');
+      },
     });
   }
   if (screen === 'protocol') return protocolScreen(party.game, back);
@@ -95,9 +104,12 @@ function build(screen: Screen): HTMLElement {
     moved: () => save(party),
     title: toTitle,
     protocol: () => open('protocol'),
-    rules: () => open('rules'),
+    rules: (about) => {
+      section = about ?? null;
+      open('rules');
+    },
     report: finish,
-  }, hints, view);
+  }, quiet, view, advice);
 }
 
 function draw(screen: Screen): void {
@@ -105,6 +117,7 @@ function draw(screen: Screen): void {
   closeQuestion = null;
   fill(root, build(screen));
   window.scrollTo(0, 0);
+  if (screen === 'rules' && section) document.getElementById(`rules-${section}`)?.scrollIntoView();
 }
 
 // ── История ──

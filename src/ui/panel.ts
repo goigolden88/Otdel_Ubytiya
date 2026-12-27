@@ -38,16 +38,17 @@ export interface Look {
   gather: { fit: readonly number[]; picked: readonly number[] } | null; // собрание: вкладки выбирают, кого звать
   pointed: string | null;                   // что предложит сосед, на которого навели
   refused: string | null;                   // почему туда нельзя: места только что коснулись
+  advice: { card: readonly HTMLElement[]; line: readonly HTMLElement[] }; // советчик: целиком и одной строкой
   pick(place: PlaceId | null, caseId: number | null): void;
 }
 
 export function panel(g: Game, look: Look): HTMLElement[] {
   const { place: at } = look.chosen;
   if (!at) return latest(g, look);
-  if (look.asked) return [tabs(g, at, look), el('div', 'panel-body', ...question(look.asked))];
+  if (look.asked) return [tabs(g, at, look), ...look.advice.line, el('div', 'panel-body', ...question(look.asked))];
   const note = el('p', 'refused', look.refused ?? '');
   note.setAttribute('role', 'alert');
-  return [tabs(g, at, look), el('div', 'panel-body', ...(look.refused ? [note] : []), ...(look.pointed ? [pointing(look.pointed)] : []), ...body(g, at, look))];
+  return [tabs(g, at, look), ...look.advice.line, el('div', 'panel-body', ...(look.refused ? [note] : []), ...(look.pointed ? [pointing(look.pointed)] : []), ...body(g, at, look))];
 }
 
 function pointing(words: string): HTMLElement {
@@ -90,7 +91,7 @@ function latest(g: Game, look: Look): HTMLElement[] {
   });
   const list = el('ul', 'arrivals', ...rows);
   list.id = 'arrivals';
-  return [el('div', 'panel-body', ...(rows.length ? [el('h2', '', 'Пришли в этом ходу'), list] : []), el('div', 'latest', ...news(g, false)))];
+  return [el('div', 'panel-body', ...look.advice.card, ...(rows.length ? [el('h2', '', 'Пришли в этом ходу'), list] : []), el('div', 'latest', ...news(g, false)))];
 }
 
 // ── Место: кто на нём ──

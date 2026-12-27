@@ -1,9 +1,10 @@
 // Экран «Правила»: показывает слова из rules-text.ts, длинные части свёрнуты. Здесь же
-// возвращают подсказки первой партии.
+// возвращают подсказки первой партии и зовут или отпускают советчика.
 
 import { LADDERS, NUMBERS } from '../data/numbers.ts';
 import { OPTIONS } from '../data/options.ts';
 import { TABLES } from '../data/tables.ts';
+import type { AdviceMemory } from '../advice.ts';
 import type { Hints } from '../hints.ts';
 import { button, el } from './dom.ts';
 import { itemPicture } from './map/items.ts';
@@ -22,22 +23,32 @@ function body({ lines, rows, items }: RulesSection): HTMLElement[] {
   return [...things, ...table, ...lines.map((line) => el('p', '', line))];
 }
 
-export function rulesScreen(hints: Hints, onBack: () => void): HTMLElement {
+function adviserSwitch(advice: AdviceMemory): HTMLElement {
+  const node = button('adviserSwitch', '', 'plain', () => { advice.choose(!advice.on()); write(); });
+  const write = (): void => { node.textContent = advice.on() ? 'Играть без советчика' : 'Играть с советчиком'; };
+  write();
+  return node;
+}
+
+// section — раздел, ради которого открыли: он развёрнут.
+export function rulesScreen(hints: Hints, onBack: () => void, advice: AdviceMemory | null = null, open: string | null = null): HTMLElement {
   const sections = rulesText(NUMBERS, LADDERS, TABLES, OPTIONS).map((section) => {
     const node = section.folded
       ? el('details', 'rules-part', el('summary', '', section.title), ...body(section))
       : el('section', 'rules-part', el('h2', '', section.title), ...body(section));
     node.id = `rules-${section.id}`;
+    if (section.id === open) node.setAttribute('open', '');
     return node;
   });
 
   const again = el('div', 'actions');
+  if (advice) again.append(adviserSwitch(advice));
   if (hints.restorable()) {
     again.append(button('hintsBack', 'Вернуть подсказки', 'plain', () => {
       hints.restore();
       const done = el('p', 'question', 'Подсказки вернулись: появятся в партии');
       done.setAttribute('role', 'status');
-      again.textContent = '';
+      document.getElementById('hintsBack')!.remove();
       again.append(done);
     }));
   }
