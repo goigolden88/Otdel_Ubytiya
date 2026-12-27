@@ -1744,7 +1744,8 @@ function watchFaults() {
   if (bar.bottom > innerHeight + 1) out.push('полоса за краем экрана');
   if (sheet && Math.min(bar.right, sheet.right) - Math.max(bar.left, sheet.left) > 1 && Math.min(bar.bottom, sheet.bottom) - Math.max(bar.top, sheet.top) > 1) out.push('окно на полосе');
   const panel = document.getElementById('panel').getBoundingClientRect();
-  for (const node of sheet ? [] : [...document.querySelectorAll('#advice > *')].slice(0, 2)) {
+  // Ход — всегда, причина — везде, кроме самых низких телефонов боком: там её листают на паузе.
+  for (const node of sheet ? [] : [...document.querySelectorAll('#advice > *')].slice(0, innerWidth > innerHeight && innerHeight < 340 ? 1 : 2)) {
     const at = node.getBoundingClientRect();
     if (at.top < panel.top - 1 || at.bottom > panel.bottom + 1) out.push(`на листе не видно: «${node.innerText.slice(0, 40)}»`);
   }
@@ -1769,7 +1770,7 @@ async function watching(browser, address, whole) {
     if ((await watched(game)).plan === null) await watchSteps(game, ({ plan, window: shown }) => plan === null || shown !== null);
     const said = (await watched(game)).plan, before = await log();
     await fits('наблюдение на паузе');
-    for (const [width, height] of [[320, 568], [360, 740], [844, 390], [533, 320], [1920, 1080], [390, 844]]) {
+    for (const [width, height] of [[320, 568], [360, 740], [844, 390], [640, 360], [533, 320], [1920, 1080], [390, 844]]) {
       await resizeTo(game, width, height, width < 1000);
       same((await game.page.evaluate(watchFaults)).join('; '), '', `наблюдение, ${width} × ${height}`);
     }

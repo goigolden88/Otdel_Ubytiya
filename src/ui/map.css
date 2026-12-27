@@ -327,14 +327,14 @@ button.advised, .choice.advised { outline: 3px solid var(--m-advice); outline-of
   .act { font-size: 0.75rem; min-width: 3.75rem; padding-left: 0; padding-right: 0; }
 }
 @media (max-width: 30rem) { /* полоса наблюдения — за счёт листа: карта высотой 1,16 своей ширины видна вся */
-  .field.watching { --panel: clamp(7.5rem, 100vh - 116vw - 9.875rem, 12.5rem); }
+  .field.watching { --panel: clamp(7.5rem, 100vh - 116vw - 10.5rem, 12.5rem); }
 }
 @media (max-width: 30rem) and (max-height: 50rem) { /* листать некогда: причина видна вся */
   .watching .advice { gap: 0.125rem; padding: 0.25rem 0.375rem; font-size: 0.875rem; line-height: 1.2; }
 }
 @media (max-height: 43rem) {
   .field { --panel: 9rem; }
-  .field.watching { --panel: clamp(7.25rem, 100vh - 116vw - 8.5rem, 8.25rem); }
+  .field.watching { --panel: clamp(7.25rem, 100vh - 116vw - 9rem, 8.25rem); }
   .watch-bar { padding: 0.25rem 0.375rem; }
   .watch-bar button { min-height: 2.75rem; }
   .field.watching > .bar { padding-top: 0; padding-bottom: 0; }
@@ -360,7 +360,11 @@ button.advised, .choice.advised { outline: 3px solid var(--m-advice); outline-of
   .hud .quarter-card { padding: 0 0.25rem; }
   .card-words .long { font-size: 0.75rem; line-height: 1.05; }
   .field .turn-row { height: auto; flex-wrap: wrap; gap: 0.25rem 0.5rem; }
-  .watch-bar { grid-template-columns: 1fr 1fr; gap: 0.25rem; } /* в четыре столбца слова не встают */
+  .watch-bar { grid-template-columns: 1fr 1fr; gap: 0.25rem; padding: 0.25rem 0.375rem; } /* в четыре столбца слова не встают */
+  .watch-bar button { min-height: 2.75rem; font-size: 0.875rem; }
+  .watching .panel-body { padding: 0.25rem; }
+  .watching .advice { gap: 0.125rem; padding: 0.1875rem 0.375rem; font-size: 0.8125rem; line-height: 1.2; }
+  .field.watching .turn-line { font-size: 0.75rem; }
   .acts-row { flex-wrap: wrap; }
   .act { font-size: 0.75rem; min-width: 3.75rem; }
   .field .turn-line.long { flex: 1 0 100%; } /* длинные слова — строкой над кнопками */
@@ -372,6 +376,10 @@ button.advised, .choice.advised { outline: 3px solid var(--m-advice); outline-of
   .field .turn-line { font-size: 0.875rem; }
   .field .turn-line.long { font-size: 0.75rem; }
   .field > .bar button { padding: 0.25rem 0.375rem; font-size: 0.875rem; }
+  .watching .hud { flex-wrap: nowrap; }     /* шапка в строку: название события — в карте квартала */
+  .watching .hud .quarter-card { order: 0; flex: 1; }
+  .watching .hud .quarter-card b { display: none; }
+  .watching .hud .quarter-card .small { font-size: 0.6875rem; }
 }
 @media (min-width: 33rem) and (max-width: 35.99rem) and (min-aspect-ratio: 11/10) {
   .field .turn-line { flex: 1 0 100%; }
