@@ -6,6 +6,7 @@ import { preview } from 'vite';
 import {
   createParty, isMyTurn, ME, myAuditAsk, myConsentAsk, myRiskAsk, mySafeAsk, mySealAsk, openQuarter, playOn, playToMe, waitsForMe,
 } from '../src/party.ts';
+import { advise } from '../src/rules/advice.ts';
 import { asksFee, paysFee } from '../src/rules/bots.ts';
 import { act } from '../src/rules/game.ts';
 import { whyNot } from '../src/rules/moves.ts';
@@ -188,6 +189,29 @@ export async function playByAdvice(game, onStep = async () => {}) {
   }
   throw new Error('партия по советам не дошла до отчёта');
 }
+
+// Партия, где человек слушает советчика: на каком вопросе он скажет нужное и как скоро.
+const adviceFor = (what, players, wanted, limit = 12) => () => search(what, (seed) => {
+  const { game, styles } = createParty(players, seed);
+  let g = game;
+  for (let asked = 0; g.ask && asked < limit;) {
+    if (!waitsForMe(g)) g = playToMe(g, styles);
+    else {
+      const { move } = advise(g, new Set());
+      if (wanted(g, move)) return { bots: players - 1, move };
+      g = act(g, move);
+      asked++;
+    }
+  }
+  return null;
+});
+export const ADVICE = {
+  door:      adviceFor('совет: папку в сейф', 4, (_, move) => move.kind === 'door', 30),
+  complaint: adviceFor('совет: пожаловаться', 4, (_, move) => move.kind === 'complaint', 30),
+  consent:   adviceFor('просьба соседа', 4, (g) => myConsentAsk(g) !== null),
+  risk:      adviceFor('рисковая карта первой', 2, (g) => g.quarter === 1 && !g.log.some((e) => e.kind === 'turn') && myRiskAsk(g)),
+  seal:      adviceFor('доплатить печатью', 3, (g) => mySealAsk(g) !== null),
+};
 
 // Закрыть карту квартала; на рисковой — отказаться.
 export async function readCard(game) {

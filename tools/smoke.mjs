@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { EVENTS, FINAL_AUDIT } from '../src/data/events.ts';
 import { launch, sleep } from './browser.mjs';
 import {
-  DEALS, OPENER, PAPERS, QUARTERS, RISKS, ROOT, askToEnd, choose, endTurn, hurryOn, litPlaces, look, measure, mine, motionOver, nowOn, openComplaint,
+  ADVICE, DEALS, OPENER, PAPERS, QUARTERS, RISKS, ROOT, askToEnd, choose, endTurn, hurryOn, litPlaces, look, measure, mine, motionOver, nowOn, openComplaint,
   openDeal, openFolder, openGame, openRisk, passTurn, passTurns, pieceId, playByAdvice, playToReport, reachable, readCard, resizeTo, seeStep, serve, sign, startParty as start,
   toFinalAudit, toMyTurn as reachMyTurn, withSeed, writeFolders,
 } from './play.mjs';
@@ -1600,6 +1600,20 @@ function adviceFaults() {
   return out;
 }
 
+// Выполняется в странице: в окне не видны кнопка со знаком или сам совет.
+function hiddenInWindow() {
+  const out = [], sheet = document.getElementById('window'), frame = sheet.getBoundingClientRect();
+  const seen = (el) => {
+    const box = el.getBoundingClientRect(), x = box.left + box.width / 2;
+    return [box.top + 3, box.top + box.height / 2, box.bottom - 3].every((y) => y > frame.top && y < frame.bottom && el.contains(document.elementFromPoint(x, y)));
+  };
+  const button = sheet.querySelector('.advised');
+  if (!button) out.push('знака нет');
+  else if (!seen(button)) out.push(`не видна кнопка ${button.id}`);
+  if (!seen(document.querySelector('#windowAdvice .advice-what'))) out.push('не видно, что советуют');
+  return out;
+}
+
 async function adviser(browser, address, whole) {
   await step('новичку советчика предлагают сразу; при нём подсказки первой партии молчат', async () => {
     game = await openGame(await browser.newContext(), withSeed(address, SEED));
@@ -1626,6 +1640,48 @@ async function adviser(browser, address, whole) {
     await game.click('#adviserOn');
     await game.see('.advised');
     check(!await game.has('#hint'), 'подсказка при советчике');
+  });
+  for (const [width, height] of whole ? [[390, 844], [320, 640]] : []) {
+    for (const [what, name] of Object.entries({ door: 'папка в сейф', complaint: 'кляуза', consent: 'просьба соседа' })) {
+      const { seed, bots } = ADVICE[what]();
+      await step(`окно «${name}», ${width} × ${height}: кнопка из совета и сам совет видны без прокрутки (зерно ${seed})`, async () => {
+        const other = game;
+        game = await openGame(await browser.newContext(), withSeed(address, seed), { width, height });
+        await startParty(bots, { unread: true, adviser: true });
+        const wanted = { door: ['folder', 'toSafe'], complaint: ['complaint', 'on'], consent: ['consent', ''] }[what];
+        let met = false;
+        await playByAdvice(game, async ({ window: shown, target }) => {
+          if (!shown || !target) return true;
+          await sleep(100);
+          same((await game.page.evaluate(hiddenInWindow)).join('; '), '', `${shown} → ${target}`);
+          met = shown === wanted[0] && target.startsWith(wanted[1]);
+          return !met;
+        });
+        check(met, 'до нужного окна партия не дошла');
+        await game.page.close();
+        game = other;
+      });
+    }
+  }
+  if (whole) await step('вопрос открылся вместе с полем — новая партия, перезагрузка: знак на кнопке стоит', async () => {
+    const other = game;
+    for (const what of ['risk', 'seal', 'consent']) {
+      const { seed, bots } = ADVICE[what](), kind = { risk: 'gamble', seal: 'seal', consent: 'consent' }[what];
+      game = await openGame(await browser.newContext(), withSeed(address, seed));
+      await startParty(bots, { unread: true, adviser: true });
+      const mark = () => game.page.evaluate(() => document.querySelector('#window .advised')?.id ?? 'знака нет');
+      if (what === 'risk') {
+        await seeStep(game, kind);
+        check(await mark() !== 'знака нет', 'новая партия, рисковая карта: кнопка без знака');
+      } else await playByAdvice(game, async ({ window: shown }) => shown !== kind);
+      const was = await mark();
+      check(was !== 'знака нет', `${kind}: знака нет`);
+      await game.page.reload();
+      await seeStep(game, kind);
+      same(await mark(), was, `${kind}: после перезагрузки`);
+      await game.page.close();
+    }
+    game = other;
   });
   if (whole) await step('партия целиком по советам, касаниями того, на чём знак: телефон, 320, боком, компьютер', async () => {
     const sizes = [[390, 844, true], [320, 568, true], [844, 390, true], [1920, 1080, false]], seen = new Set();
