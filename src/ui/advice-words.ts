@@ -3,9 +3,10 @@
 // чём сказать, выбирает самое большое слагаемое оценки. Читает новичок, который правил не
 // помнит: слова игры — только вместе с тем, что они значат.
 
+import { HABITS } from '../data/habits.ts';
 import { TABLES } from '../data/tables.ts';
 import type { Advice, Choice } from '../rules/advice.ts';
-import { costsSeal } from '../rules/advice.ts';
+import { costsSeal, restOfTurn, signsLeft } from '../rules/advice.ts';
 import type { Reason } from '../rules/bots.ts';
 import { auditLoss, auditOdds, rollBonus, rollChance, rollFrom } from '../rules/game.ts';
 import { ladderTotal, stepGain } from '../rules/ladder.ts';
@@ -42,6 +43,8 @@ const nameOf = (g: Game, id: number): string => caseText(g, caseOf(g, id)).name;
 // «гр. Филин и Чиж»: «гр.» — один раз, иначе два длинных имени не влезут в строку.
 const both = (g: Game, ids: readonly number[]): string => ids.map((id, i) => (i ? nameOf(g, id).replace('гр. ', '') : nameOf(g, id))).join(' и ');
 const zoneName = (g: Game, z: number): string => `«${TABLES[g.players].zones[z]!}»`;
+const planWords = (g: Game): string =>
+  `личный план: ${beasts(g.rules.numbers.planCases)} с привычкой «${HABITS[district(g, seatOf(g)).plan!].short}»`;
 const whereOf = (g: Game, id: number): string => {
   const { zone } = findCase(g, seatOf(g), id)!;
   return zone === null ? 'ваш участок' : `зона ${zoneName(g, zone)}`;
@@ -124,24 +127,32 @@ export function whatWords(g: Game, move: Move): string {
 
 function whySign(g: Game, { move, parts }: Choice): string {
   const { id, thickness, signs } = caseOf(g, (move as Turn<'sign'>).case), c = caseOf(g, id);
-  const { zone } = findCase(g, seatOf(g), id)!, { actions } = g.turn!;
+  const { zone } = findCase(g, seatOf(g), id)!, can = signsLeft(g);
   const rest = thickness - signs, plan = planGain(g, [c]), gain = caseValue(g, c) + jubileeValue(g, c) + plan;
   const toPennant = biggest(parts) === 'pennant';
   if (rest === 1) {
-    return `Это последняя подпись: зверь уедет, вам ${points(gain)}${plan ? `, из них ${signed(plan)} — личный план` : ''}.`
-      + (toPennant ? ` А за ход из одних подписей дают ${pennantWords(g)}.` : '');
+    return `Это последняя подпись: зверь уедет, вам ${points(gain)}${plan ? `, из них ${signed(plan)} — ${planWords(g)}` : ''}.`
+      + (toPennant && !plan ? ` А за ход из одних подписей дают ${pennantWords(g)}.` : '');
   }
-  if (rest <= actions) {
+  if (rest <= can) {
     return toPennant ? `Нужно ещё ${more(rest)}, успеете. За ход из одних подписей, когда участок почти чист, дают ${pennantWords(g)}.`
-      : `Нужно ещё ${more(rest)}, успеете за этот ход. Соберёте все — зверь уедет, вам ${points(gain)}${plan ? ' вместе с личным планом' : ''}.`;
+      : plan ? `Нужно ещё ${more(rest)}, успеете за этот ход. Зверь уедет: ${points(gain)}, из них ${signed(plan)} — ${planWords(g)}.`
+      : `Нужно ещё ${more(rest)}, успеете за этот ход. Соберёте все — зверь уедет, вам ${points(gain)}.`;
   }
-  if (isLast(g)) return `Дело закрыть уже не успеть, но за ход из одних подписей дают ${pennantWords(g)}.`;
-  return zone === null ? `Нужно ещё ${more(rest)}. За ход не успеть, но подписи не пропадут: закроете потом, вам ${points(gain)}.`
+  return zone === null ? `Нужно ещё ${more(rest)}. ${rest <= g.turn!.actions ? 'Суд разрешил одну за ход' : 'За ход не успеть'}, но подписи не пропадут: закроете потом, вам ${points(gain)}.`
     : `Дела выгоднее сейчас нет, а подпись останется. Но зона общая: ${points(gain)} возьмёт тот, кто подпишет последним.`;
 }
 
+// Во что обойдётся провал выезда и самовывоза: баллы и что пропадёт.
+function lossWords(g: Game, bet: Bet): string {
+  const { courtFee, raidFee, safeFee } = g.rules.numbers, { seals, safe } = district(g, seatOf(g)), signs = betCases(g, bet).some((c) => c.signs);
+  if (bet.for === 'force') return `${points(-courtFee)}, запрет суда${signs ? ', подписи пропадут' : ''}`;
+  const lost = [...(seals ? ['печати'] : []), ...(signs ? ['подписи'] : []), ...(safe ? ['папки сейфа'] : [])];
+  return `${signed(-raidFee - safeFee * safe)}${lost.length ? `, пропадут ${lost.join(', ')}` : ''}`;
+}
+
 const whyForce = (g: Game, move: Turn<'force'>): string =>
-  `Бросок вместо подписей, ${luck(g, betOf(move))}. Дело закроется: ${points(betGain(g, betOf(move)))}. Провал: ${points(-g.rules.numbers.courtFee)}, и суд что-нибудь запретит.`;
+  `Бросок вместо подписей, ${luck(g, betOf(move))}. Дело закроется: ${points(betGain(g, betOf(move)))}. Провал: ${lossWords(g, betOf(move))}.`;
 
 const whyMeeting = (g: Game, move: Turn<'meeting'>): string => {
   const { consequenceFee, consequenceBigFee } = g.rules.numbers;
@@ -149,15 +160,12 @@ const whyMeeting = (g: Game, move: Turn<'meeting'>): string => {
     + `Провал: неприятность, самое большее ${points(-Math.max(consequenceFee, consequenceBigFee))}.`;
 };
 
-const whyRaid = (g: Game, move: Turn<'raid'>): string => {
-  const lost = [...(district(g, seatOf(g)).seals ? ['печати'] : []), ...(betCases(g, betOf(move)).some((c) => c.signs) ? ['подписи'] : [])];
-  return `Один бросок на все дела, ${luck(g, betOf(move))}. Удача: ${points(betGain(g, betOf(move)))}. `
-    + `Провал: ${points(-g.rules.numbers.raidFee)}${lost.length ? `, пропадут ${lost.join(' и ')}` : ''}.`;
-};
+const whyRaid = (g: Game, move: Turn<'raid'>): string =>
+  `Один бросок на все дела обоих мест: ${luck(g, betOf(move))}, ${points(betGain(g, betOf(move)))}. Провал: ${lossWords(g, betOf(move))}.`;
 
 function whyMove(g: Game, move: Turn<'move'>): string {
   const c = caseOf(g, move.case), { contracts } = district(g, seatOf(g)), now = moveValue(g, c) + planGain(g, [c]);
-  return `У соседа он законен, и его примут${costsSeal(g, seatOf(g), move) ? ' за одну печать' : ''}. Вам ${points(now)} сразу и договор — ещё ${signed(stepGain(g.rules.ladders.contracts, contracts))} в конце года.`;
+  return `У соседа его привычки не запрещены. ${costsSeal(g, seatOf(g), move) ? 'За приём он возьмёт одну вашу печать. ' : ''}Вам ${points(now)} сразу и договор: ещё ${signed(stepGain(g.rules.ladders.contracts, contracts))} в конце года.`;
 }
 
 function whyFolder(g: Game): string {
@@ -171,7 +179,7 @@ function whyComplaint(g: Game, { target, safe }: Turn<'complaint'>): string {
   const { complaintGain, complaintFee, safeGain } = g.rules.numbers, d = district(g, target);
   if (safe) {
     const { doors } = safeView(g, seatOf(g), target);
-    return `Дверь закрывали ${doors} ${plural(doors, 'раз', 'раза', 'раз')}: там могут быть папки. Бросок, ${luck(g, { for: 'safe', target })}: ${signed(safeGain)} за папку. Мимо: ${signed(-complaintFee)}.`;
+    return `Дверь закрывали ${doors} ${plural(doors, 'раз', 'раза', 'раз')}: там папки или пусто. Бросок, ${luck(g, { for: 'safe', target })}: ${signed(safeGain)} за папку. Мимо или пусто: ${signed(-complaintFee)}.`;
   }
   const odds = auditOdds(g, d.folders), caught = Math.round((d.seals ? odds.sealed : odds.plain) * DIE_FACES);
   return `Папок с выдумками в отчёте — ${d.folders}, ловят в ${TIMES(caught)}. Поймают — вам ${points(complaintGain)}, а соперник потеряет папки. Нет — вам ${signed(-complaintFee)}.`;
@@ -208,8 +216,8 @@ function whyAnswer(g: Game, move: Turn<'risk' | 'seal' | 'consent'>): string {
         const card = g.rules.events[g.event!]!;
         return card.kind === 'risk' ? `${start} Тогда ${points(card.gain)}, а без неё ${points(-card.loss)}. Печать того стоит.` : start;
       }
-      if (roll.for === 'safe') return `${start} Сейф вскроют: вам ${signed(n.safeGain)} за каждую папку. Без печати вам ${points(-n.complaintFee)}.`;
-      const bad = roll.for === 'force' ? `суд и ${points(-n.courtFee)}` : roll.for === 'raid' ? `${points(-n.raidFee)}, и пропадут все печати` : 'неприятность, а дела останутся';
+      if (roll.for === 'safe') return `${start} Сейф вскроют: ${signed(n.safeGain)} за каждую папку. Но если он пуст, печать уйдёт зря, и ${points(-n.complaintFee)} — как и без неё.`;
+      const bad = roll.for === 'meeting' ? 'неприятность, а дела останутся' : lossWords(g, roll);
       return `${start} Тогда вам ${points(betGain(g, roll))}, а без неё ${bad}.`;
     }
     case 'auditSeal': {
@@ -220,7 +228,7 @@ function whyAnswer(g: Game, move: Turn<'risk' | 'seal' | 'consent'>): string {
       const c = findCase(g, ask.from, ask.case)!.case, theirs = signed(moveValue(g, c)), mine = signed(n.hostGain);
       if (move.kind === 'consent' && move.answer === 'accept') return `Вам ${points(n.hostGain)} даром: у вас зверь законен, дела на него не заведут. Соседу ${theirs} и договор.`;
       const much = isThick(g, c) ? `Вам ${mine}, а соседу сразу ${theirs} и договор.` : `Вам ${mine}, а у соседа это уже договор № ${district(g, ask.from).contracts + 1}.`;
-      return move.kind === 'consent' && move.answer === 'fee' ? `${much} ${district(g, ask.seat).seals < n.maxSeals ? 'Пусть добавит печать' : 'Пусть заплатит печатью, хоть вам и не нужна'}. Не даст — сделки не будет, но вы ничего не потеряете.`
+      return move.kind === 'consent' && move.answer === 'fee' ? `${much} Попросите за это печать. Откажется — вы лишь не получите ${mine}.`
         : `${much} Печати за это у него нет, а даром помогать сопернику незачем.`;
     }
     case 'turn':
@@ -276,8 +284,11 @@ const NAMES: Readonly<Record<string, string>> = {
 function insteadWords(g: Game, best: Choice, { move, parts, worth }: Choice): string {
   const { actions } = g.turn!, spent = best.move.kind === 'sign' ? 1 : specialCost(g, best.move.kind as Special), left = actions - spent;
   const loses = -(parts.find(({ why }) => why === 'pennant')?.amount ?? 0);
+  const rest = best.move.kind === 'sign' ? restOfTurn(g, best.move) : null;
   const because = (): string => {
-    if (move.kind !== 'sign' && loses > 0 && loses >= best.worth - worth) return 'тогда не будет вымпела — награды за ход из одних подписей.';
+    // Причина должна остаться верной и через подпись, когда до этого дойдёт черёд.
+    if (rest?.moves.some(({ kind }) => kind === move.kind)) return 'сначала важнее подпись, а это — следом.';
+    if (rest?.pennant && loses > 0 && loses >= best.worth - worth) return 'тогда не будет вымпела — награды за ход из одних подписей.';
     switch (move.kind) {
       case 'sign': return left > 0 ? `ещё успеете, после совета останется действий — ${left}.` : 'на одно действие это даст меньше.';
       case 'force': case 'meeting': case 'raid': return `${luck(g, betOf(move))}, а провал обойдётся дороже.`;

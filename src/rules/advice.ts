@@ -5,8 +5,9 @@
 
 import { BOTS, type BotStyle } from '../data/bots.ts';
 import { asksFee, botMove, scorer, worthOf, type Part } from './bots.ts';
+import { act } from './game.ts';
 import { legalMoves } from './moves.ts';
-import { district, findCase } from './state.ts';
+import { district, findCase, isLast, isVetoed } from './state.ts';
 import type { Game, LogEntry, Move } from './types.ts';
 
 // Восемь действий правил; приписка — двумя видами: в отчёт и за закрытую дверь.
@@ -59,13 +60,42 @@ export function advise(g: Game, tried: ReadonlySet<string>): Advice | null {
   return { move: botMove(g, STYLE), parts: [], worth: 0, instead: null, untried: null };
 }
 
+// Сколько подписей ещё можно поставить в этот ход: вето суда — не больше одной.
+export function signsLeft(g: Game): number {
+  const { seat, actions, signed } = g.turn!;
+  return isVetoed(g, seat, 'sign') ? Math.min(actions, Math.max(0, 1 - signed)) : actions;
+}
+
+// В последний квартал дело, которое не закрыть, подписывать незачем: год кончится раньше.
+// Бот этого под вето не видит — ему всё равно, а человеку такой совет ни к чему.
+function isIdle(g: Game, seat: number, move: Move): boolean {
+  if (move.kind !== 'sign' || !isLast(g)) return false;
+  const { thickness, signs } = findCase(g, seat, move.case)!.case;
+  return thickness - signs > signsLeft(g);
+}
+
+// Подписи до конца хода по советам и то, что после них: случай и соседи сюда не входят.
+// С иного хода дальше не загадываем — останется он один.
+export function restOfTurn(g: Game, first: Move): { moves: Move[]; pennant: boolean } {
+  const moves = [first];
+  let now = g, move = first;
+  while (move.kind === 'sign') {
+    now = act(now, move);
+    if (now.ask?.kind !== 'turn') break;
+    move = turnAdvice(now, now.ask.seat, NOTHING).move;
+    moves.push(move);
+  }
+  return { moves, pennant: move.kind === 'end' && now.turn!.clean && district(now, now.turn!.seat).open.length <= now.rules.numbers.openCasesForPennant };
+}
+const NOTHING: ReadonlySet<string> = new Set();
+
 function turnAdvice(g: Game, seat: number, tried: ReadonlySet<string>): Advice {
   const parts = scorer(g, seat, BOTS[STYLE]);
   const choices: Choice[] = [];
   let best = END;
   for (const move of legalMoves(g)) {
     const list = parts(move);
-    if (!list) continue;
+    if (!list || isIdle(g, seat, move)) continue;
     const choice = { move, parts: list, worth: worthOf(list) };
     choices.push(choice);
     if (choice.worth > best.worth) best = choice; // поровну — первый по порядку, а не по жребию
