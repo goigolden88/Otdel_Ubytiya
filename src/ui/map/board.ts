@@ -33,6 +33,7 @@ export const placeName = (g: Game, at: PlaceId): string =>
 
 export interface BoardDoes {
   pick(place: PlaceId | null, caseId: number | null): void;
+  open(place: PlaceId): void;               // только открыть место: ход — жетоном
   press(aim: Aim): void;                    // коснулись жетона хода
   card(): void;                             // перечитать карту квартала
   top(): number | null;                     // где листаемая карта стояла, когда с поля уходили
@@ -160,8 +161,10 @@ export function board(does: BoardDoes): Board {
     const low = 85, cell = freeAbove(z) / spot.scale, thumb = tight / spot.scale, half = Math.max(ZONE.width / 2, thumb);
     const full = cases.length > 1, rows = full && cell >= 2 * thumb - 0.5, tall = Math.max(thumb, Math.min(cell, 88));
     const beasts = !full || rows || open, bottom = rows ? low - thumb : low, upper = rows ? Math.max(thumb, Math.min(cell - thumb, 62)) : tall;
+    // Закрытая тесная зона при любом выборе сперва открывается: иначе до её зверей не дойти.
+    const cramped = full && !rows && !open;
     const place = hit(`place-z${z}`, 50 - half, low - (rows ? thumb : tall), 2 * half, rows ? thumb : tall,
-      `${name}: нейтральная зона, дел — ${cases.length}${told(aim)}`, () => does.pick(id, null), open && chosen.case === null);
+      `${name}: нейтральная зона, дел — ${cases.length}${cramped ? '' : told(aim)}`, () => (cramped ? does.open(id) : does.pick(id, null)), open && chosen.case === null);
     mark(`zone-${z}`, spot, 50, 58, ZONE);
     const node = at(spot.x - (ZONE.width * spot.scale) / 2, spot.y - (ZONE.height * spot.scale) / 2, spot.scale,
       at(50, 58, 0.98, zoneArt(name)), ...(rows ? [] : [place]),

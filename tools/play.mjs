@@ -512,6 +512,14 @@ export function measure() {
     const card = el.closest('.gone, .came, .offer, .check, .papers, .places > li, .bar')?.getBoundingClientRect();
     if (card && (box.right > card.right + 1 || box.bottom > card.bottom + 1)) out.push(`${name} вылезла из своей карточки`);
   }
+  // Название события: слово не рвётся посередине.
+  const title = document.querySelector('.card-words b')?.firstChild;
+  for (const { index, 0: word } of title?.data.matchAll(/[^\s-]+/g) ?? []) {
+    const range = document.createRange();
+    range.setStart(title, index);
+    range.setEnd(title, index + word.length);
+    if (new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size > 1) out.push(`название события: слово «${word}» разорвано`);
+  }
   // Карта: видна целиком, подпись не мельче 12 px и не за краем, цель — не мельче пальца.
   const map = document.querySelector('.map-box .map');
   if (map) {

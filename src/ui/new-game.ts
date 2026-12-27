@@ -38,7 +38,7 @@ export function newGameScreen(onStart: (players: Players) => void, onBack: () =>
   }
   const label = el('h2', '', 'Сколько соседей-ботов');
   label.id = 'botsLabel';
-  const screen = el('section', 'screen',
+  const screen = el('section', 'screen new-game',
     el('h1', 'heading', 'Новая партия'),
     label, choices, summary, districts,
     el('div', 'actions',

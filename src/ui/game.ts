@@ -72,7 +72,7 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
   const buttons = el('div', 'bar-buttons');
   const hud = el('div', 'hud'), sheetBox = el('div', 'panel'), journal = el('div', 'journal');
   sheetBox.id = 'panel';
-  const map = board({ pick: touch, press, card: reread, top: () => top, laid: () => { top = null; guide.point(); } });
+  const map = board({ pick: touch, open: (at) => pick(at, null), press, card: reread, top: () => top, laid: () => { top = null; guide.point(); } });
   map.node.addEventListener('scroll', () => { view.top = map.node.scrollTop; });
   const screen = el('section', 'field', hud, map.node, sheetBox, journal,
     el('div', 'bar', el('div', 'turn-row', line, buttons)));
@@ -518,7 +518,7 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
     const hint = pointed === null ? undefined : targets.seats.get(pointed);
     map.draw(g, chosen, targets);
     fill(sheetBox, ...panel(g, { chosen, acts: actsNow(g), trace: traces(g), trail: papers(g), gone, asked: asked(g), planned: last?.plan ?? 0, refused: refused?.why ?? null, pick: question?.kind === 'gather' ? touch : pick,
-      gather: targets.gather, pointed: hint ? `${chief(pointed!, g.players)}: ${hint.words}. ${hint.note ? `${hint.note}. ` : ''}Ход — жетоном на карте.` : null }));
+      gather: targets.gather, pointed: hint ? `Ход — жетоном на карте. ${chief(pointed!, g.players)}: ${hint.words}${hint.note ? `. ${hint.note}` : ''}.` : null }));
     fill(journal, ...news(g));
     bar(g);
     if (focused) document.getElementById(focused)?.focus({ preventScroll: true });

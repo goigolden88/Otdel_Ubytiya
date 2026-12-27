@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { EVENTS, FINAL_AUDIT } from '../src/data/events.ts';
 import { launch, sleep } from './browser.mjs';
 import {
   DEALS, OPENER, PAPERS, QUARTERS, RISKS, ROOT, askToEnd, choose, endTurn, hurryOn, litPlaces, look, measure, mine, motionOver, nowOn, openComplaint,
@@ -32,7 +33,7 @@ async function step(name, action) {
 }
 
 async function fits(what) {
-  for (const [width, height] of [[320, 568], [320, 844], [360, 640], [360, 844], [844, 390], [740, 360], [800, 600], [390, 844]]) {
+  for (const [width, height] of [[320, 568], [320, 844], [360, 640], [360, 844], [844, 390], [740, 360], [640, 360], [576, 360], [800, 600], [390, 844]]) {
     await resizeTo(game, width, height);
     same((await game.page.evaluate(measure)).join('; '), '', `${what}, экран ${width} × ${height}`);
   }
@@ -55,6 +56,11 @@ async function newGame() {
       same(rows, bots === 1 ? 3 : bots + 1, `участков при ${bots} ботах (вдвоём — ещё «Смежник»)`);
       check(/квартал.*зон.*минут/.test(await game.text('#summary')), 'нет строки о партии');
       await fits(`«Новая партия», ботов ${bots}`);
+      for (const [width, height] of [[844, 390], [740, 360], [640, 360], [360, 640]]) {
+        await resizeTo(game, width, height);
+        const low = await game.page.evaluate(() => { window.scrollTo(0, 0); return Math.round(document.getElementById('start').getBoundingClientRect().bottom - innerHeight); });
+        check(low <= 0, `ботов ${bots}, экран ${width} × ${height}: «Принять участок» ниже края на ${low} px`);
+      }
     }
   });
   await step('«Назад» телефона и кнопка ведут на титул', async () => {
@@ -1277,6 +1283,49 @@ async function pills(browser, address) {
   for (const [key, n] of Object.entries(all)) check(n > (key === 'no' ? 3 : 40), `жетонов «${key}» проверено всего ${n}`);
 }
 
+// Каждое событие колоды в шапке — на каждом размере: слова целы, ничего не вылезло.
+async function titles(browser, address) {
+  await step('названия всех событий в шапке: слова не рвутся', async () => {
+    game = await openGame(await browser.newContext(), withSeed(address, SEED), { width: 640, height: 360 });
+    await startParty(3);
+    for (const [width, height] of [[320, 568], [360, 640], [390, 844], [576, 360], [640, 360], [740, 360], [800, 600], [844, 390]]) {
+      await resizeTo(game, width, height);
+      for (const { title } of [...EVENTS, FINAL_AUDIT]) {
+        await game.page.evaluate((words) => { const b = document.querySelector('.card-words b'); b.textContent = words; b.className = words.length > 12 ? 'long' : ''; }, title);
+        same((await game.page.evaluate(measure)).filter((one) => /событи|шире|краем окна/.test(one)).join('; '), '', `«${title}», экран ${width} × ${height}`);
+      }
+    }
+    await game.page.close();
+    game = null;
+  });
+}
+
+// Полный «Вокзал» на низком экране: зверя на нём берут пальцем и тогда, когда выбран свой.
+async function station(browser, address) {
+  await step('тесный «Вокзал»: выбран свой зверь — касание открывает зону, второе берёт зверя', async () => {
+    game = await openGame(await browser.newContext(), withSeed(address, 1), { width: 360, height: 640 });
+    await startParty(3);
+    await motionOver(game);
+    const tap = async (selector) => {
+      const at = await game.page.evaluate((s) => { const box = document.querySelector(s).getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + box.height / 2 }; }, selector);
+      await game.page.mouseClick(at.x, at.y);
+      await sleep(100);
+    };
+    const beast = '#zone-0 .token .card-edge';
+    same((await game.all('#zone-0 .token')).length, 2, 'зверей на «Вокзале»');
+    check(!await game.has('#zone-0 .token .hit'), 'зона не тесная: проверять нечего');
+    await tap('#yard-0 .token .card-edge');
+    check(await game.has('#go-force'), 'свой зверь не выбран');
+    await tap(beast);
+    check(!await game.has('#window'), 'вместо зверя на «Вокзале» открылся выезд чужого');
+    await tap(beast);
+    const [taken, first] = await game.page.evaluate(() => [document.querySelector('.chosen-token')?.dataset.case, document.querySelector('#zone-0 .token').dataset.case]);
+    same(taken, first, 'выбранный зверь');
+    await game.page.close();
+    game = null;
+  });
+}
+
 // Узкое окно компьютера, полоса прокрутки обычная: карта не перерисовывается по кругу.
 async function scrollbars(_, address) {
   await step('узкое окно с полосой прокрутки: карта стоит на месте', async () => {
@@ -1449,6 +1498,8 @@ async function run(browser, url) {
     game = null;
     await risks(browser, address);
     if (name === 'сайт') await pills(browser, address);
+    if (name === 'сайт') await titles(browser, address);
+    if (name === 'сайт') await station(browser, address);
     if (name === 'сайт') await scrollbars(browser, address);
     if (name === 'сайт') await deals(browser, address);
     if (name === 'сайт') await papers(browser, address);

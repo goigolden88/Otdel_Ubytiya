@@ -61,7 +61,7 @@ test('переселить: касание жетона — ход, касани
   free.press('piece-1');
   free.press('place-d1');
   assert.equal(free.party.game, g, 'касание участка зверя не отдаёт');
-  assert.match(free.text('pointed'), /Крот.*поселить \+/s);
+  assert.match(free.text('pointed'), /^Ход — жетоном на карте\. Крот.*поселить \+/s);
   assert.ok(free.has('go-move-1') && free.has('go-sign-1'), 'зверь остался выбран');
   free.press('place-d1');
   assert.match(free.text('pointed'), /Крот/, 'второе быстрое касание не прячет сказанного');
@@ -179,6 +179,20 @@ test('серый жетон называет причину и ничего не
       assert.match(page.text('panel'), why);
     }
   }
+});
+
+test('тесный «Вокзал» при выбранном звере: касание открывает зону, выезд — жетоном', () => {
+  const g = lay(4, (t) => { t.districts[ME]!.open = [paper(1, 1)]; t.zones[0] = [paper(2, 1), paper(3, 1)]; });
+  const page = field(g);
+  assert.ok(!page.has('piece-2'), 'на этом размере зона не тесная: проверять нечего');
+  page.press('piece-1');
+  page.press('place-z0');
+  assert.ok(!page.has('window'), 'вместо зверя на «Вокзале» — выезд чужого');
+  page.press('piece-2');
+  assert.match(page.text('panel'), /зона|Вокзал/);
+  page.press('piece-1');
+  page.press('go-force');
+  assert.match(page.text('window'), /Выезд без бумаг/);
 });
 
 test('собрание: выбранное на карте второй раз не спрашивают; спрятанные за «ещё N» — на вкладках', () => {
