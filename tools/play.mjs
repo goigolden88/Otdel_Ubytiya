@@ -123,6 +123,10 @@ export const pieceId = (toSign) => Number(toSign.slice('piece-'.length));
 
 // Что светится: сосед или «Вокзал».
 export const litPlaces = (game) => game.page.evaluate(() => document.querySelectorAll('.lit-place').length);
+// Сколько мест должно светиться: соседи, к кому зверя можно, и «Вокзал», если касание его ведёт к выезду.
+export const reachable = (game) => game.page.evaluate(() =>
+  [...document.querySelectorAll('.pill:not(.no) + .hit')].filter(({ id }) => /^go-(move|send)-/.test(id)).length
+  + (/Коснитесь — /.test(document.getElementById('place-z0').getAttribute('aria-label')) ? 1 : 0));
 export const motionOver = (game) => game.page.waitFor('движение кончилось', () => !document.querySelector('.fx')?.childNodes.length);
 
 // «Дальше» торопит соседей, но они ходят и сами: пока палец тянется, кнопка бывает уже не нужна.

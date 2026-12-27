@@ -8,7 +8,7 @@ import { EVENTS, FINAL_AUDIT } from '../src/data/events.ts';
 import { launch, sleep } from './browser.mjs';
 import {
   DEALS, OPENER, PAPERS, QUARTERS, RISKS, ROOT, askToEnd, choose, endTurn, hurryOn, litPlaces, look, measure, mine, motionOver, nowOn, openComplaint,
-  openDeal, openFolder, openGame, openRisk, passTurn, passTurns, pieceId, playByAdvice, playToReport, readCard, resizeTo, seeStep, serve, sign, startParty as start,
+  openDeal, openFolder, openGame, openRisk, passTurn, passTurns, pieceId, playByAdvice, playToReport, reachable, readCard, resizeTo, seeStep, serve, sign, startParty as start,
   toFinalAudit, toMyTurn as reachMyTurn, withSeed, writeFolders,
 } from './play.mjs';
 
@@ -536,7 +536,8 @@ async function deals(browser, address) {
   await from('move', 'с карты: выбрал зверя — сосед светится, жетон у него — поселит, участок — только покажет; куда нельзя — сказано почему', async (move) => {
     const had = await points(), left = await actions(), other = [1, 3].find((seat) => seat !== move.to);
     await choose(game, move.case);
-    check(await litPlaces(game) >= 2, 'не светятся ни сосед, ни «Вокзал»');
+    same(await litPlaces(game), await reachable(game), 'светится мест');
+    check(await litPlaces(game) >= 1 && await game.has('#go-force'), 'не светится сосед или нет жетона выезда');
     await fits('выбран зверь: куда можно');
     await game.click(`#place-d${other}`);
     await says('#panel [role="alert"]', 'зверь и там «лишний»');
@@ -1399,8 +1400,8 @@ async function station(browser, address) {
     check(await game.has('#yard-0 .chosen-token'), 'свой зверь не выбран');
     check(/Выехать/.test(await game.text('#panel')), 'на листе нет выезда');
     // Касание зоны её только откроет, поэтому светятся одни соседи, а выезд — жетоном.
-    const seats = await game.page.evaluate(() => [...document.querySelectorAll('.pill:not(.no) .hit')].filter(({ id }) => /^go-(move|send)-/.test(id)).length);
-    same(await litPlaces(game), seats, 'светится мест, куда касанием не сходить');
+    same(await litPlaces(game), await reachable(game), 'светится мест, куда касанием не сходить');
+    check(!/Коснитесь — /.test(await game.page.evaluate(() => document.getElementById('place-z0').getAttribute('aria-label'))), 'тесный «Вокзал» обещает выезд');
     check(await game.has('#go-force'), 'нет жетона выезда');
     await tap(beast);
     check(!await game.has('#window'), 'вместо зверя на «Вокзале» открылся выезд чужого');
@@ -1578,8 +1579,9 @@ function adviceFaults() {
       if (Math.min(p.right, q.right) - Math.max(p.left, q.left) > 1 && Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) > 1) out.push(`${a} и ${b} друг на друге`);
     }
   }
-  if (document.querySelectorAll('.advised').length !== 1) out.push(`знаков советчика — ${document.querySelectorAll('.advised').length}`);
   const inWindow = document.getElementById('window') !== null, panel = box('#panel');
+  const marks = (document.getElementById('window') ?? document).querySelectorAll('.advised').length; // под окном поле ждёт со своим
+  if (marks !== 1) out.push(`знаков советчика — ${marks}`);
   const said = document.querySelector(inWindow ? '#windowAdvice' : '#advice, #adviceLine');
   if (!said) out.push('совета не видно');
   else if (!inWindow) {
