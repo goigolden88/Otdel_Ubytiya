@@ -2,11 +2,11 @@
 // кто за кого отвечает; сами ходы делают правила (act), экран только показывает.
 
 import { BOTS, type BotStyle } from './data/bots.ts';
-import type { Players } from './data/tables.ts';
+import { DISTRICTS, type Players } from './data/tables.ts';
 import { botMove, paysFee } from './rules/bots.ts';
 import { act, newGame } from './rules/game.ts';
 import { legalMoves } from './rules/moves.ts';
-import { createRandom, sample } from './rules/random.ts';
+import { createRandom, sample, shuffle } from './rules/random.ts';
 import { isLast } from './rules/state.ts';
 import type { Ask, Game, Move, Venture } from './rules/types.ts';
 
@@ -21,11 +21,24 @@ export interface Party {
 // Половина ходов наугад — мерка для расчёта, а не сосед по столу.
 const STYLES: readonly BotStyle[] = (Object.keys(BOTS) as BotStyle[]).filter((style) => style !== 'novice');
 
-export function createParty(players: Players, seed: number): Party {
+// own — участок, который человек выбрал сам; null — какой выпадет.
+export function createParty(players: Players, seed: number, own: number | null = null): Party {
   // Свой случай, не партийный: стили не сдвигают кубика. Первый квартал начинает человек.
   const styles = sample(createRandom(~seed), STYLES, players - 1);
-  return { styles, game: openQuarter(newGame({ players, seed }), styles) };
+  return { styles, game: { ...openQuarter(newGame({ players, seed }), styles), faces: seating(players, seed, own) } };
 }
+
+// Кто за каким местом (У-18): правила знают только номера мест, а имя, начальник, цвет и
+// знак — от участка. Случай — третий, свой: ни кубик, ни стили соседей от него не зависят.
+const SEATING = 0x5ea7;
+function seating(players: Players, seed: number, own: number | null): number[] {
+  const all = shuffle(createRandom(seed ^ SEATING), DISTRICTS.map((_, face) => face));
+  return (own === null ? all : [own, ...all.filter((face) => face !== own)]).slice(0, players);
+}
+
+// В записи прошлых сборок рассадки нет; битая — всё равно что нет: участки по порядку мест.
+const seated = (faces: unknown, players: number): faces is number[] =>
+  Array.isArray(faces) && faces.length === players && new Set(faces).size === players && faces.every((face) => Number.isInteger(face) && face in DISTRICTS);
 
 // ── Партия из записи ──
 
@@ -44,8 +57,8 @@ function alike(value: object, pattern: object): boolean {
 // null — продолжить это нельзя: запись битая или от другой сборки правил.
 export function restoreParty(value: unknown): Party | null {
   try {
-    const { game, styles, read } = value as Party;
-    const sample = createParty(game.players, 0).game;
+    const { game: { faces, ...game }, styles, read } = value as Party;
+    const { faces: _, ...sample } = createParty(game.players, 0).game;
     const good = styles.length === game.players - 1 && styles.every((style) => STYLES.includes(style))
       && alike(game, sample) && alike(game.random, sample.random)
       && alike(game.rules, sample.rules) && alike(game.rules.numbers, sample.rules.numbers)
@@ -53,7 +66,7 @@ export function restoreParty(value: unknown): Party | null {
       && game.zones.length === sample.zones.length && game.districts.length === sample.districts.length
       && game.districts.every((d) => alike(d, sample.districts[0]!))
       && (game.result !== null || legalMoves(game).length > 0);
-    return good ? { game, styles, ...(typeof read === 'number' ? { read } : {}) } : null;
+    return good ? { game: seated(faces, game.players) ? { ...game, faces } : game, styles, ...(typeof read === 'number' ? { read } : {}) } : null;
   } catch {
     return null;
   }

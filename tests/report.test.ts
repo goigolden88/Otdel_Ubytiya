@@ -54,7 +54,7 @@ function happened(g: Game, o: Oddity): boolean {
     case 'meeting':
       return mine('consequence').length > 0;
     case 'sent':
-      return mine('sent').some((e) => e.kind === 'sent' && e.case === id && o.text.includes(place(e.to, g.players)));
+      return mine('sent').some((e) => e.kind === 'sent' && e.case === id && o.text.includes(place(e.to, g)));
     case 'case':
       return mine('closed').some((e) => e.kind === 'closed' && e.case.id === id && e.by !== 'move');
   }
@@ -81,7 +81,7 @@ test(`${GAMES} партий ботов: слагаемые каждого рав
     assert.equal(new Set(odd.map((o) => o.text)).size, odd.length, what);
     for (const o of odd) {
       kinds.add(o.kind);
-      assert.ok(o.text.startsWith(place(o.seat, g.players)), o.text);
+      assert.ok(o.text.startsWith(place(o.seat, g)), o.text);
       assert.ok(happened(g, o), `${what}: ${o.text}`);
       assert.doesNotMatch(o.text, /undefined|NaN/);
     }
@@ -99,7 +99,7 @@ test('экран отчёта: у каждого все статьи, итог �
     assert.ok(page.text('path').includes(signed(best[path])));
     for (let seat = 0; seat < g.players; seat++) {
       const { points, safe, doors } = g.districts[seat]!, a = account(g, seat);
-      assert.ok(page.text('places').includes(`${chief(seat, g.players)} — ${place(seat, g.players)}Баллы ${count(points)}`));
+      assert.ok(page.text('places').includes(`${chief(seat, g)} — ${place(seat, g)}Баллы ${count(points)}`));
       assert.ok(page.text('places').includes(ORDER.map((x) => `${ARTICLES[x].label} ${signed(a[x])}`).join('')));
       if (doors) assert.ok(page.text('places').includes(`папок в нём — ${safe}, дверь закрывали — ${doors}`));
     }

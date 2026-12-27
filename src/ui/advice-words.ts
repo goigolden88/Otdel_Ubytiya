@@ -257,17 +257,16 @@ export function whyWords(g: Game, choice: Choice): string {
 // ── Чего ещё не пробовали ──
 
 function trialWords(g: Game, move: Move): string {
-  const { players } = g;
   switch (move.kind) {
     case 'sign': return `подпись: ${nameOf(g, move.case)}. Соберёте все — зверь уедет.`;
     case 'force': return `выезд: ${nameOf(g, move.case)}. Бросок вместо подписей, ${luck(g, betOf(move), true)}.`;
     case 'meeting': return `собрание: ${both(g, move.cases)}. Бросок, ${luck(g, betOf(move), true)}.`;
     case 'raid': return `самовывоз: ${zoneName(g, move.zone)}. Один бросок на все дела, ${luck(g, betOf(move), true)}.`;
-    case 'move': return `переселение: ${nameOf(g, move.case)} → ${chief(move.to, players)}. Это договор и баллы.`;
+    case 'move': return `переселение: ${nameOf(g, move.case)} → ${chief(move.to, g)}. Это договор и баллы.`;
     case 'folder': return `приписку: папка в отчёт, даром, ${signed(nextFolder(g))} в конце года.`;
     case 'door': return `сейф: папка за закрытой дверью, ${signed(nextFolder(g))} в конце года.`;
-    case 'complaint': return `кляузу на ${move.safe ? 'сейф' : 'отчёт'}: ${chief(move.target, players)}. Найдут выдумки — вам баллы.`;
-    case 'send': return `пересылку: ${nameOf(g, move.case)} → ${chief(move.to, players)}. Дело уйдёт соседу.`;
+    case 'complaint': return `кляузу на ${move.safe ? 'сейф' : 'отчёт'}: ${chief(move.target, g)}. Найдут выдумки — вам баллы.`;
+    case 'send': return `пересылку: ${nameOf(g, move.case)} → ${chief(move.to, g)}. Дело уйдёт соседу.`;
     default: return '';
   }
 }

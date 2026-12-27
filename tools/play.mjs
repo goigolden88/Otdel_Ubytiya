@@ -11,6 +11,7 @@ import { asksFee, paysFee } from '../src/rules/bots.ts';
 import { act } from '../src/rules/game.ts';
 import { whyNot } from '../src/rules/moves.ts';
 import { isLawful, neighbours, workplaces } from '../src/rules/state.ts';
+import { chief, place } from '../src/ui/words.ts';
 import { sleep } from './browser.mjs';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -72,6 +73,12 @@ export async function openGame(context, url, { width = 390, height = 844, mobile
   };
   await game.see('#newGame');
   return game;
+}
+
+// Как зовут всех в партии с этим зерном: участки раздаёт жребий.
+export function called({ bots, seed }) {
+  const { game } = createParty(bots + 1, seed);
+  return { chief: (seat) => chief(seat, game), place: (seat) => place(seat, game), rivals: Array.from({ length: bots }, (_, i) => chief(i + 1, game)).join('|') };
 }
 
 // Партию с заданным случаем открывает адрес: ?seed=7.
@@ -513,10 +520,11 @@ export const OPENER = { force: (m) => `#force-${m.case}`, meeting: () => '#meeti
 
 // До первого хода; unread — остановиться на карте квартала. Новичку советчика предлагают
 // сразу, а шагам прогона он нужен не всем: кому нужен — просят сами.
-export async function startParty(game, bots, { unread = false, adviser = false } = {}) {
+export async function startParty(game, bots, { unread = false, adviser = false, own = null } = {}) {
   await game.click('#newGame');
   await game.click(`#bots${bots}`);
   if (await game.page.evaluate(() => document.getElementById('adviser').checked) !== adviser) await game.click('#adviser');
+  if (own !== null) await game.click(`#own${own}`);
   await game.click('#start');
   await game.see('#yard-0');
   if (!unread) await readCard(game);

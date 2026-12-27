@@ -13,47 +13,65 @@ export function tableSummary(players: Players): string {
     + `(${zones.join(', ')}), около ${minutes} ${plural(minutes, 'минуты', 'минут', 'минут')}`;
 }
 
-// adviser — предложить ли советчика сразу.
-export function newGameScreen(onStart: (players: Players, adviser: boolean) => void, onBack: () => void, adviser = false): HTMLElement {
-  let bots: number = 3;
-  const choices = el('div', 'choices');
-  choices.setAttribute('role', 'group');
-  choices.setAttribute('aria-labelledby', 'botsLabel');
-  const summary = el('p', 'summary');
-  summary.id = 'summary';
-  const districts = el('ul', 'districts');
-  districts.id = 'districts';
+export interface Start {
+  players: Players;
+  own: number | null;                       // какой участок взяли сами; null — какой выпадет
+  adviser: boolean;
+  watch: boolean;                           // за игрока ходит советчик
+}
 
+// Галочка с пояснением.
+function wish(id: string, title: string, note: string, on: boolean): { node: HTMLElement; box: HTMLInputElement } {
+  const box = el('input', '');
+  box.type = 'checkbox';
+  box.id = id;
+  box.checked = on;
+  return { box, node: el('label', 'adviser-choice', box, el('span', '', el('b', '', title), el('span', 'small', note))) };
+}
+
+// adviser — предложить ли советчика сразу.
+export function newGameScreen(onStart: (start: Start) => void, onBack: () => void, adviser = false): HTMLElement {
+  let bots: number = 3, own: number | null = null;
+  const group = (label: string, className: string): HTMLElement => {
+    const node = el('div', className);
+    node.setAttribute('role', 'group');
+    node.setAttribute('aria-labelledby', label);
+    return node;
+  };
+  const choices = group('botsLabel', 'choices'), lands = group('ownLabel', 'lands');
+  const summary = el('p', 'summary'), fate = el('p', 'small');
+  summary.id = 'summary';
+  fate.id = 'fate';
+
+  const pressed = (node: HTMLElement, on: boolean): void => node.setAttribute('aria-pressed', String(on));
   const show = () => {
     const players = (bots + 1) as Players;
-    for (const b of choices.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.id === `bots${bots}`));
-    summary.textContent = tableSummary(players);
-    const rows = Array.from({ length: players }, (_, i) =>
-      el('li', i === 0 ? 'chief own' : 'chief', chiefPicture(CHIEFS[i]!) ?? seatPicture(i, false),
-        el('span', '', el('b', '', CHIEFS[i]!), ` — участок «${DISTRICTS[i]!}»`)));
-    if (TABLES[players].smezhnik) {
-      rows.push(el('li', 'chief', seatPicture(players, true),
-        el('span', '', el('b', '', SMEZHNIK), ' — автомат: принимает за печать, сам не ходит')));
-    }
-    fill(districts, ...rows);
+    for (const b of choices.children) pressed(b as HTMLElement, b.id === `bots${bots}`);
+    for (const b of lands.children) pressed(b as HTMLElement, b.id === (own === null ? 'ownAny' : `own${own}`));
+    fill(summary, tableSummary(players));
+    fill(fate, `Соседи — с остальных участков, по жребию.${TABLES[players].smezhnik ? ` Третий сосед — ${SMEZHNIK}, автомат: принимает за печать, сам не ходит.` : ''}`);
   };
 
   for (const n of BOTS) {
     choices.append(button(`bots${n}`, String(n), 'choice', () => { bots = n; show(); }));
   }
-  const label = el('h2', '', 'Сколько соседей-ботов');
+  lands.append(button('ownAny', 'Случайный', 'choice', () => { own = null; show(); }));
+  DISTRICTS.forEach((name, face) => {
+    const node = button(`own${face}`, '', 'choice land', () => { own = face; show(); });
+    // Знак — тот же, что на карте; начальник — кем там быть.
+    node.append(el('span', 'land-faces', chiefPicture(CHIEFS[face]!)!, seatPicture(face, false)), el('b', '', name), el('span', 'small', CHIEFS[face]!));
+    lands.append(node);
+  });
+  const label = el('h2', '', 'Сколько соседей-ботов'), ownLabel = el('h2', '', 'Ваш участок');
   label.id = 'botsLabel';
-  const wants = el('input', '');
-  wants.type = 'checkbox';
-  wants.id = 'adviser';
-  wants.checked = adviser;
-  const helper = el('label', 'adviser-choice', wants, el('span', '', el('b', '', 'С советчиком'),
-    el('span', 'small', 'На каждом ходу подскажет, что сделать, и объяснит почему. Решаете вы.')));
+  ownLabel.id = 'ownLabel';
+  const advised = wish('adviser', 'С советчиком', 'На каждом ходу подскажет, что сделать, и объяснит почему. Решаете вы.', adviser);
+  const watched = wish('watch', 'Смотреть, как играют', 'Советчик сам ходит за вас. Забрать у него ход можно в любой миг.', false);
   const screen = el('section', 'screen new-game',
     el('h1', 'heading', 'Новая партия'),
-    label, choices, summary, helper, districts,
+    label, choices, summary, advised.node, watched.node, ownLabel, lands, fate,
     el('div', 'actions',
-      button('start', 'Принять участок', 'main', () => onStart((bots + 1) as Players, wants.checked)),
+      button('start', 'Принять участок', 'main', () => onStart({ players: (bots + 1) as Players, own, adviser: advised.box.checked, watch: watched.box.checked })),
       button('back', 'Назад', 'plain', onBack)),
   );
   show();

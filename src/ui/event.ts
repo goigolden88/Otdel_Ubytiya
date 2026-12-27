@@ -26,7 +26,7 @@ export function eventWindow(party: Party, sheet: Sheet, does: { closed(): void; 
       el('p', 'small', `Квартал ${g.quarter} из ${g.rules.quarters}`),
       el('p', 'card-text', card.text),
       el('h3', '', 'Что меняется'), rule,
-      ...(checked.length ? [el('h3', '', 'Проверка — по участкам'), checkList(checked, g.players, first)] : card.details.length ? [details] : []),
+      ...(checked.length ? [el('h3', '', 'Проверка — по участкам'), checkList(checked, g, first)] : card.details.length ? [details] : []),
       el('div', 'bar', el('div', 'bar-buttons', late(button('closeCard', 'К участку', 'main', close)))));
   }
 

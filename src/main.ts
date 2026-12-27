@@ -3,7 +3,6 @@
 // запись, поэтому «Назад» закрывает его первым.
 import { App } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
-import type { Players } from './data/tables.ts';
 import { adviceMemory } from './advice.ts';
 import { hintMemory, type Hints } from './hints.ts';
 import { createParty, restoreParty, type Party } from './party.ts';
@@ -11,7 +10,7 @@ import type { Game } from './rules/types.ts';
 import { erase, load, save } from './save.ts';
 import { fill } from './ui/dom.ts';
 import { gameScreen, newView } from './ui/game.ts';
-import { newGameScreen } from './ui/new-game.ts';
+import { newGameScreen, type Start } from './ui/new-game.ts';
 import { protocolScreen } from './ui/protocol.ts';
 import { reportScreen } from './ui/report.ts';
 import { rulesScreen } from './ui/rules.ts';
@@ -43,10 +42,10 @@ function takeSeed(): number {
 // ── Партия ──
 
 // Поле встаёт на место «Новой партии» или отчёта: «Назад» с него — титул.
-function start(players: Players, adviser = advice.on()): void {
+function start({ players, own, adviser }: Start): void {
   advice.choose(adviser);
   hints.newParty();
-  party = createParty(players, takeSeed());
+  party = createParty(players, takeSeed(), own);
   save(party);
   open('game', true);
 }
@@ -84,7 +83,7 @@ function build(screen: Screen): HTMLElement {
   if (screen === 'new-game') return newGameScreen(start, back, advice.chosen() ? advice.on() : !hints.restorable() && !party);
   if (screen === 'report' && report) {
     const { players } = report;
-    return reportScreen(report, () => start(players), toTitle);
+    return reportScreen(report, () => start({ players, own: null, adviser: advice.on(), watch: false }), toTitle);
   }
   if (screen === 'rules') return rulesScreen(hints, back, advice, section);
   if (screen === 'title' || !party) {

@@ -14,7 +14,7 @@ import { opening } from './log.ts';
 import { rollWords } from './outcome.ts';
 import { quarterCard } from './quarter.ts';
 import { late, term, type Sheet } from './sheet.ts';
-import { chief, count, place, signed } from './words.ts';
+import { chief, count, place, signed, type Seating } from './words.ts';
 
 export interface CheckDoes {
   become(next: Game): void;                 // партия изменилась
@@ -39,10 +39,10 @@ const recordList = (id: string, records: readonly string[]): HTMLElement[] => {
 };
 
 // Участки проверяют по одному: appear — строки встают друг за другом.
-export function checkList(rows: readonly CheckRow[], players: number, appear: boolean): HTMLElement {
+export function checkList(rows: readonly CheckRow[], g: Seating, appear: boolean): HTMLElement {
   const node = el('ul', appear ? 'checks appear' : 'checks', ...rows.map(({ seat, die, roll, result, left, amount }, i) => {
     const row = el('li', 'check', dieFace(die), el('div', '',
-      el('p', '', el('b', '', chief(seat, players)), ` — ${place(seat, players)}. `, el('b', '', result),
+      el('p', '', el('b', '', chief(seat, g)), ` — ${place(seat, g)}. `, el('b', '', result),
         ...(amount ? [' ', el('b', 'gain', signed(amount))] : [])),
       el('p', 'small', roll), el('p', 'small', left)));
     row.style.setProperty('--row', String(i));
@@ -190,7 +190,7 @@ export function checkWindow(screen: HTMLElement, party: Party, sheet: Sheet, doe
       el('p', '', d.by === null ? 'Проверяют ваш отчёт' : `Ваш отчёт проверяют по кляузе: ${chief(d.by, g)} — ${place(d.by, g)}`),
       el('div', 'die-line', dieFace(d.die), el('p', 'roll-words', `${d.roll}. Ровно столько и вышло: можно отбиться`)),
       el('p', '', d.kept), el('p', '', d.loss), ...recordList('defenceRecords', d.records),
-      ...(rows.length ? [el('h3', '', 'Уже проверены'), checkList(rows, g.players, false)] : []),
+      ...(rows.length ? [el('h3', '', 'Уже проверены'), checkList(rows, g, false)] : []),
       el('div', 'bar',
         ...sheet.hint('seal'),
         el('p', 'small', `Печатей у вас — ${count(seals)}`),

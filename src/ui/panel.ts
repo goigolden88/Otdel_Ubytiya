@@ -3,7 +3,7 @@
 
 import { COURT } from '../data/court.ts';
 import { HABITS } from '../data/habits.ts';
-import { TABLES } from '../data/tables.ts';
+import { CHIEFS, TABLES } from '../data/tables.ts';
 import { ME } from '../party.ts';
 import { ladderTotal } from '../rules/ladder.ts';
 import { caseValue, district, isLawful, isVetoed, jubileeValue, neighbours } from '../rules/state.ts';
@@ -20,7 +20,7 @@ import { arrivals, blockRows, protocol, recent } from './protocol.ts';
 import { planBonus } from './offers.ts';
 import type { Papers } from './papers.ts';
 import type { Traces } from './quarter.ts';
-import { caseText, chief, count, isAutomat, place, side, signed, until } from './words.ts';
+import { caseText, chief, count, faceOf, isAutomat, place, side, signed, until } from './words.ts';
 
 export interface Act { id: string; icon: ActIcon; label: string; note?: string; why: string | null; main?: boolean; open?: boolean; run(): void }
 
@@ -99,7 +99,7 @@ function latest(g: Game, look: Look): HTMLElement[] {
 function tabs(g: Game, at: PlaceId, look: Look): HTMLElement {
   const { chosen, pick, gone, gather } = look;
   const here = button('tabPlace', '', 'tab tab-place', () => pick(at, null));
-  here.append('seat' in at ? seatPicture(at.seat, isAutomat(at.seat, g.players)) : zonePicture(placeName(g, at)), el('span', '', placeName(g, at)));
+  here.append('seat' in at ? seatPicture(faceOf(g, at.seat), isAutomat(at.seat, g.players)) : zonePicture(placeName(g, at)), el('span', '', placeName(g, at)));
   here.setAttribute('aria-pressed', String(chosen.case === null));
   here.dataset.place = 'seat' in at ? `place-d${at.seat}` : `place-z${at.zone}`;
   const left = [...gone.values()].filter((one) => samePlace(one.place, at)).map((one) => one.was);
@@ -198,7 +198,8 @@ function ownBody(g: Game, look: Look): HTMLElement[] {
     return node;
   };
   return [
-    bansRow(g, ME, trace.district(ME).added),
+    // Чей участок достался — видно по лицу: начальник здесь — сам игрок.
+    el('div', 'chief', chiefPicture(CHIEFS[faceOf(g, ME)]!)!, bansRow(g, ME, trace.district(ME).added)),
     ...acts(look.acts),
     ...(me.plan ? [el('p', '', look.planned ? `План ${signed(look.planned)}. Новый: ` : 'План: ', el('b', '', `«${HABITS[me.plan].short}»`),
       ` — убыли ${me.planDone} из ${planCases}, даст ${signed(planGain)}`)] : []),

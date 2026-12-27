@@ -18,7 +18,7 @@ import { district, findCase, isLast } from '../src/rules/state.ts';
 import type { Game, Move, Venture } from '../src/rules/types.ts';
 import { adviceText, betOf, LINE_LIMIT, rollReason, TITLE_LIMIT } from '../src/ui/advice-words.ts';
 import { gameScreen, type FieldDoes } from '../src/ui/game.ts';
-import { newGameScreen } from '../src/ui/new-game.ts';
+import { newGameScreen, type Start } from '../src/ui/new-game.ts';
 import { stakes } from '../src/ui/outcome.ts';
 import { rulesScreen } from '../src/ui/rules.ts';
 import { rulesText } from '../src/ui/rules-text.ts';
@@ -549,9 +549,9 @@ test('в «Правилах» советчика зовут и отпускаю�
 
 test('«Новая партия» отдаёт выбор вместе со столом', () => {
   for (const wanted of [true, false]) {
-    let given: [number, boolean] | null = null;
-    show(newGameScreen((players, adviser) => { given = [players, adviser]; }, () => {}, wanted)).press('start');
-    assert.deepEqual(given, [4, wanted]);
+    let given: Start | null = null;
+    show(newGameScreen((start) => { given = start; }, () => {}, wanted)).press('start');
+    assert.deepEqual(given, { players: 4, own: null, adviser: wanted, watch: false });
   }
 });
 

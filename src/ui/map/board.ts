@@ -15,7 +15,7 @@ import { calm } from '../die.ts';
 import { el, fill } from '../dom.ts';
 import { quarterCard } from '../quarter.ts';
 import { beastOf, twins } from '../beasts.ts';
-import { caseText, chief, count, isAutomat, place } from '../words.ts';
+import { caseText, chief, count, faceOf, isAutomat, place } from '../words.ts';
 import { layout, mapScale, mapSize, OWN, RIVAL, ZONE, type Layout, type Spot } from './layout.ts';
 import { arrange, around, type Block, type Rect, type Want } from './pills.ts';
 import { play, type Marks, type Motion, type Pawn, type Piece } from './motion.ts';
@@ -69,17 +69,17 @@ export function board(does: BoardDoes): Board {
   let titles: SVGGElement[] = [], edge: SVGPathElement | null = null, card: SVGGElement | null = null;
   let finger = 50, tight = 50;              // место для пальца в единицах карты: просторно и ровно 44 точки
 
-  // Земля меняется только с размером окна и числом мест.
+  // Земля меняется только с размером окна и тем, кто за столом.
   function lay(g: Game): void {
     const space = Math.round(node.clientWidth) || 360, room = Math.round(node.clientHeight) || 480;
-    const { width, height } = mapSize(space, room, g.players), key = `${space}×${width}×${height}×${g.players}`;
+    const { width, height } = mapSize(space, room, g.players), key = `${space}×${width}×${height}×${g.players}×${g.faces ?? ''}`;
     if (key === size) return;
     size = key;
     const { scale, wide } = mapScale(width, height);
     finger = Math.max(50, 44.8 / scale);
     tight = 44.8 / scale;
     plan = layout(width / scale, height / scale, wide, g.districts.length - 1, g.zones.length);
-    land = terrain(plan, g.players);
+    land = terrain(plan, g);
     live = group('live');
     lit = group('aims');
     fx = group('fx');
@@ -230,7 +230,7 @@ export function board(does: BoardDoes): Board {
     const node = group('title',
       svg('path', { class: 'q shade', d: `M3 3H${width + 2}V20H3Z` }),
       svg('path', { class: 'plate', d: `M8 0H${width}V18H8Z` }),
-      svg('path', { class: 'own-fill', d: oval(9, 9, 9.6) }), at(9, 9, 1.3, emblem(seat, automat)),
+      svg('path', { class: 'own-fill', d: oval(9, 9, 9.6) }), at(9, 9, 1.3, emblem(faceOf(g, seat), automat)),
       fit('label', 21.6, 13.8, LABEL * k, placeName(g, { seat }), width - 24 - (points ? room : 0)),
       ...(points ? [svg('path', { class: 'score', d: `M${n(width - room)} 0H${width}V18H${n(width - room)}Z` }), score] : []));
     titles[seat] = node;
@@ -257,7 +257,7 @@ export function board(does: BoardDoes): Board {
     for (const [key, x, y] of [['seat', 22, 62], ['plate', 54, 9], ['tray', 73, 62], ['safe', 54, 62], ['ban', 76, 35], ['flag', 60, 21], ['feet', 54, 90]] as const) mark(`${key}-${seat}`, spot, x, y, RIVAL);
     const node = at(spot.x - (RIVAL.width * spot.scale) / 2, spot.y - (RIVAL.height * spot.scale) / 2, spot.scale,
       ...huts(d.residents.length, spot.x < plan!.width / 2 ? [[112, 96], [115, 34], [113, 62]] : [[-4, 96], [-7, 34], [-5, 62]], spot.scale),
-      at(22, 63, automat ? 0.94 : 0.78, office(seat, automat)),
+      at(22, 63, automat ? 0.94 : 0.78, office(faceOf(g, seat), automat)),
       ...signs(g, seat, near ? c : null, [[62, 39], [90, 39]], 0.92),
       ...(automat ? [] : [
         at(53, 63, 0.7, safe(doors)), at(74, 63, 0.7, tray(d.folders)),
@@ -268,7 +268,7 @@ export function board(does: BoardDoes): Board {
       hit(`place-d${seat}`, 0, 0, RIVAL.width, Math.max(RIVAL.height, finger / spot.scale), `Участок ${place(seat, g)}, ${chief(seat, g)}: баллы ${count(d.points)}, открытых дел ${d.open.length}${offered(aims.seats.get(seat))}`, () => does.pick(id, null), samePlace(chosen.place, id) && chosen.case === null),
       ...shown.map((one, i) => piece(g, one, 15 + i * step, 103, 0.66, id, { place: null, case: null }, aims, spot, RIVAL, alike[i]!)),
       ...(more ? [moreTag(17 + shown.length * step, 86, more, Math.max(1, 1 / spot.scale))] : []));
-    node.setAttribute('class', seatClass(seat, automat));
+    node.setAttribute('class', seatClass(faceOf(g, seat), automat));
     node.id = `yard-${seat}`;
     return node;
   }
@@ -293,7 +293,7 @@ export function board(does: BoardDoes): Board {
     for (const [key, x, y] of [['seat', 33, 112], ['plate', 62, 9], ['tray', 190, 60], ['safe', 219, 60], ['ban', 100, 36], ['flag', 180, 6], ['feet', 168, 118], ['own', 260, 0]] as const) mark(`${key}-${ME}`, spot, x, y, OWN);
     const node = at(spot.x - (OWN.width * spot.scale) / 2, spot.y - (OWN.height * spot.scale) / 2, spot.scale,
       ...huts(d.residents.length, [[303, 62], [321, 58], [331, 72], [289, 58]], 2),
-      at(33, 119, 1.22, office(ME, false)),
+      at(33, 119, 1.22, office(faceOf(g, ME), false)),
       ...(vetoed(g, ME) ? [vetoStamp(36, 84, 1.25)] : []),
       ...signs(g, ME, c, [[84, 36], [115, 36]], 1.22),
       ...(d.plan ? [myPlan(d.plan, d.planDone, planCases)] : []),
@@ -308,7 +308,7 @@ export function board(does: BoardDoes): Board {
         return piece(g, one, FIRST + i * step, 122, 1, id, chosen, aims, spot, OWN, alike[d.open.indexOf(one)]!, { x: FIRST + (i - 0.5) * step, y: 127 - height, w: step, h: height });
       }),
       ...(more ? [moreTag(FIRST + shown.length * step, 104, more)] : []));
-    node.setAttribute('class', seatClass(ME, false));
+    node.setAttribute('class', seatClass(faceOf(g, ME), false));
     node.id = 'yard-0';
     return node;
   }
@@ -439,7 +439,7 @@ export function board(does: BoardDoes): Board {
     const nodes = [...cells].flatMap(([cell, seats]) => seats.map((seat, i) => {
       const points = Math.max(0, district(g, seat).points), lap = Math.floor(points / LAPS);
       const along = middle(cell) + (i - (seats.length - 1) / 2) * (cell ? 11.5 : 9.6) * size;
-      const node = group('', ...(lap ? [svg('path', { class: 'lap', d: oval(0, 0, 10) })] : []), pawn(seat)), tag = lap ? lapTag(lap * LAPS) : null;
+      const node = group('', ...(lap ? [svg('path', { class: 'lap', d: oval(0, 0, 10) })] : []), pawn(faceOf(g, seat))), tag = lap ? lapTag(lap * LAPS) : null;
       if (tag) tags.push(tag);
       node.append(svg('title', {}, `${chief(seat, g)}: ${count(district(g, seat).points)}`));
       const rim = 9.4 * size;                // за край не выглядывает
@@ -500,7 +500,7 @@ export function board(does: BoardDoes): Board {
       };
       motion = play({
         says,
-        fx, live, steps, points, marks, before, pieces, stood, pawns: runners, wide: l.wide, players: state!.g.players,
+        fx, live, steps, points, marks, before, pieces, stood, pawns: runners, wide: l.wide, table: now,
         yards: land!.yards, road: (a, b) => land!.lanes.get(roadKey(a, b)) ?? null, rails: land!.rails,
         gate: { x: l.margin, y: l.height * 0.45 }, kind: (c) => beastOf(now, c),
       }, () => {

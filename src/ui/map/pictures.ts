@@ -20,13 +20,14 @@ const EMBLEMS: readonly string[] = [
 ];
 const AUTOMAT = 'M-3.8 -2.6H3.8V-.7H-3.8ZM-3.8 .7H3.8V2.6H-3.8Z';
 
-// Цвет участка — класс на общей группе: seat-0 … seat-5, seat-automat.
-export const seatClass = (seat: number, automat: boolean): string => (automat ? 'seat-automat' : `seat-${seat}`);
-export const emblem = (seat: number, automat: boolean): SVGPathElement =>
-  svg('path', { class: 'emblem', d: automat ? AUTOMAT : EMBLEMS[seat]! });
+// Всё ниже — по номеру участка (face), а не места за столом: чей он, говорит faceOf.
+// Цвет — класс на общей группе: seat-0 … seat-5, seat-automat.
+export const seatClass = (face: number, automat: boolean): string => (automat ? 'seat-automat' : `seat-${face}`);
+export const emblem = (face: number, automat: boolean): SVGPathElement =>
+  svg('path', { class: 'emblem', d: automat ? AUTOMAT : EMBLEMS[face]! });
 
-export const pawn = (seat: number): SVGGElement => group(`pawn ${seatClass(seat, false)}`,
-  svg('path', { class: 'q shade', d: oval(1.2, 1.6, 7.4) }), svg('path', { class: 'own-fill', d: oval(0, 0, 7) }), emblem(seat, false));
+export const pawn = (face: number): SVGGElement => group(`pawn ${seatClass(face, false)}`,
+  svg('path', { class: 'q shade', d: oval(1.2, 1.6, 7.4) }), svg('path', { class: 'own-fill', d: oval(0, 0, 7) }), emblem(face, false));
 
 // ── Привычки: рисунок 20 × 20 вокруг нуля ──
 
@@ -58,7 +59,7 @@ export const habitPicture = (habit: Habit, banned: boolean): SVGSVGElement =>
 
 // ── Дом отдела ──
 
-export function office(seat: number, automat: boolean): SVGGElement {
+export function office(face: number, automat: boolean): SVGGElement {
   return automat ? kiosk() : group('office',
     ...strokes([
       ['q shade', 'M-20 1Q4 -4 33 -1Q30 4 6 4Q-14 4 -20 1Z'],
@@ -72,7 +73,7 @@ export function office(seat: number, automat: boolean): SVGGElement {
       ['glow', 'M-14 -13.6h7v7.4h-7Z'], ['glow', 'M8 -13.6h7v7.4h-7Z'], ['l thin', 'M-10.5 -13.6v7.4M-14 -10h7M11.5 -13.6v7.4M8 -10h7'],
       ['own-fill flag', 'M-20 -50Q-14 -53 -9 -50T2 -50V-38.6Q-3 -36.4 -9 -38.6T-20 -38.6Z'],
     ]),
-    at(-9, -44.4, 1, emblem(seat, false)));
+    at(-9, -44.4, 1, emblem(face, false)));
 }
 
 // «Смежник» — участок-автомат: будка со щелью для печати.
@@ -269,8 +270,8 @@ export const actPicture = (icon: ActIcon): SVGSVGElement =>
   svg('svg', { viewBox: '-15 -15 32 30', class: 'act-picture', 'aria-hidden': 'true' }, actArt(icon));
 
 // Место — для листа: знак участка или постройка зоны.
-export const seatPicture = (seat: number, automat: boolean): SVGSVGElement =>
-  svg('svg', { viewBox: '-10 -10 20 20', class: `place-picture ${seatClass(seat, automat)}`, 'aria-hidden': 'true' }, svg('path', { class: 'own-fill', d: oval(0, 0, 9) }), at(0, 0, 1.25, emblem(seat, automat)));
+export const seatPicture = (face: number, automat: boolean): SVGSVGElement =>
+  svg('svg', { viewBox: '-10 -10 20 20', class: `place-picture ${seatClass(face, automat)}`, 'aria-hidden': 'true' }, svg('path', { class: 'own-fill', d: oval(0, 0, 9) }), at(0, 0, 1.25, emblem(face, automat)));
 export const zonePicture = (name: string): SVGSVGElement =>
   svg('svg', { viewBox: '-28 -46 58 52', class: 'place-picture', 'aria-hidden': 'true' }, zoneArt(name));
 

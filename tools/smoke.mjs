@@ -5,9 +5,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { EVENTS, FINAL_AUDIT } from '../src/data/events.ts';
+import { DISTRICTS } from '../src/data/tables.ts';
+import { ME } from '../src/party.ts';
 import { launch, sleep } from './browser.mjs';
 import {
-  ADVICE, DEALS, OPENER, PAPERS, QUARTERS, RISKS, ROOT, askToEnd, choose, endTurn, hurryOn, litPlaces, look, measure, mine, motionOver, nowOn, openComplaint,
+  ADVICE, DEALS, called, OPENER, PAPERS, QUARTERS, RISKS, ROOT, askToEnd, choose, endTurn, hurryOn, litPlaces, look, measure, mine, motionOver, nowOn, openComplaint,
   openDeal, openFolder, openGame, openRisk, passTurn, passTurns, pieceId, playByAdvice, playToReport, reachable, readCard, resizeTo, seeStep, serve, sign, startParty as start,
   toFinalAudit, toMyTurn as reachMyTurn, withSeed, writeFolders,
 } from './play.mjs';
@@ -51,10 +53,8 @@ async function newGame() {
     await game.see('#start');
     for (let bots = 1; bots <= 5; bots++) {
       await game.click(`#bots${bots}`);
-      same((await game.all('.choice[aria-pressed="true"]')).join(), String(bots), 'выбрано ботов');
-      const rows = (await game.all('#districts li')).length;
-      same(rows, bots === 1 ? 3 : bots + 1, `участков при ${bots} ботах (вдвоём — ещё «Смежник»)`);
-      same(await count('#districts .chief-picture'), bots, `лиц начальников при ${bots} ботах`);
+      same((await game.all('.choices [aria-pressed="true"]')).join(), String(bots), 'выбрано ботов');
+      same((await game.text('#fate')).includes('Смежник'), bots === 1, `«Смежник» при ${bots} ботах`);
       check(/квартал.*зон.*минут/.test(await game.text('#summary')), 'нет строки о партии');
       await fits(`«Новая партия», ботов ${bots}`);
       for (const [width, height] of [[844, 390], [740, 360], [640, 360], [360, 640]]) {
@@ -63,6 +63,19 @@ async function newGame() {
         check(low <= 0, `ботов ${bots}, экран ${width} × ${height}: «Принять участок» ниже края на ${low} px`);
       }
     }
+  });
+  await step('участок: сначала случайный, выбирается любой — со знаком и начальником', async () => {
+    const chosen = async () => (await game.all('.lands [aria-pressed="true"]')).join();
+    same(await chosen(), 'Случайный', 'участок до выбора');
+    same(await count('.lands .land'), DISTRICTS.length, 'участков на выбор');
+    same(await count('.lands .chief-picture'), DISTRICTS.length, 'лиц начальников');
+    for (const [face, name] of DISTRICTS.entries()) {
+      await game.click(`#own${face}`);
+      check((await chosen()).startsWith(name), `выбран не «${name}»: ${await chosen()}`);
+    }
+    await fits('«Новая партия», участок выбран');
+    await game.click('#ownAny');
+    same(await chosen(), 'Случайный', 'передумали');
   });
   await step('«Назад» телефона и кнопка ведут на титул', async () => {
     await game.click('#back');
@@ -599,7 +612,7 @@ async function deals(browser, address) {
     // Пока едет чужой ход, строка, участок и табличка — о том, кто ходит, а не о том, что вышло.
     const during = await game.page.evaluate(() => ({ line: document.getElementById('turnLine').textContent,
       yard: document.querySelector('.title.moving')?.parentNode.id ?? null, moving: document.querySelector('.fx').childNodes.length > 0 }));
-    if (during.moving) same(`${during.line}, ${during.yard}`, 'Ходит Крот, yard-1', 'строка и участок во время хода');
+    if (during.moving) same(`${during.line}, ${during.yard}`, `Ходит ${called(DEALS.move()).chief(1)}, yard-1`, 'строка и участок во время хода');
     // Касание в середине движения: оно кончается сразу, и всё стоит на своих местах.
     await game.click('#turnLine');
     same(await count('.fx > *'), 0, 'движение после касания');
@@ -667,7 +680,7 @@ async function deals(browser, address) {
     same(await game.page.evaluate(() => getComputedStyle(document.querySelector('.lit-place')).animationName), 'none', 'мерцание светящихся мест');
     await game.click(`#go-move-${move.to}`);
     await endTurn(game);
-    await game.page.waitFor('сказано, кто сходил', () => /^(Крот|Сова|Выдра): .*Ходит /.test(document.getElementById('turnLine').textContent));
+    await game.page.waitFor('сказано, кто сходил', (names) => new RegExp(`^(${names}): .*Ходит `).test(document.getElementById('turnLine').textContent), called(DEALS.move()).rivals);
     await toMyTurn();
     same(await game.page.evaluate(() => window.moved), 0, 'движений на карте');
   });
@@ -900,10 +913,10 @@ async function papers(browser, address) {
     await says('#news', 'Вы отбились печатью');
   });
 
-  await from(PAPERS.final(1), 'годовая сверка — по участкам; последний квартал закрыт; отчёт с приписками', async () => {
+  await from(PAPERS.final(1), 'годовая сверка — по участкам; последний квартал закрыт; отчёт с приписками', async (found) => {
     await toFinalAudit(game);
     await says('#windowTitle', 'Годовая сверка');
-    await says('#checks', 'Вы — «Опушка»');
+    await says('#checks', `Вы — ${called(found).place(ME)}`);
     await says('#checks', 'Осталось: в отчёте — ');
     await fits('годовая сверка');
     await toMyTurn();
@@ -935,14 +948,14 @@ async function quarters(browser, address) {
     game = null;
   };
 
-  await from('redaction', 'новая редакция: карта ждёт, на поле видно, кто стал «лишним», перечитать можно', async ({ extra }, reopen) => {
+  await from('redaction', 'новая редакция: карта ждёт, на поле видно, кто стал «лишним», перечитать можно', async ({ extra, ...found }, reopen) => {
     await readCard(game);
     await endTurn(game);
     await game.click('#next');
     await game.see('#closeCard');             // «Дальше» карту не проскакивает
     same(await game.text('#windowTitle'), 'Новая редакция', 'карта второго квартала');
     await says('#cardRule', 'Один запрет сменился на 1 участке из 3');
-    await says('#cardDetails', '«Опушка» (вы): запрет «');
+    await says('#cardDetails', `${called(found).place(ME)} (вы): запрет «`);
     await says('#cardDetails', 'теперь «лишн');
     await fits('карта «Новая редакция»');
     const card = await game.text('#window'), quarter = await game.text('#quarter');
@@ -983,7 +996,7 @@ async function quarters(browser, address) {
     check(!(await game.has('#window')), 'прочитанная карта открылась снова');
   });
 
-  await from('risk', 'рисковая карта: «Ввязаться», бросок, награда и исход соседей', async ({ card }) => {
+  await from('risk', 'рисковая карта: «Ввязаться», бросок, награда и исход соседей', async ({ card, ...found }) => {
     await seeStep(game, 'gamble');
     await says('#cardRule', `Удастся: +${card.gain} балл`);
     await says('#cardRule', `Сорвётся: −${card.loss} балл`);
@@ -996,7 +1009,7 @@ async function quarters(browser, address) {
     await fits('итог риска');
     await toField();
     same(await points(), card.gain, 'баллы после риска');
-    check(/Рискуют: .*(Крот|Сова) [+−]\d/.test(await game.text('#news')), 'в новостях нет исхода соседей');
+    check(new RegExp(`Рискуют: .*(${called(found).rivals}) [+−]\\d`).test(await game.text('#news')), 'в новостях нет исхода соседей');
     check(await myTurn(), 'после риска — не мой ход');
     same((await game.all('#arrivals li')).length, 2, 'дел в начале хода');
   });
