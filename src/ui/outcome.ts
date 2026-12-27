@@ -11,6 +11,7 @@ import { caseValue, district, findCase, jubileeValue, raidValue } from '../rules
 import type { Case, Game, LogEntry, Move, Numbers, PointsFor, Venture } from '../rules/types.ts';
 import { THICKNESS } from './case.ts';
 import { opening } from './log.ts';
+import { firstCase, pick } from './papers.ts';
 import { details } from './quarter.ts';
 import { caseText, chief, count, plural, points, until } from './words.ts';
 
@@ -187,12 +188,11 @@ export function outcome(before: Game, after: Game, bet: Venture): Outcome {
     else out.changes.push(points(mine('risk')));
     return out;
   }
-  const texts = RISK_TEXTS[bet.for], list = success ? texts.done : texts.failed;
-  out.lines.push(list[cases[0]!.id % list.length]!);
+  out.lines.push(storyLine(after, bet.for, success));
   if (success) {
     out.title = bet.for === 'force' ? 'Дело закрыто' : bet.for === 'meeting' ? 'Собрание удалось' : RAID.done.title;
     if (bet.for === 'raid') out.lines.unshift(RAID.done.text);
-    collect(entries, out);
+    collect(after, entries, out);
     return out;
   }
 
@@ -219,7 +219,7 @@ export function outcome(before: Game, after: Game, bet: Venture): Outcome {
       if (e.kind === 'points' && e.seat !== ME) out.changes.push(`${chief(e.seat, after.players)}: ${points(e.amount)}`);
     }
     const thicker = id === null ? null : findCase(after, ME, id);
-    if (thicker) out.changes.push(`${caseText(thicker.case).name}: дело теперь ${THICKNESS[thicker.case.thickness]}, подписей нужно ${thicker.case.thickness}`);
+    if (thicker) out.changes.push(`${caseText(after, thicker.case).name}: дело теперь ${THICKNESS[thicker.case.thickness]}, подписей нужно ${thicker.case.thickness}`);
     if (fewer) out.changes.push(fewerActions(fewer));
     if (!out.changes.length) out.changes.push('Ничего не изменилось');
   } else {
@@ -236,8 +236,14 @@ export function outcome(before: Game, after: Game, bet: Venture): Outcome {
   return out;
 }
 
+// Рассказ о последнем моём броске: такие же исходы за партию берут строки по кругу.
+function storyLine(g: Game, what: keyof typeof RISK_TEXTS, success: boolean): string {
+  const same = g.log.filter((e) => e.kind === 'rollResult' && e.seat === ME && e.what === what && e.success === success).length;
+  return pick(RISK_TEXTS[what][success ? 'done' : 'failed'], firstCase(g) + same);
+}
+
 // Баллы идут сразу за делом, которое их дало.
-function collect(entries: readonly LogEntry[], out: Outcome): void {
+function collect(g: Game, entries: readonly LogEntry[], out: Outcome): void {
   let now: Case | null = null;
   for (const e of entries) {
     if (e.kind === 'closed') {
@@ -247,7 +253,7 @@ function collect(entries: readonly LogEntry[], out: Outcome): void {
       out.gone.set(now.id, out.gone.get(now.id)! + e.amount);
       const extra = e.why === 'jubilee' ? JUBILEE : e.why === 'plan' ? 'Личный план' : e.why === 'record' ? RECORD : null;
       out.terms.push({
-        label: extra ?? `${caseText(now).name}, ${THICKNESS[now.thickness]}`,
+        label: extra ?? `${caseText(g, now).name}, ${THICKNESS[now.thickness]}`,
         amount: e.amount, beast: extra === null, plan: e.why === 'plan',
       });
     }

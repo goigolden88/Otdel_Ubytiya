@@ -1,7 +1,9 @@
-// Звери: рисунок по грудь на карточке 40 × 40, анфас или вполоборота, спокойные. Один
-// стиль — тушь и плоская заливка. Вид — от имени на деле; ни на что в партии не влияет.
+// Звери и начальники участков: рисунок по грудь на карточке 40 × 40, анфас или вполоборота,
+// спокойные. Один стиль — тушь и плоская заливка. Вид — от имени на деле; ни на что в партии
+// не влияет.
 
-import type { Case } from '../rules/types.ts';
+import { CHIEFS } from '../data/tables.ts';
+import type { Case, Game } from '../rules/types.ts';
 import { oval, svg } from './map/svg.ts';
 import { caseText } from './words.ts';
 
@@ -9,14 +11,20 @@ export type Beast =
   | 'badger' | 'woodpecker' | 'raccoon' | 'carp' | 'gopher' | 'owl' | 'seal' | 'siskin' | 'snake' | 'crane' | 'newt'
   | 'chipmunk' | 'hedgehog' | 'grouse' | 'moose' | 'beaver';
 
-const BY_NAME: Readonly<Record<string, Beast>> = {
-  'гр. Барсук': 'badger', 'гр. Дятел': 'woodpecker', 'гр. Енот': 'raccoon', 'гр. Карась': 'carp', 'гр. Суслик': 'gopher',
-  'гр. Филин': 'owl', 'гр. Тюлень': 'seal', 'гр. Чиж': 'siskin', 'гр. Уж': 'snake', 'гр. Журавль': 'crane',
-  'гр. Тритон': 'newt', 'гр. Бурундук': 'chipmunk', 'гр. Ежов': 'hedgehog', 'гр. Тетерев': 'grouse',
-  'гр. Лось': 'moose', 'гр. Бобров': 'beaver',
+// Кого называет имя: первое слово после «гр.», без адреса.
+export const BY_NAME: Readonly<Record<string, Beast>> = {
+  Барсук: 'badger', Дятел: 'woodpecker', Енот: 'raccoon', Карась: 'carp', Суслик: 'gopher', Филин: 'owl', Тюлень: 'seal',
+  Чиж: 'siskin', Уж: 'snake', Журавль: 'crane', Тритон: 'newt', Бурундук: 'chipmunk', Ежов: 'hedgehog', Ёж: 'hedgehog',
+  Тетерев: 'grouse', Лось: 'moose', Бобров: 'beaver', Бобр: 'beaver',
 };
+// Имени нет в таблице — это ловит тест, а игра не падает.
+export const kindOf = (name: string): Beast | undefined => BY_NAME[name.replace('гр. ', '').split('-')[0]!];
 
-export const beastOf = (c: Case): Beast => BY_NAME[caseText(c).name] ?? 'badger';
+export const beastOf = (g: Game, c: Case): Beast => kindOf(caseText(g, c).name) ?? 'badger';
+
+// Одинаковые звери рядом: который он по счёту среди таких же, с нуля.
+export const twins = (g: Game, cases: readonly Case[]): number[] => cases.map((c, i) =>
+  cases.slice(0, i).filter((one) => beastOf(g, one) === beastOf(g, c)).length);
 
 const INK = '#33291f', WHITE = '#fbf5e6';
 
@@ -163,16 +171,69 @@ const PICTURES: Readonly<Record<Beast, readonly Mark[]>> = {
   ],
 };
 
+// ── Начальники ──
+
+// Служебный пиджак с галстуком — по нему начальника отличают от зверя на деле.
+const SUIT: readonly Mark[] = [
+  ['b', '#56657a', 'M3 42Q4 31 20 30Q36 31 37 42Z'], ['b', WHITE, 'M13.6 30.6L20 41L26.4 30.6Q20 28.6 13.6 30.6Z'],
+  ['b', '#a8332a', 'M18.4 32h3.2l1.2 7L20 42l-2.8-3Z'],
+];
+
+const CHIEF_PICTURES: Readonly<Record<Exclude<(typeof CHIEFS)[number], 'Вы'>, readonly Mark[]>> = {
+  'Крот': [
+    ...SUIT, ['b', '#675c57', 'M7 18Q7 4.6 20 4.6Q33 4.6 33 18Q33 30.6 20 31.4Q7 30.6 7 18Z'],
+    ['b', '#e2a99b', 'M12.6 23.6Q13.6 19 20 19Q26.4 19 27.4 23.6Q26.4 29.4 20 29.4Q13.6 29.4 12.6 23.6Z'],
+    ['b', '#dfe9e8', oval(12.8, 14.6, 4.4)], ['b', '#dfe9e8', oval(27.2, 14.6, 4.4)], ['l', INK, 'M17.2 14Q20 12.4 22.8 14M8.4 13.6L7 12.6M31.6 13.6L33 12.6'],
+    ...eye(13, 15, 1.2), ...eye(27, 15, 1.2), nose(20, 21.4, 2.8), smile(20, 26, 3),
+  ],
+  'Сова': [
+    ...SUIT, ['b', '#b79a74', 'M6 18Q6 4.6 20 4.6Q34 4.6 34 18Q34 31 20 31.4Q6 31 6 18Z'],
+    ['f', '#8a6f4e', oval(16, 7.4, 1)], ['f', '#8a6f4e', oval(20.4, 6.8, 1)], ['f', '#8a6f4e', oval(24.6, 7.8, 1)],
+    ['b', '#f6ecd8', 'M20 12Q24.6 7.4 30 11Q34 16.4 29.6 23.4Q25.6 28.4 20 29.6Q14.4 28.4 10.4 23.4Q6 16.4 10 11Q15.4 7.4 20 12Z'],
+    ...eye(14.4, 17.6, 2.5), ...eye(25.6, 17.6, 2.5), ['b', '#c98b2e', 'M18.2 20.4H21.8L20 25.6Z'],
+    ['b', '#e2ad3b', 'M27.6 7.6L37 2.4L38.2 4.4L28.8 9.8Z'], ['f', INK, 'M27.6 7.6L25.8 10L28.8 9.8Z'],
+  ],
+  'Выдра': [
+    ...SUIT, ['b', '#7b5a3e', oval(8.6, 13, 2.6)], ['b', '#7b5a3e', oval(31.4, 13, 2.6)],
+    ['b', '#93704f', 'M7.4 18Q7.4 6.6 20 6.6Q32.6 6.6 32.6 18Q33.4 30.4 20 31.2Q6.6 30.4 7.4 18Z'],
+    ['f', '#ead8b8', 'M10.4 24Q11 19 20 19.4Q29 19 29.6 24Q28 30 20 30.2Q12 30 10.4 24Z'],
+    ['b', '#56657a', 'M8.6 10.6Q8 2 20 2Q32 2 31.4 10.6Q20 6.6 8.6 10.6Z'], ['b', INK, 'M9.4 10.8Q20 6.8 30.6 10.8Q20 9.8 9.4 10.8Z'], ['f', '#e2ad3b', oval(20, 5.2, 1.4)],
+    ...eye(14, 16.8, 1.9), ...eye(26, 16.8, 1.9), nose(20, 21, 3.2), smile(20, 25.4, 3.4), ['l', INK, 'M12.6 24.4L5 23M12.6 26.4L5.6 27.8M27.4 24.4L35 23M27.4 26.4L34.4 27.8'],
+  ],
+  'Цапля': [
+    ['b', '#e3e8e7', 'M13.4 36Q18 28 15.6 19.4Q13.4 6.4 21 5.4Q28.6 5.6 28.4 12Q27.8 17.2 22.8 17.6Q21.6 21 23.4 26Q25.4 31 25 36Z'], ...SUIT,
+    ['b', '#e2a640', 'M27.4 9.4L39.6 12.8L27.2 14.6Z'], ['l', INK, 'M28.4 12.2H36.4'],
+    ['b', '#2f3547', 'M24.6 7.2Q19.4 4.6 15.6 8Q9.4 10 3 8.4Q8.4 14 16 12.4Q20.4 8.6 24.6 7.2Z'], ...eye(23.2, 11, 1.6),
+  ],
+  'Хомяк': [
+    ...SUIT, ['b', '#c98a4a', oval(9.8, 8.8, 3.5)], ['b', '#c98a4a', oval(30.2, 8.8, 3.5)], ['f', '#efb9a4', oval(9.8, 9, 1.6)], ['f', '#efb9a4', oval(30.2, 9, 1.6)],
+    ['b', '#e2a75f', 'M20 5.6Q29 5.6 31 13Q37.6 18.6 34.4 26Q29 31.6 20 31.6Q11 31.6 5.6 26Q2.4 18.6 9 13Q11 5.6 20 5.6Z'],
+    ['f', '#fbf0da', 'M20 16.4Q23 19 29 18.4Q35 21 32.8 25.6Q28 30.4 20 30.4Q12 30.4 7.2 25.6Q5 21 11 18.4Q17 19 20 16.4Z'],
+    ['f', '#f3c3ae', oval(10.2, 24.4, 2.1)], ['f', '#f3c3ae', oval(29.8, 24.4, 2.1)],
+    ...eye(14.4, 14.8, 1.9), ...eye(25.6, 14.8, 1.9), nose(20, 20.4, 1.9), smile(20, 23.6, 2.6), ['b', WHITE, 'M18.6 24.2h2.8v2.8h-2.8Z'],
+  ],
+};
+
+// Лицо соседа; у человека и «Смежника» его нет — там знак участка.
+export function chiefPicture(name: string): SVGSVGElement | null {
+  const marks = CHIEF_PICTURES[name as keyof typeof CHIEF_PICTURES];
+  return marks ? svg('svg', { viewBox: '0 0 40 40', class: 'beast-picture chief-picture', 'aria-hidden': 'true' }, draw(marks)) : null;
+}
+
+// ── На экране ──
+
 // Картинка зверя 40 × 40; x, y — левый верхний угол внутри чужого рисунка.
-export function beast(kind: Beast): SVGGElement {
-  return svg('g', { class: 'beast' }, ...PICTURES[kind].map(([how, colour, d]) => svg('path', how === 'l'
+export const beast = (kind: Beast): SVGGElement => draw(PICTURES[kind]);
+
+function draw(marks: readonly Mark[]): SVGGElement {
+  return svg('g', { class: 'beast' }, ...marks.map(([how, colour, d]) => svg('path', how === 'l'
     ? { d, fill: 'none', stroke: colour, 'stroke-width': 1.1, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }
     : { d, fill: colour, ...(how === 'b' ? { stroke: INK, 'stroke-width': 1.2, 'stroke-linejoin': 'round' } : {}) })));
 }
 
 // Отдельной картинкой — для листа, окон и карточек.
-export function beastPicture(c: Case): SVGSVGElement {
-  return svg('svg', { viewBox: '0 0 40 40', class: 'beast-picture', 'aria-hidden': 'true' }, beast(beastOf(c)));
+export function beastPicture(g: Game, c: Case): SVGSVGElement {
+  return svg('svg', { viewBox: '0 0 40 40', class: 'beast-picture', 'aria-hidden': 'true' }, beast(beastOf(g, c)));
 }
 
 export const BEASTS = Object.keys(PICTURES) as Beast[];

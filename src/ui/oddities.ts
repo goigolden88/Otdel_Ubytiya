@@ -2,12 +2,11 @@
 // каждая строка собрана из записи журнала (from). Строки выбирает номер первого дела.
 
 import { CONSEQUENCES, COURT } from '../data/court.ts';
-import { DEPARTURES } from '../data/report.ts';
 import { ME } from '../party.ts';
 import type { Case, Game, LogEntry } from '../rules/types.ts';
 import { casesOf, type Entry } from './log.ts';
 import { firstCase, papers, pick } from './papers.ts';
-import { caseText, place } from './words.ts';
+import { caseText, departure, place } from './words.ts';
 
 export const MOST = 5;
 const LEAST = 3;
@@ -30,7 +29,7 @@ function candidates(g: Game): Oddity[][] {
   const lists: Record<Oddity['kind'], Oddity[]> = {
     folder: [], lost: [], raidFailed: [], emptySafe: [], raid: [], court: [], meeting: [], sent: [], case: [],
   };
-  const beast = (c: Case) => `${caseText(c).name}, дело № ${c.id}`;
+  const beast = (c: Case) => `${caseText(g, c).name}, дело № ${c.id}`;
   let quarter = 0;
   const add = (kind: Oddity['kind'], seat: number, from: LogEntry | null, text: string, when = quarter) =>
     lists[kind].push({ kind, seat, quarter: when, from, text: `${own(seat)}. ${text}` });
@@ -76,7 +75,7 @@ function candidates(g: Game): Oddity[][] {
         break;
       }
       case 'closed':
-        if (e.by !== 'move') add('case', e.seat, e, caseWords(e, beast(e.case)));
+        if (e.by !== 'move') add('case', e.seat, e, `${beast(e.case)}: ${caseText(g, e.case).text}${ENDING}${farewell(g, e)}`);
         break;
       default:
         break;
@@ -89,19 +88,18 @@ function candidates(g: Game): Oddity[][] {
   return [folder, ...others.slice(turn), ...others.slice(0, turn), closed].filter((list) => list.length);
 }
 
-function caseWords({ case: c }: Entry<'closed'>, who: string): string {
-  const { text } = caseText(c);
-  return text ? `${who}: «${text}» Убыл с чемоданом и суточными.` : `${who}: ${pick(DEPARTURES, c.id)}`;
-}
+// Чем кончилось обычное дело: у отъезда по бумаге — своя строка.
+const ENDING = ' В итоге ';
+const farewell = (g: Game, e: Entry<'closed'>): string => (e.by === 'sign' ? departure(g, e.case.id) : 'убыл с чемоданом и суточными.');
 
 export function oddities(g: Game): Oddity[] {
   const lists = candidates(g), n = firstCase(g);
   const out = lists.slice(0, MOST).map((list) => pick(list, n));
   const closed = lists[lists.length - 1] ?? [];
   for (let i = 1; out.length < LEAST && i < closed.length; i++) {
-    const next = pick(closed, n + i), ending = next.text.split(': ')[1];
+    const next = pick(closed, n + i), ending = next.text.split(ENDING)[1];
     // Две одинаковые шутки подряд — хуже, чем одно пропущенное дело.
-    if (!out.some((o) => o.text.endsWith(`: ${ending}`)) || closed.length - i <= LEAST - out.length) out.push(next);
+    if (!out.some((o) => o.text.endsWith(`${ENDING}${ending}`)) || closed.length - i <= LEAST - out.length) out.push(next);
   }
   return out.sort((a, b) => a.quarter - b.quarter);
 }

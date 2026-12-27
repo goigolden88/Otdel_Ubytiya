@@ -1,9 +1,12 @@
 // Слова, общие для экранов: числа, имена участков и дел.
 
-import { CASES, NAMES } from '../data/cases.ts';
+import { CASES, type CaseText } from '../data/cases.ts';
+import { HABIT_IDS, type Habit } from '../data/habits.ts';
+import { DEPARTURES } from '../data/report.ts';
 import { CHIEFS, DISTRICTS, SMEZHNIK } from '../data/tables.ts';
 import { neighbours } from '../rules/state.ts';
-import type { Case, Game } from '../rules/types.ts';
+import type { Case, Game, LogEntry } from '../rules/types.ts';
+import { firstCase, pick } from './papers.ts';
 
 // 1 бот, 2 бота, 5 ботов.
 export function plural(n: number, one: string, few: string, many: string): string {
@@ -36,12 +39,42 @@ export function side(g: Game, me: number, seat: number): string {
   return seat === left ? 'сосед слева' : seat === right ? 'сосед справа' : '';
 }
 
-// Строка дела — по паре привычек; своей строки нет — только имя, по номеру дела.
-export function caseText(c: Case): { name: string; text: string } {
-  const own = CASES.find(({ habits }) => c.habits.includes(habits[0]) && c.habits.includes(habits[1]));
-  return own ? { name: own.name, text: own.text } : { name: NAMES[c.id % NAMES.length]!, text: '' };
+// ── Имя и строка дела ──
+
+const pairOf = (habits: readonly Habit[]): string => HABIT_IDS.filter((h) => habits.includes(h)).join();
+const BY_PAIR = new Map<string, CaseText[]>();
+for (const one of CASES) BY_PAIR.set(pairOf(one.habits), [...(BY_PAIR.get(pairOf(one.habits)) ?? []), one]);
+const PAIRS = [...BY_PAIR.keys()];
+
+// Который по счёту зверь со своей парой привычек пришёл в партию, с нуля. Журнал после хода
+// новый, поэтому считается один раз на ход.
+const counted = new WeakMap<readonly LogEntry[], ReadonlyMap<number, number>>();
+function orderOf(log: readonly LogEntry[]): ReadonlyMap<number, number> {
+  const known = counted.get(log);
+  if (known) return known;
+  const order = new Map<number, number>(), came = new Map<string, number>();
+  for (const e of log) {
+    if (e.kind !== 'dealt' && e.kind !== 'drawn') continue;
+    const pair = pairOf(e.case.habits), n = came.get(pair) ?? 0;
+    came.set(pair, n + 1);
+    order.set(e.case.id, n);
+  }
+  counted.set(log, order);
+  return order;
 }
 
-// Одинаковые звери рядом: который он по счёту среди тёзок, с нуля.
-export const twins = (cases: readonly Case[]): number[] => cases.map((c, i) =>
-  cases.slice(0, i).filter((one) => caseText(one).name === caseText(c).name).length);
+// Строки пары идут по кругу: пока есть непоказанные, ни одна не повторится. С какой начать,
+// решает номер первого дела партии, у каждой пары — по-своему.
+export function caseText(g: Game, c: Case): CaseText {
+  const pair = pairOf(c.habits), list = BY_PAIR.get(pair)!;
+  const from = Math.imul(firstCase(g) * PAIRS.length + PAIRS.indexOf(pair), 2654435761) >>> 16;
+  return pick(list, from + (orderOf(g.log).get(c.id) ?? c.id));
+}
+
+// Отъезд по бумаге: у участка строки идут по кругу, подряд одна и та же не выпадет.
+export function departure(g: Game, id: number): string {
+  const signed = g.log.flatMap((e) => (e.kind === 'closed' && e.by === 'sign' ? [e] : []));
+  const seat = signed.find((e) => e.case.id === id)?.seat ?? 0;
+  const n = signed.filter((e) => e.seat === seat).findIndex((e) => e.case.id === id);
+  return pick(DEPARTURES, firstCase(g) + seat * 3 + n);
+}

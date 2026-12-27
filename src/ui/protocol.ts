@@ -2,7 +2,7 @@
 // что игроку видно (visibleLog): что соперник положил за дверью, сюда не попадает.
 // Начальники — и «он», и «она», поэтому фразы без глаголов прошедшего времени о них.
 
-import { CASE_LOST, CONSEQUENCES, COURT } from '../data/court.ts';
+import { CONSEQUENCES, COURT } from '../data/court.ts';
 import { EVENTS, FINAL_AUDIT } from '../data/events.ts';
 import { TABLES } from '../data/tables.ts';
 import { ME } from '../party.ts';
@@ -33,16 +33,17 @@ export function protocol(g: Game, me = ME): Block[] {
   const zone = (z: number) => `«${TABLES[g.players].zones[z]!}»`;
   const name = (id: number) => {
     const c = cases.get(id);
-    return c ? caseText(c).name : `дело № ${id}`;
+    return c ? caseText(g, c).name : `дело № ${id}`;
   };
-  const left = (list: readonly Case[]) => `${list.length === 1 ? 'убыл' : 'убыли'} ${list.map((c) => caseText(c).name).join(', ')}`;
+  const names = (list: readonly Case[]) => list.map((c) => caseText(g, c).name).join(', ');
+  const left = (list: readonly Case[]) => `${list.length === 1 ? 'убыл' : 'убыли'} ${names(list)}`;
 
   function turnBlock({ entries, quarter }: Part, seat: number): Block {
     const all = <K extends LogEntry['kind']>(kind: K) => entries.filter((e): e is Entry<K> => e.kind === kind);
     const closed = (by: Entry<'closed'>['by']) => all('closed').filter((e) => e.by === by).map((e) => e.case);
     const done: string[] = [], aside: string[] = [];
 
-    for (const e of all('drawn')) if (e.zone !== null) done.push(`в зону ${zone(e.zone)} — ${caseText(e.case).name}`);
+    for (const e of all('drawn')) if (e.zone !== null) done.push(`в зону ${zone(e.zone)} — ${caseText(g, e.case).name}`);
     const signs = all('signed').length;
     if (signs) done.push([`подписей — ${signs}`, ...(closed('sign').length ? [left(closed('sign'))] : [])].join(', '));
 
@@ -54,13 +55,13 @@ export function protocol(g: Game, me = ME): Block[] {
       if (e.what === 'force') {
         const court = all('court')[0];
         done.push(e.success ? `выезд без бумаг удался ${die}, ${left(closed('force'))}`
-          : `выезд без бумаг не удался ${die}, суд: «${COURT[court?.card ?? 0]!.title}»${court?.lost ? `, ${CASE_LOST.title.toLowerCase()}` : ''}`);
+          : `выезд без бумаг не удался ${die}, суд: «${COURT[court?.card ?? 0]!.title}»${court ? `, ${name(court.case)} ${court.lost ? 'выиграл дело и остаётся' : 'на месте'}` : ''}`);
       } else if (e.what === 'meeting') {
         done.push(e.success ? `собрание жильцов удалось ${die}, ${left(closed('meeting'))}`
           : `собрание жильцов не удалось ${die}: «${CONSEQUENCES[all('consequence')[0]?.card ?? 0]!.title}»`);
       } else if (e.what === 'raid') {
         const opened = all('safeOpened')[0];
-        done.push(e.success ? `самовывоз картотеки удался ${die}, дел закрыто — ${closed('raid').length}`
+        done.push(e.success ? `самовывоз картотеки удался ${die}, дел закрыто — ${closed('raid').length}${closed('raid').length ? ` (${names(closed('raid'))})` : ''}`
           : `самовывоз картотеки не удался ${die}: вынесли сам отдел${opened ? `, сейф вскрыт, папок — ${opened.lost}` : ''}`);
       }
     });

@@ -31,7 +31,7 @@ import { papers } from './papers.ts';
 import { quarterCard, traces } from './quarter.ts';
 import { riskWindow } from './risk.ts';
 import { sheetWindow } from './sheet.ts';
-import { caseText, chief, isAutomat, place, signed } from './words.ts';
+import { caseText, chief, departure, isAutomat, place, signed } from './words.ts';
 
 const PAUSE_MS = 1400;                      // между ходами ботов
 const AFTER_MS = 800;                       // …когда ход показали движением
@@ -137,7 +137,7 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
     const before = party.game;
     become(act(before, { kind: 'sign', case: id }));
     const { points, closed } = result(before, [id]);
-    if (closed) leave(before, id, 'left', points);
+    if (closed) leave(before, id, 'left', points, undefined, departure(party.game, id));
     answered();
     render();
   }
@@ -153,9 +153,9 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
   }
 
   // Был на карте — место и карту дела помнит она.
-  function leave(before: Game, id: number, how: Gone['how'], points = 0, to?: string): void {
+  function leave(before: Game, id: number, how: Gone['how'], points = 0, to?: string, words?: string): void {
     const spot = findCase(before, ME, id);
-    if (spot) gone.set(id, { was: spot.case, left: { how, points, to, height: 0 }, place: spot.zone === null ? { seat: ME } : { zone: spot.zone } });
+    if (spot) gone.set(id, { was: spot.case, left: { how, points, to, words, height: 0 }, place: spot.zone === null ? { seat: ME } : { zone: spot.zone } });
   }
 
   function riskClosed(o: Outcome | null): void {
@@ -414,7 +414,7 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
     const { deal: kind, id, offer } = question, c = findCase(g, ME, id)!.case, { streak } = district(g, ME);
     const { now, contract, later } = moveTerms(g, ME, c), plan = planBonus(g, c);
     return {
-      title: `${caseText(c).name} → ${chief(offer.to, g.players)}`, no,
+      title: `${caseText(g, c).name} → ${chief(offer.to, g.players)}`, no,
       lines: [...offer.lines, ...(kind === 'move' ? [`Вам: ${signed(now + plan)} сразу${plan ? ' — вместе с личным планом' : ''}, договор № ${contract} — ещё ${signed(later)} в отчёте.`] : []),
         ...(breaks(g) ? [`Серия вымпелов прервётся: подряд — ${streak}.`] : [])],
       yes: { id: 'dealGo', label: `${DEAL_TEXTS[kind].button}${offer.fee ? ' · −1 печать' : ''}`, off: false, run: go(() => make(kind, id, offer.to)) },
