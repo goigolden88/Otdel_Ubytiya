@@ -5,7 +5,7 @@ import path from 'node:path';
 import { launch, sleep } from './browser.mjs';
 import {
   DEALS, PAPERS, QUARTERS, RISKS, ROOT, choose, endTurn, hurryOn, litPlaces, look, measure, motionOver, nowOn, openComplaint, openDeal,
-  openFolder, openGame as open, openRisk, passTurns, pieceId, playToReport, readCard, resizeTo, seeStep, serve, sign, startParty, toFinalAudit,
+  openFolder, openGame as open, openRisk, passTurns, pieceId, playByAdvice, playToReport, readCard, resizeTo, seeStep, serve, sign, startParty, toFinalAudit,
   withSeed, writeFolders,
 } from './play.mjs';
 
@@ -270,6 +270,20 @@ async function quarter(context, url, what, names) {
   await game.page.close();
 }
 
+// Советчик: партия по советам, по снимку на каждый вид вопроса и на выбранного зверя.
+async function adviser(context, url) {
+  const game = await openGame(context, withSeed(url, SEED)), shown = new Set();
+  await startParty(game, 3, { adviser: true });
+  await playByAdvice(game, async ({ window: where, target }) => {
+    const name = where ?? (/^go-/.test(target) ? 'chosen' : target === 'endTurn' ? 'end' : 'field');
+    if (!target || shown.has(name)) return;
+    shown.add(name);
+    await (where ? shootWindow : shoot)(game, `advice-${name}`);
+  });
+  problems.push(...game.page.errors.map((e) => `консоль: ${e}`));
+  await game.page.close();
+}
+
 // Движение: кадры хода соседей, без касаний; и поле в тёмной теме.
 async function moving(context, url) {
   const game = await openGame(context, withSeed(url, SEED), { width: 360, height: 740 });
@@ -333,6 +347,7 @@ try {
 
   await firstParty(await browser.newContext(), server.url);
   await moving(await browser.newContext(), server.url);
+  await adviser(await browser.newContext(), server.url);
 
   for (const [what, names] of Object.entries({
     forceDone:     { stakes: 'risk-force', outcome: 'risk-force-done' },
