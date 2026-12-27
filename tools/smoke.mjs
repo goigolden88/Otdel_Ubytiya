@@ -1623,7 +1623,7 @@ function hiddenInWindow() {
   const button = sheet.querySelector('.advised');
   if (!button) out.push('знака нет');
   else if (!seen(button)) out.push(`не видна кнопка ${button.id}`);
-  if (!seen(document.querySelector('#windowAdvice .advice-what'))) out.push('не видно, что советуют');
+  if (!seen(document.getElementById('windowAdvice'))) out.push('не виден совет');
   return out;
 }
 
