@@ -8,7 +8,7 @@ import { EVENTS, FINAL_AUDIT } from '../src/data/events.ts';
 import { launch, sleep } from './browser.mjs';
 import {
   DEALS, OPENER, PAPERS, QUARTERS, RISKS, ROOT, askToEnd, choose, endTurn, hurryOn, litPlaces, look, measure, mine, motionOver, nowOn, openComplaint,
-  openDeal, openFolder, openGame, openRisk, passTurn, passTurns, pieceId, playToReport, readCard, resizeTo, seeStep, serve, sign, startParty as start,
+  openDeal, openFolder, openGame, openRisk, passTurn, passTurns, pieceId, playByAdvice, playToReport, readCard, resizeTo, seeStep, serve, sign, startParty as start,
   toFinalAudit, toMyTurn as reachMyTurn, withSeed, writeFolders,
 } from './play.mjs';
 
@@ -1398,6 +1398,10 @@ async function station(browser, address) {
     await tap('#yard-0 .token .card-edge');
     check(await game.has('#yard-0 .chosen-token'), 'свой зверь не выбран');
     check(/Выехать/.test(await game.text('#panel')), 'на листе нет выезда');
+    // Касание зоны её только откроет, поэтому светятся одни соседи, а выезд — жетоном.
+    const seats = await game.page.evaluate(() => [...document.querySelectorAll('.pill:not(.no) .hit')].filter(({ id }) => /^go-(move|send)-/.test(id)).length);
+    same(await litPlaces(game), seats, 'светится мест, куда касанием не сходить');
+    check(await game.has('#go-force'), 'нет жетона выезда');
     await tap(beast);
     check(!await game.has('#window'), 'вместо зверя на «Вокзале» открылся выезд чужого');
     await tap(beast);
@@ -1562,6 +1566,86 @@ async function closing(browser, address) {
   await leave();
 }
 
+// ---------- Советчик ----------
+
+// Выполняется в странице: что не так с советом на экране — списком. Лист, карта и полоса
+// друг друга не закрывают; начало совета видно без прокрутки; знак — на виду.
+function adviceFaults() {
+  const out = [], box = (s) => document.querySelector(s)?.getBoundingClientRect();
+  const parts = ['.map-box', '#panel', '.field > .bar', '.hud'].map((s) => [s, box(s)]);
+  for (const [i, [a, p]] of parts.entries()) {
+    for (const [b, q] of parts.slice(i + 1)) {
+      if (Math.min(p.right, q.right) - Math.max(p.left, q.left) > 1 && Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top) > 1) out.push(`${a} и ${b} друг на друге`);
+    }
+  }
+  if (document.querySelectorAll('.advised').length !== 1) out.push(`знаков советчика — ${document.querySelectorAll('.advised').length}`);
+  const inWindow = document.getElementById('window') !== null, panel = box('#panel');
+  const said = document.querySelector(inWindow ? '#windowAdvice' : '#advice, #adviceLine');
+  if (!said) out.push('совета не видно');
+  else if (!inWindow) {
+    const words = (said.querySelector('.advice-what') ?? said).getBoundingClientRect();
+    if (words.top < panel.top - 1 || words.bottom > panel.bottom + 1) out.push('начало совета за краем листа');
+  }
+  const aim = document.querySelector('.map .advised')?.getBoundingClientRect(), map = box('.map-box');
+  if (aim && !inWindow && (aim.top < map.top - 2 || aim.bottom > map.bottom + 2) && aim.height < map.height) out.push('цель совета за краем карты');
+  if (aim && !document.querySelector('.arrow')) out.push('у цели нет стрелки');
+  return out;
+}
+
+async function adviser(browser, address, whole) {
+  await step('новичку советчика предлагают сразу; при нём подсказки первой партии молчат', async () => {
+    game = await openGame(await browser.newContext(), withSeed(address, SEED));
+    await game.click('#newGame');
+    check(await game.page.evaluate(() => document.getElementById('adviser').checked), 'советчик не предложен');
+    await game.click('#start');
+    await game.see('#yard-0');
+    await readCard(game);
+    await game.see('.advised');
+    check(await game.has('#advice') && !await game.has('#hint'), 'вместо совета — подсказка');
+    await fits('поле с советом');
+    // «Подробнее» — нужный раздел «Правил», и назад к тому же совету.
+    const said = await game.text('#advice');
+    await game.click('#adviceMore');
+    await game.see('details.rules-part[open]');
+    check(await game.page.evaluate(() => document.querySelector('details.rules-part[open] summary').getBoundingClientRect().top < innerHeight / 2), 'раздел не на виду');
+    await fits('«Правила» от советчика');
+    await game.click('#back');
+    await game.see('#advice');
+    same(await game.text('#advice'), said, 'совет после «Правил»');
+    await game.click('#adviserOff');
+    await game.see('#hint');
+    check(!await game.has('.advised'), 'советчика отпустили, а знак остался');
+    await game.click('#adviserOn');
+    await game.see('.advised');
+    check(!await game.has('#hint'), 'подсказка при советчике');
+  });
+  if (whole) await step('партия целиком по советам, касаниями того, на чём знак: телефон, 320, боком, компьютер', async () => {
+    const sizes = [[390, 844, true], [320, 568, true], [844, 390, true], [1920, 1080, false]], seen = new Set();
+    let steps = 0;
+    await playByAdvice(game, async ({ window: shown, target }) => {
+      const quarter = Number((await game.text('#quarter')).split(' ')[1]), [width, height, mobile] = sizes[quarter % sizes.length];
+      const { innerWidth: now } = await game.page.evaluate(() => ({ innerWidth }));
+      if (now !== width) await resizeTo(game, width, height, mobile);
+      steps++;
+      if (!target) return;                  // окно без вопроса
+      const where = `${shown ?? 'поле'} → ${target}, ${width} × ${height}`;
+      seen.add(`${shown ?? target.replace(/\d+/g, '')} ${width}`);
+      same((await game.page.evaluate(adviceFaults)).join('; '), '', where);
+      same((await game.page.evaluate(measure)).join('; '), '', where);
+    });
+    check(steps > 40 && seen.size > 20, `касаний ${steps}, разных вопросов ${seen.size}`);
+    await game.page.resize(390, 844, true);
+    await reportAdds();
+    // Выбор живёт дольше партии.
+    await game.click('#again');
+    await game.see('#yard-0');
+    await readCard(game);
+    await game.see('#advice');
+  });
+  await game.page.close();
+  game = null;
+}
+
 // ---------- Прогон ----------
 
 async function run(browser, url) {
@@ -1587,6 +1671,7 @@ async function run(browser, url) {
     if (name === 'сайт') await deals(browser, address);
     if (name === 'сайт') await papers(browser, address);
     if (name === 'сайт') await quarters(browser, address);
+    await adviser(browser, address, name === 'сайт');
     await hints(browser, address);
     await closing(browser, address);
   }

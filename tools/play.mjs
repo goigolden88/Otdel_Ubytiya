@@ -154,6 +154,37 @@ export async function playToReport(game, onTurn = async () => {}) {
   throw new Error('партия не дошла до отчёта');
 }
 
+// Партия целиком по советам: прогон касается только того, на чём стоит знак советчика, и
+// закрывает окна без вопроса. onStep — перед каждым касанием: что за вопрос и чего коснёмся.
+export async function playByAdvice(game, onStep = async () => {}) {
+  for (let step = 0; step < 2000; step++) {
+    const now = await game.page.evaluate(() => {
+      if (document.querySelector('.fx')?.childNodes.length) document.getElementById('turnLine').click();
+      const has = (id) => document.getElementById(id) !== null;
+      const card = document.getElementById('window') ?? document;
+      return {
+        report: has('places'), finished: has('report'), waiting: has('next'), window: document.getElementById('window')?.dataset.step ?? null,
+        close: ['closeCard', 'closeWindow'].find(has) ?? null, target: card.querySelector('.advised')?.id ?? null,
+        mine: has('endTurn') || has('endAnyway'),
+      };
+    });
+    if (now.report) return;
+    if (now.target) {
+      if (await onStep(now) === false) return;
+      await game.click(`#${now.target}`, { gone: true });
+      if (now.target === 'endTurn') await sleep(50);
+    } else if (now.close) {
+      if (await onStep(now) === false) return;
+      await game.click(`#${now.close}`);
+    } else if (now.finished) await game.click('#report');
+    else if (now.waiting) await hurryOn(game);
+    else if (now.window === 'roll') await sleep(30); // кубик катится
+    else if (now.mine || now.window) throw new Error(`советчик молчит: ${JSON.stringify(now)}, лист: ${await game.text('#panel')}`);
+    else await sleep(30);
+  }
+  throw new Error('партия по советам не дошла до отчёта');
+}
+
 // Закрыть карту квартала; на рисковой — отказаться.
 export async function readCard(game) {
   const { window: shown } = await nowOn(game);
@@ -452,10 +483,12 @@ export async function endTurn(game) {
 // Кнопки листа — запасной путь; главный — жетоны карты.
 export const OPENER = { force: (m) => `#force-${m.case}`, meeting: () => '#meeting-0', raid: (m) => `#raid-${m.zone}` };
 
-// До первого хода; unread — остановиться на карте квартала.
-export async function startParty(game, bots, { unread = false } = {}) {
+// До первого хода; unread — остановиться на карте квартала. Новичку советчика предлагают
+// сразу, а шагам прогона он нужен не всем: кому нужен — просят сами.
+export async function startParty(game, bots, { unread = false, adviser = false } = {}) {
   await game.click('#newGame');
   await game.click(`#bots${bots}`);
+  if (await game.page.evaluate(() => document.getElementById('adviser').checked) !== adviser) await game.click('#adviser');
   await game.click('#start');
   await game.see('#yard-0');
   if (!unread) await readCard(game);
