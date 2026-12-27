@@ -17,13 +17,14 @@ export interface SheetDoes {
 export interface Sheet {
   readonly shade: HTMLElement;
   show(step: string, title: string, back: () => void, ...children: (Node | string)[]): void;
+  placed(): void;                           // экран встал на страницу: окно могло открыться раньше
   hold(): void;                             // «Назад» закрывает окно, а не поле
   close(): void;
   hint(id: 'seal' | 'consent'): HTMLElement[]; // подсказка первой партии, в панели окна
 }
 
 // Советчик в окне: его слова — сразу под заголовком, его знак — на кнопке ответа.
-export interface SheetAdvice { inWindow(step: string): HTMLElement[]; markWindow(): void }
+export interface SheetAdvice { inWindow(step: string): HTMLElement[]; markWindow(sheet: HTMLElement): HTMLElement | null }
 
 export function sheetWindow(screen: HTMLElement, does: SheetDoes, hint: Sheet['hint'], advice: SheetAdvice): Sheet {
   const sheet = el('div', 'sheet');
@@ -35,10 +36,22 @@ export function sheetWindow(screen: HTMLElement, does: SheetDoes, hint: Sheet['h
 
   let held = false;
   let onBack: () => void = () => {};
+  let advised: HTMLElement | null = null;   // кнопка из совета, к которой ещё не прокрутили
+
+  // Кнопка из совета ниже края — окно сразу встаёт так, чтобы её было видно.
+  function reveal(): void {
+    const button = advised, bar = sheet.querySelector('.bar');
+    if (!button || !sheet.clientHeight) return; // окна ещё нет на странице
+    advised = null;
+    if (bar?.contains(button)) return;
+    const end = (bar ?? sheet).getBoundingClientRect(), under = button.getBoundingClientRect().bottom + 8 - (bar ? end.top : end.bottom);
+    if (under > 0) sheet.scrollTop += under;
+  }
 
   return {
     shade,
     hint,
+    placed: reveal,
     hold() {
       if (held) return;
       held = true;
@@ -55,8 +68,9 @@ export function sheetWindow(screen: HTMLElement, does: SheetDoes, hint: Sheet['h
       heading.id = 'windowTitle';
       heading.tabIndex = -1;
       fill(sheet, heading, ...advice.inWindow(step), ...children);
-      advice.markWindow();
+      advised = advice.markWindow(sheet);
       sheet.scrollTop = 0;
+      reveal();
       window.setTimeout(() => heading.focus({ preventScroll: true }));
     },
     close() {

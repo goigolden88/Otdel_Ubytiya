@@ -9,7 +9,7 @@ import { findCase } from '../rules/state.ts';
 import type { Game, Move } from '../rules/types.ts';
 import { adviceText, rollReason, whatWords, whyWords } from './advice-words.ts';
 import type { Chosen } from './aims.ts';
-import { button, el } from './dom.ts';
+import { button, el, within } from './dom.ts';
 import { samePlace } from './map/board.ts';
 import type { PlaceId } from './map/story.ts';
 import { caseText, chief } from './words.ts';
@@ -36,7 +36,7 @@ export interface Adviser {
   point(): string | null;                   // поле стоит — отметить, чего коснуться; id цели
   opening(what: Opened): void;              // сейчас откроется окно этого хода
   inWindow(step: string): HTMLElement[];
-  markWindow(): void;                       // …и отметить в нём кнопку
+  markWindow(sheet: HTMLElement): HTMLElement | null; // …и отметить в нём кнопку; она же — ответ
   note(g: Game): void;                      // запомнить, что игрок уже пробовал
 }
 
@@ -95,7 +95,7 @@ function stepWords(g: Game, move: Move, chosen: Chosen, at: string | null): stri
   if (move.kind === 'end') return 'Закончите ход — кнопка внизу. Почему?';
   const to = 'to' in move ? chief(move.to, g.players) : '';
   const rows: readonly [RegExp, string][] = [
-    [/sign-/, SIGN_AGAIN],
+    [/^go-sign-/, 'Коснитесь надписи «подпись» в синей рамке.'], [/^sign-/, 'Осталась кнопка «Подписать» ниже.'],
     [/^piece-|^tab-\d/, 'case' in move && move.case === chosen.case ? SIGN_AGAIN : `Коснитесь зверя в синей рамке${'case' in move ? `: ${caseText(g, findCase(g, ME, move.case)!.case).name}` : ''}.`],
     [/^place-|^tabPlace/, 'Коснитесь места в синей рамке.'],
     [/force/, 'Теперь — «выезд».'], [/meeting/, 'Теперь — «собрание».'], [/raid/, 'Теперь — «самовывоз».'],
@@ -106,7 +106,7 @@ function stepWords(g: Game, move: Move, chosen: Chosen, at: string | null): stri
   return (at && rows.find(([id]) => id.test(at))?.[1]) ?? `${whatWords(g, move)}. Показать совет`;
 }
 const HOW: Partial<Record<Move['kind'], string>> = {
-  sign: 'Как: коснитесь зверя на карте, потом ещё раз.', force: 'Как: коснитесь зверя, потом надписи «выезд».',
+  sign: 'Как: коснитесь зверя на карте, потом надписи «подпись».', force: 'Как: коснитесь зверя, потом надписи «выезд».',
   meeting: 'Как: коснитесь места, где они ждут, потом надписи «собрание».', raid: 'Как: коснитесь этой зоны, потом надписи «самовывоз».',
   move: 'Как: коснитесь зверя, потом надписи у этого соседа.', send: 'Как: коснитесь зверя, потом надписи у этого соседа.',
   folder: 'Как: коснитесь своей земли, потом надписи «приписать».', door: 'Как: коснитесь своей земли, потом надписи «приписать».',
@@ -246,8 +246,10 @@ export function adviser(memory: AdviceMemory | null, game: () => Game, does: Adv
       buttons = move.kind === 'meeting' && !opened.cases!.length ? move.cases.map((id) => `pick-${id}`) : answerButton(g, move);
       return put(titled(whatWords(g, move)), el('p', '', whyWords(g, same)));
     },
-    markWindow() {
-      for (const id of buttons) document.getElementById(id)?.classList.add(MARK);
+    markWindow(sheet) {
+      const found = buttons.flatMap((id) => within(sheet, id) ?? []);
+      for (const node of found) node.classList.add(MARK);
+      return found[0] ?? null;
     },
     note(g) { memory?.note(deedsIn(g.log, ME)); },
   };

@@ -74,7 +74,7 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
   const buttons = el('div', 'bar-buttons');
   const hud = el('div', 'hud'), sheetBox = el('div', 'panel'), journal = el('div', 'journal');
   sheetBox.id = 'panel';
-  const map = board({ pick: touch, open: (at) => pick(at, null), press, card: reread, top: () => top, laid: () => { top = null; point(); } });
+  const map = board({ pick: touch, open: (at) => pick(at, null), press, card: reread, top: () => top, laid: () => { top = null; point(); sheet.placed(); } });
   map.node.addEventListener('scroll', () => { view.top = map.node.scrollTop; });
   const screen = el('section', 'field', hud, map.node, sheetBox, journal,
     el('div', 'bar', el('div', 'turn-row', line, buttons)));

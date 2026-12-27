@@ -200,6 +200,8 @@ button.advised, .choice.advised { outline: 3px solid var(--m-advice); outline-of
 .advice-swap { width: 100%; min-height: 2.75rem; padding: 0.25rem 0.5rem; font-size: 0.9375rem; line-height: 1.2; text-align: left; }
 .advice-foot { display: flex; gap: 0.5rem; }
 .advice-foot button, .advice-on { flex: 1; min-height: 2.75rem; padding: 0.25rem 0.5rem; font-size: 0.9375rem; }
+/* Окно прокручено к кнопке из совета — сам совет остаётся сверху. */
+@media (min-height: 37.5rem) { #windowAdvice { position: sticky; top: 0; z-index: 1; background: var(--sheet); box-shadow: 0 -1rem var(--sheet); } }
 .advice-line { flex: none; width: 100%; min-height: 2.75rem; padding: 0.125rem 0.625rem; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: var(--sheet); font-size: 0.9375rem; line-height: 1.15; text-align: left; }
 .tabs .advised { outline-offset: -3px; }
 
