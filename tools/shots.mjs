@@ -287,12 +287,13 @@ async function adviser(context, url) {
   await game.page.close();
 }
 
-// Наблюдение: на паузе, с ходом на листе и в каждом окне; первое поле — ещё и в тёмной теме.
+// Наблюдение: на паузе, с ходом на листе и в каждом окне первых трёх кварталов; первое поле — ещё и в тёмной теме.
 async function watch(context, url) {
   const game = await openGame(context, withSeed(url, SEED)), shown = new Set();
   await startParty(game, 3, { watch: true });
   await game.click('#watchPause');
-  await watchSteps(game, async ({ window: where, plan }) => {
+  await watchSteps(game, async ({ window: where, plan, quarter }) => {
+    if (/^Квартал 4/.test(quarter)) return false;
     const name = where ?? (plan ? 'field' : 'rival');
     if (shown.has(name)) return;
     shown.add(name);

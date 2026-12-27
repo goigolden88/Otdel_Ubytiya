@@ -210,7 +210,8 @@ export const watched = (game) => game.page.evaluate(watchedNow);
 
 // Наблюдение по одному ходу, пока не покажут нужное; seen — на каждом шаге, вернул false — хватит.
 export async function watchSteps(game, seen) {
-  for (let step = 0; step < 600; step++) {
+  const until = Date.now() + 240_000;
+  while (Date.now() < until) {
     const now = await watched(game);
     if (now.moving || now.window === 'roll') { await sleep(40); continue; }
     if (await seen(now) === false || now.finished) return;

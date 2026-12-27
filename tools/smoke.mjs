@@ -35,7 +35,7 @@ async function step(name, action) {
 }
 
 async function fits(what) {
-  for (const [width, height] of [[320, 568], [320, 844], [360, 640], [360, 844], [844, 390], [740, 360], [640, 360], [592, 340], [568, 320], [533, 320], [800, 600], [390, 844]]) {
+  for (const [width, height] of [[320, 568], [320, 844], [360, 640], [360, 740], [360, 844], [844, 390], [740, 360], [640, 360], [592, 340], [568, 320], [533, 320], [800, 600], [390, 844]]) {
     await resizeTo(game, width, height);
     same((await game.page.evaluate(measure)).join('; '), '', `${what}, экран ${width} × ${height}`);
   }
@@ -1743,8 +1743,11 @@ function watchFaults() {
   }
   if (bar.bottom > innerHeight + 1) out.push('полоса за краем экрана');
   if (sheet && Math.min(bar.right, sheet.right) - Math.max(bar.left, sheet.left) > 1 && Math.min(bar.bottom, sheet.bottom) - Math.max(bar.top, sheet.top) > 1) out.push('окно на полосе');
-  const plan = document.querySelector('#advice .advice-what')?.getBoundingClientRect(), panel = document.getElementById('panel').getBoundingClientRect();
-  if (plan && !sheet && (plan.top < panel.top - 1 || plan.bottom > panel.bottom + 1)) out.push('хода не видно на листе');
+  const panel = document.getElementById('panel').getBoundingClientRect();
+  for (const node of sheet ? [] : [...document.querySelectorAll('#advice > *')].slice(0, 2)) {
+    const at = node.getBoundingClientRect();
+    if (at.top < panel.top - 1 || at.bottom > panel.bottom + 1) out.push(`на листе не видно: «${node.innerText.slice(0, 40)}»`);
+  }
   if (sheet && document.getElementById('windowAdvice') && document.querySelector('#window .advised')) {
     const at = document.querySelector('#window .advised').getBoundingClientRect();
     if (at.top < sheet.top || at.bottom > sheet.bottom) out.push('ответа не видно в окне');
@@ -1766,7 +1769,7 @@ async function watching(browser, address, whole) {
     if ((await watched(game)).plan === null) await watchSteps(game, ({ plan, window: shown }) => plan === null || shown !== null);
     const said = (await watched(game)).plan, before = await log();
     await fits('наблюдение на паузе');
-    for (const [width, height] of [[320, 568], [844, 390], [533, 320], [1920, 1080], [390, 844]]) {
+    for (const [width, height] of [[320, 568], [360, 740], [844, 390], [533, 320], [1920, 1080], [390, 844]]) {
       await resizeTo(game, width, height, width < 1000);
       same((await game.page.evaluate(watchFaults)).join('; '), '', `наблюдение, ${width} × ${height}`);
     }
