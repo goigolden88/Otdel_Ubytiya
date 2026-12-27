@@ -9,12 +9,12 @@ import type { Players } from '../src/data/tables.ts';
 import { hintMemory } from '../src/hints.ts';
 import { createParty, isMyTurn, ME, openQuarter, playOn, playToMe, restoreParty, waitsForMe } from '../src/party.ts';
 import { advise, DEEDS, deedsIn, type Advice } from '../src/rules/advice.ts';
-import { botMove } from '../src/rules/bots.ts';
+import { botMove, scorer, worthOf } from '../src/rules/bots.ts';
 import { act, auditLoss, auditOdds, newGame } from '../src/rules/game.ts';
 import { ladderTotal, stepGain } from '../src/rules/ladder.ts';
 import { legalMoves } from '../src/rules/moves.ts';
 import { DIE_FACES } from '../src/rules/random.ts';
-import { district } from '../src/rules/state.ts';
+import { district, findCase, isLast } from '../src/rules/state.ts';
 import type { Game, Move, Venture } from '../src/rules/types.ts';
 import { adviceText, betOf, LINE_LIMIT, rollReason, TITLE_LIMIT } from '../src/ui/advice-words.ts';
 import { gameScreen, type FieldDoes } from '../src/ui/game.ts';
@@ -22,6 +22,7 @@ import { newGameScreen } from '../src/ui/new-game.ts';
 import { stakes } from '../src/ui/outcome.ts';
 import { rulesScreen } from '../src/ui/rules.ts';
 import { rulesText } from '../src/ui/rules-text.ts';
+import { el } from '../src/ui/dom.ts';
 import { installDom, show } from './dom.ts';
 import { added, lay, LOOSE, paper, play, withDie } from './table.ts';
 
@@ -53,6 +54,35 @@ test('боты ходят в точности как до советчика', (
       print.update(JSON.stringify([g.result, g.districts.map((d) => [d.points, d.departed, d.seals])]));
     }
     assert.deepEqual([moves, print.digest('hex').slice(0, 16)], PRINTS[players], `за столом ${players}`);
+  }
+});
+
+// Ход виден не всегда: бот испугался проверки на 1 % меньше — а выбрал то же. Поэтому и сами
+// оценки, все до одной, — с кода до советчика; пересылки среди них — триста с лишним.
+const WORTHS: Readonly<Record<number, [number, string]>> = {
+  2: [9279, 'e7e2aa22898eac73'], 3: [13432, '1c163c4908ca994a'], 4: [19618, '5d48e3b8bee4466f'],
+  5: [24961, 'da3dcf6ccd2df9de'], 6: [30361, '4f50f45e59dfc69c'],
+};
+
+test('каждый ход боты ценят в точности как до советчика', () => {
+  const styles = Object.keys(BOTS) as BotStyle[];
+  for (const players of TABLE_SIZES) {
+    const print = createHash('sha256');
+    let count = 0;
+    for (let seed = 0; seed < 20; seed++) {
+      let g = newGame({ players, seed });
+      while (g.ask) {
+        const score = g.ask.kind === 'turn' ? scorer(g, g.ask.seat, BOTS.mixed) : null;
+        for (const move of score ? legalMoves(g) : []) {
+          const parts = score!(move);
+          if (!parts) continue;
+          print.update(`${JSON.stringify(move)} ${worthOf(parts).toFixed(6)}`);
+          count++;
+        }
+        g = act(g, botMove(g, styles[(g.ask.seat + seed) % styles.length]!));
+      }
+    }
+    assert.deepEqual([count, print.digest('hex').slice(0, 16)], WORTHS[players], `за столом ${players}`);
   }
 });
 
@@ -96,7 +126,8 @@ function expected(g: Game, move: Move): number[] {
     case 'force': case 'meeting': case 'raid': {
       const bet = betOf(move), now = stakes(g, bet);
       const plan = me.plan && me.planDone + now.cases.filter(({ case: c }) => c.habits.includes(me.plan!)).length >= n.planCases ? n.planGain : 0;
-      return [...luck(bet), now.total + plan, -(move.kind === 'force' ? n.courtFee : move.kind === 'raid' ? n.raidFee : n.consequenceBigFee)];
+      // Во что обойдётся провал — по самому провалу; у собрания он — карта, и обещано худшее.
+      return [...luck(bet), now.total + plan, move.kind === 'meeting' ? -n.consequenceBigFee : gained(withDie(g, move, 1))];
     }
     case 'move': {
       const asked = act(g, move), after = asked.ask?.kind === 'consent' ? act(asked, { kind: 'consent', answer: 'accept' }) : asked;
@@ -142,6 +173,104 @@ test('200 партий на столах 2–6: совет есть на каж�
   }
   assert.deepEqual([...asked].sort(), ['auditSeal', 'consent', 'risk', 'rollSeal roll', 'rollSeal safe', 'turn']);
   for (const kind of ['sign', 'force', 'meeting', 'raid', 'move', 'folder', 'door', 'complaint', 'end']) assert.ok(advised.has(kind), `ни разу не посоветовал ${kind}`);
+});
+
+test('«успеете» — только если успеть можно: и под вето суда, и в последний квартал', () => {
+  let veto = 0, soon = 0;
+  for (let seed = 0; seed < 400; seed++) {
+    eachAsk(TABLE_SIZES[seed % 5]!, seed, (g, advice) => {
+      if (g.ask!.kind !== 'turn' || advice.move.kind !== 'sign') return;
+      const { case: id } = advice.move, { why } = adviceText(g, advice), about = `зерно ${seed}, квартал ${g.quarter}: ${why}`;
+      let now = g;
+      while (findCase(now, ME, id) && legalMoves(now).some((move) => same(move, { kind: 'sign', case: id }))) now = act(now, { kind: 'sign', case: id });
+      const closes = !findCase(now, ME, id);
+      if (/успеете/.test(why)) assert.ok(closes, about);
+      if (isLast(g)) assert.ok(closes, `в последний квартал — подпись, от которой ничего не будет: ${about}`);
+      soon += /успеете/.test(why) ? 1 : 0;
+      veto += (district(g, ME).veto.sign ?? 0) >= g.quarter ? 1 : 0;
+    });
+  }
+  assert.ok(veto > 20 && soon > 100, `${veto}, ${soon}`);
+});
+
+test('цена провала названа целиком: папки в сейфе и подписи на делах тоже пропадут', () => {
+  const met = { safe: 0, raid: 0, force: 0, sealSafe: 0, sealForce: 0 };
+  const lossOf = (g: Game, after: Game): number => added(g, after).reduce((sum, e) => (e.kind === 'points' && e.seat === ME ? sum + e.amount : sum), 0);
+  for (let seed = 0; seed < 600; seed++) {
+    eachAsk(TABLE_SIZES[seed % 5]!, seed, (g, advice) => {
+      const { why } = adviceText(g, advice), { move } = advice, about = `зерно ${seed}, квартал ${g.quarter}: ${why}`;
+      const ask = g.ask!, roll = ask.kind === 'rollSeal' ? ask.roll : move.kind === 'raid' || move.kind === 'force' ? betOf(move) : null;
+      if (roll?.for !== 'raid' && roll?.for !== 'force') return;
+      if (ask.kind === 'rollSeal' && !(move.kind === 'seal' && move.use)) return;
+      const after = ask.kind === 'rollSeal' ? act(g, { kind: 'seal', use: false }) : withDie(g, move, 1);
+      assert.ok(numbersOf(why).includes(lossOf(g, after)), `провал — ${lossOf(g, after)}: ${about}`);
+      const cases = roll.for === 'force' ? [findCase(g, ME, roll.case)!.case] : [...district(g, ME).open, ...g.zones[roll.zone]!];
+      const signed = cases.some((c) => c.signs), safe = roll.for === 'raid' && district(g, ME).safe > 0;
+      if (signed) assert.match(why, /Провал.*подпис|без неё.*подпис/, about);
+      if (safe) assert.match(why, /сейф/, about);
+      assert.ok(why.length <= LINE_LIMIT, `${why.length}: ${why}`);
+      if (ask.kind === 'rollSeal') met[roll.for === 'raid' && safe ? 'sealSafe' : 'sealForce']++;
+      else met[roll.for] += signed ? 1 : 0, met.safe += safe ? 1 : 0;
+    });
+  }
+  for (const [what, times] of Object.entries(met)) assert.ok(times, `ни разу: ${what} ${JSON.stringify(met)}`);
+});
+
+test('жалоба на сейф: пустой сейф — тоже провал, и о печати сказано, что она может уйти зря', () => {
+  let asked = 0, sealed = 0;
+  for (let seed = 0; seed < 300; seed++) {
+    eachAsk(TABLE_SIZES[seed % 5]!, seed, (g, advice) => {
+      const { move } = advice, { why } = adviceText(g, advice);
+      if (move.kind === 'complaint' && move.safe) asked++;
+      else if (g.ask!.kind === 'rollSeal' && g.ask!.roll.for === 'safe' && move.kind === 'seal' && move.use) sealed++;
+      else return;
+      assert.match(why, /пуст/, why);
+      assert.ok(numbersOf(why).includes(-g.rules.numbers.complaintFee), why);
+      if (g.ask!.kind === 'rollSeal') assert.match(why, /зря/, why);
+    });
+  }
+  assert.ok(asked > 5 && sealed > 5, `${asked}, ${sealed}`);
+});
+
+test('«почему не…» не спорит со следующим советом того же хода', () => {
+  let checked = 0, pennants = 0;
+  for (let seed = 0; seed < 400; seed++) {
+    let said: { words: string; kind: string; quarter: number; pennant: boolean }[] = [];
+    const end = eachAsk(TABLE_SIZES[seed % 5]!, seed, (g, advice) => {
+      if (g.ask!.kind !== 'turn') return;
+      if (!g.turn!.signed && !g.turn!.specials.length) said = [];
+      const about = `зерно ${seed}, квартал ${g.quarter}`;
+      if (seed % 2 === 0) {                 // в нечётных ход бывает и не по совету
+        for (const one of said) {
+          assert.ok(one.kind !== advice.move.kind || /сначала/.test(one.words), `${about}: «${one.words}» — а теперь ${advice.move.kind}`);
+          if (one.pennant) assert.ok(advice.move.kind === 'sign' || advice.move.kind === 'end' && g.turn!.clean && district(g, ME).open.length <= g.rules.numbers.openCasesForPennant, `${about}: «${one.words}» — а вымпела не будет`);
+          checked++;
+        }
+      }
+      const { instead } = adviceText(g, advice);
+      if (instead && advice.move.kind === 'sign') {
+        const pennant = /вымпел/.test(instead);
+        pennants += pennant ? 1 : 0;
+        said.push({ words: instead, kind: advice.instead!.move.kind, quarter: g.quarter, pennant });
+      }
+    });
+    assert.ok(end.result);
+  }
+  assert.ok(checked > 150 && pennants > 20, `${checked}, ${pennants}`);
+});
+
+test('личный план: где он назван — там и сказано, что это', () => {
+  let named = 0;
+  for (let seed = 0; seed < 200; seed++) {
+    eachAsk(TABLE_SIZES[seed % 5]!, seed, (g, advice) => {
+      const { why } = adviceText(g, advice);
+      if (!/личн/.test(why)) return;
+      named++;
+      assert.match(why, /с привычкой «/, why);
+      assert.ok(why.length <= LINE_LIMIT, `${why.length}: ${why}`);
+    });
+  }
+  assert.ok(named > 20, String(named));
 });
 
 test('«Подробнее» ведёт в раздел, который в «Правилах» есть', () => {
@@ -269,7 +398,7 @@ function field(game: Game, on = true, rules: (section?: string) => void = () => 
 }
 // На чём сейчас знак советчика.
 const marked = (page: ReturnType<typeof show>): string | null =>
-  /<(?:\w+) [^>]*?\badvised\b(?!-)[^>]*>/.exec(page.html())?.[0].match(/(?:place|piece|go|tab|sign|force|move|send|meeting|raid)-[\w-]+|dealGo|gatherGo|mapNo|endTurn|endAnyway|keepWorking|tabPlace|adviceLine|folder|complaint|throw|toReport|toSafe|onReport-\d|onSafe-\d/)?.[0] ?? null;
+  /<(?:\w+) [^>]*?\badvised\b(?!-)[^>]*>/.exec(page.html())?.[0].match(/(?:place|piece|go|tab|sign|force|move|send|meeting|raid)-[\w-]+|dealGo|gatherGo|mapNo|takeRisk|refuseRisk|paySeal|skipSeal|payAudit|takeAudit|acceptIt|feeIt|refuseIt|endTurn|endAnyway|keepWorking|tabPlace|adviceLine|folder|complaint|throw|toReport|toSafe|onReport-\d|onSafe-\d/)?.[0] ?? null;
 
 test('знак ведёт к ходу: касаясь только его, доходишь до окна или до самого хода', () => {
   const reached = new Set<string>();
@@ -301,6 +430,36 @@ test('знак ведёт к ходу: касаясь только его, до�
 const table = (): Game => lay(4, (g) => {
   g.districts[ME]!.open = [paper(1, 1), paper(2, 3)];
   g.districts[1]!.bans = [...LOOSE];
+});
+
+// Перезагрузка, «Продолжить», новая партия с рисковой картой: окно встаёт раньше поля.
+test('окно открылось вместе с полем — знак на кнопке уже стоит', () => {
+  const met = new Map<string, string>(), all = ['risk', 'consent', 'auditSeal', 'печать: safe', 'печать: risk', 'печать: force'];
+  for (let seed = 0; seed < 300 && !all.every((name) => met.has(name)); seed++) {
+    eachAsk(TABLE_SIZES[seed % 5]!, seed, (g, advice) => {
+      const { kind } = g.ask!, name = g.ask!.kind === 'rollSeal' ? `печать: ${g.ask!.roll.for}` : kind;
+      if (kind === 'turn' || met.has(name)) return;
+      show(el('div'));                      // на странице ещё ничего нет
+      const { page } = field(g), at = page.has('window') ? marked(page) : null;
+      met.set(name, at ?? 'нет');
+      assert.ok(at, `${name}: кнопка без знака, ${JSON.stringify(advice.move)}`);
+    });
+  }
+  for (const name of all) assert.ok(met.has(name), `${name}: ни разу`);
+});
+
+test('слово и знак — об одном: рамка на надписи — «коснитесь надписи»', () => {
+  let met = 0;
+  for (let seed = 0; seed < 10; seed++) eachAsk(4, seed, (g, { move }) => {
+    if (move.kind !== 'sign' || met > 20) return;
+    const { page, party } = field(g);
+    // Надписи негде встать — подпись вторым касанием зверя: это другой случай.
+    while (party.game === g && marked(page) !== `go-sign-${move.case}`) page.press(marked(page)!);
+    if (party.game !== g) return;
+    assert.match(page.text('adviceLine'), /надписи «подпись» в синей рамке/);
+    met++;
+  });
+  assert.ok(met > 10, String(met));
 });
 
 test('советчик говорит — подсказки первой партии молчат; отпустили — возвращаются они', () => {
