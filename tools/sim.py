@@ -2,7 +2,7 @@
 #   python3 tools/sim.py            — все таблицы, около минуты
 #   python3 tools/sim.py --etalon   — tools/etalon.json, с ним сверяются правила игры (npm run etalon)
 #   python3 tools/sim.py --etalon dogovor — tools/etalon-dogovor.json: тот же эталон под правилами этапа 2, пока они не включены в игре
-#   python3 tools/sim.py --dogovor tables|tactics|hand [партий]  — этап 2: расписки, иск, «Взыскание», карты на руке (docs/замыслы/Договор-и-обман.md)
+#   python3 tools/sim.py --dogovor tables|tactics|party|hand [партий]  — этап 2: расписки, иск, «Взыскание», карты на руке (docs/замыслы/Договор-и-обман.md)
 # Правила здесь те же, что в игре. Ключ notes — расписки этапа 2, выключен: числа этапа 2 живут в DEALS, а не в P. Первая версия, по концепту, — в репо Штаба.
 import json, multiprocessing, os, random, collections, sys, time
 HAB=6
@@ -339,6 +339,16 @@ def etalon(N=6000,D=None):                              # D — числа эт�
 # Этап 2: те же столы под новыми правилами и простые тактики — слово держать или нет — против одних смешанных.
 def deal_run(st,N,D,seed): return run(st,N=N,P=dict(P,**D) if D else P,quiet=True,seed=seed)
 def minutes(S,n,N): return (S['ходы']*15+S['действия']*9+S['броски']*6+S['переселением']*15+S['расписки']*6+S['иски']*10+sum(S['карта: '+k] for k in HAND)*8)/N/60+P['quarters'][n]/2
+# Стол, как в игре: игрок (смешанный, слово держит) и соседи случайных стилей; нрав соседа — не от стиля, а по жребию: LIARS — доля кидал, остальные платят.
+LIARS=.5
+def party(n,N,seed,me='honest',liars=LIARS):
+    rng=random.Random(seed); S=collections.Counter(); w=0; styles=['paper','risk','trade','faker','careful','mixed']
+    for k in styles:
+        for h in ('honest','never'): BOTS[k+' '+h]=BOTS[k]; HONOR[k+' '+h]=h
+    for _ in range(N):
+        st=[me]+[k+(' never' if rng.random()<liars else ' honest') for k in rng.sample(styles,n-1)]; a,_,x,_=game(st,rng,dict(P,**DEALS)); w+=a==0
+        for name,k in (('взял',f'взял расписку {me}'),('дал',f'дал расписку {me}'),('обманут',f'обманут {me}'),('исков за столом','иски')): S[name]+=x[k]; S['партий, где '+name]+=x[k]>0
+    return f"{n} участников, зерно {seed}, {RUS[me]}: побед {w/N:.0%} | "+', '.join(f'{k} {v/N:.2f}' for k,v in S.items())
 def dogovor(N,part):
     F=['paper','risk','trade','faker']; M='mixed'; seeds=(7,11); G=dict(DEALS,hand=2)
     def table(jobs):                                    # (подпись, стол, числа): доли — по двум зёрнам
@@ -348,6 +358,9 @@ def dogovor(N,part):
     tables=[F,F+[M],F+[M,M],F[:3],['paper','risk','faker'],['paper','trade','faker'],['risk','trade','faker'],['paper','trade'],['risk','trade'],['trade','faker'],[M,'novice']]+[[M]*n for n in range(2,7)]
     if part=='tables': table([(w,st,D) for st in tables for w,D in (('было ',{}),('стало',DEALS))])
     if part=='tactics': table([(f'{n}, честная {100/n:.0f}',[x]+[M]*(n-1),DEALS) for x in ('honest','cheat','late','debtor','shark','soft','loner','trade','cheat_trade','debtor_trade') for n in range(2,7)])
+    if part=='party':
+        with multiprocessing.Pool(2) as pool:
+            for line in pool.starmap(party,[(n,N,seed,me) for me in ('honest','cheat') for n in range(2,7) for seed in seeds],chunksize=1): print(line)
     if part=='hand': table([('карты',st,G) for st in tables if len(st)!=5])
 
 if __name__=='__main__' and '--dogovor' in sys.argv: dogovor(int(sys.argv[3]) if len(sys.argv)>3 else 3000,sys.argv[2] if len(sys.argv)>2 else 'tables')
