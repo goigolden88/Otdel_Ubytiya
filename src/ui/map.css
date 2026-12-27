@@ -296,26 +296,35 @@
   .about { line-height: 1.2; }
 }
 /* Телефон боком и низкое окно: карта слева, лист справа. */
-@media (min-width: 36rem) and (max-width: 55.99rem) and (min-aspect-ratio: 11/10) {
+@media (min-width: 33rem) and (max-width: 55.99rem) and (min-aspect-ratio: 11/10) {
   .field { grid-template: "map hud" auto "map panel" minmax(0, 1fr) "map bar" auto / minmax(22.5rem, 1fr) minmax(17rem, 24rem); }
   .map-box { border: 0; border-right: 2px solid var(--m-ink); }
 }
 /* Лист совсем узкий: названию события нужнее место, чем картинке. */
-@media (min-width: 36rem) and (max-width: 44.99rem) and (min-aspect-ratio: 11/10) {
+@media (min-width: 33rem) and (max-width: 44.99rem) and (min-aspect-ratio: 11/10) {
   .field { grid-template-columns: minmax(20rem, 1fr) clamp(16rem, 44vw, 17.5rem); }
   .hud .event-picture { display: none; }
   .hud .quarter-card { padding: 0 0.25rem; }
   .card-words .long { font-size: 0.75rem; line-height: 1.05; }
   .field .turn-row { height: auto; flex-wrap: wrap; gap: 0.25rem 0.5rem; }
+  .acts-row { flex-wrap: wrap; }
+  .act { font-size: 0.75rem; min-width: 3.75rem; }
   .field .turn-line.long { flex: 1 0 100%; } /* длинные слова — строкой над кнопками */
 }
-@media (min-width: 36rem) and (max-width: 39.99rem) and (min-aspect-ratio: 11/10) {
+@media (min-width: 33rem) and (max-width: 39.99rem) and (min-aspect-ratio: 11/10) {
+  .field { grid-template-columns: minmax(20.125rem, 1fr) minmax(12.75rem, 16rem); }
   .hud { flex-wrap: wrap; justify-content: space-between; }
   .hud .quarter-card { order: 1; flex: 1 0 100%; }
   .field .turn-line { font-size: 0.875rem; }
   .field .turn-line.long { font-size: 0.75rem; }
   .field > .bar button { padding: 0.25rem 0.375rem; font-size: 0.875rem; }
-  .act { font-size: 0.75rem; min-width: 3.75rem; }
+}
+@media (min-width: 33rem) and (max-width: 35.99rem) and (min-aspect-ratio: 11/10) {
+  .field .turn-line { flex: 1 0 100%; }
+  .field > .bar .bar-buttons { flex: 1 1 100%; }
+  .field > .bar button, .asked .bar-buttons button { padding: 0.25rem 0.125rem; font-size: 0.8125rem; }
+  .came { gap: 0.25rem; font-size: 0.875rem; }
+  .came .beast-picture { width: 1.75rem; height: 1.75rem; }
 }
 @media (min-width: 56rem) and (min-aspect-ratio: 11/10) {
   .field { grid-template: "map hud" auto "map panel" minmax(15rem, auto) "map journal" minmax(0, 1fr) "map bar" auto / minmax(0, 1fr) clamp(22rem, 25vw, 28rem); }

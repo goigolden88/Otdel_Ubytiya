@@ -12,7 +12,7 @@ import {
   toFinalAudit, toMyTurn as reachMyTurn, withSeed, writeFolders,
 } from './play.mjs';
 
-const LIMIT_MS = 600_000;
+const LIMIT_MS = 900_000;
 const SEED = 7;                             // в адресе страницы: партии прогона всегда одни и те же
 const web = path.join(ROOT, 'dist-web', 'otdel-ubytiya.html');
 
@@ -33,7 +33,7 @@ async function step(name, action) {
 }
 
 async function fits(what) {
-  for (const [width, height] of [[320, 568], [320, 844], [360, 640], [360, 844], [844, 390], [740, 360], [640, 360], [576, 360], [800, 600], [390, 844]]) {
+  for (const [width, height] of [[320, 568], [320, 844], [360, 640], [360, 844], [844, 390], [740, 360], [640, 360], [592, 340], [568, 320], [533, 320], [800, 600], [390, 844]]) {
     await resizeTo(game, width, height);
     same((await game.page.evaluate(measure)).join('; '), '', `${what}, экран ${width} × ${height}`);
   }
@@ -1288,7 +1288,7 @@ async function titles(browser, address) {
   await step('названия всех событий в шапке: слова не рвутся', async () => {
     game = await openGame(await browser.newContext(), withSeed(address, SEED), { width: 640, height: 360 });
     await startParty(3);
-    for (const [width, height] of [[320, 568], [360, 640], [390, 844], [576, 360], [640, 360], [740, 360], [800, 600], [844, 390]]) {
+    for (const [width, height] of [[320, 568], [360, 640], [390, 844], [533, 320], [576, 360], [592, 340], [640, 360], [740, 360], [800, 600], [844, 390]]) {
       await resizeTo(game, width, height);
       for (const { title } of [...EVENTS, FINAL_AUDIT]) {
         await game.page.evaluate((words) => { const b = document.querySelector('.card-words b'); b.textContent = words; b.className = words.length > 12 ? 'long' : ''; }, title);
@@ -1298,6 +1298,87 @@ async function titles(browser, address) {
     await game.page.close();
     game = null;
   });
+}
+
+// В странице: любой зверь, которого можно выбрать, выбирается — кто бы ни был выбран до него.
+function gripsNow() {
+  const wrong = [], seen = { beasts: 0, cramped: 0 };
+  const chosen = () => document.querySelector('.chosen-token')?.dataset.case ?? null;
+  const card = (id) => document.querySelector(`.live .token[data-case="${id}"] .card-edge`);
+  const place = document.querySelector('.map-box').getBoundingClientRect();
+  const under = (id, dx = 0, dy = 0) => {
+    let box = card(id).getBoundingClientRect();
+    if (box.top < place.top + 2 || box.bottom > place.bottom - 2) { card(id).scrollIntoView({ block: 'center' }); box = card(id).getBoundingClientRect(); }
+    return document.elementFromPoint(box.left + box.width * (0.5 + dx), box.top + box.height * (0.5 + dy));
+  };
+  const press = (id) => under(id)?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  const clear = () => { if (document.getElementById('tabPlace')) document.querySelector('.map .ground').dispatchEvent(new MouseEvent('click', { bubbles: true })); };
+  const beasts = (s) => [...document.querySelectorAll(`${s} .token`)].map((el) => el.dataset.case);
+  // Место закрыто — первое касание вправе только открыть его; дальше — ровно этот зверь.
+  const take = (id, after) => {
+    const before = chosen();
+    press(id);
+    if (chosen() !== id && !document.getElementById('window') && chosen() === null) { seen.cramped++; press(id); }
+    seen.beasts++;
+    if (document.getElementById('window') || document.getElementById('asked') || chosen() !== id) {
+      wrong.push(`${after}: зверь ${id} — вышло «${document.getElementById('window')?.innerText.slice(0, 30) ?? `выбран ${chosen()} после ${before}`}»`);
+      return false;
+    }
+    return true;
+  };
+  const zones = [...document.querySelectorAll('.live [id^="zone-"]')].map((el) => `#${el.id}`), mine = beasts('#yard-0').filter((id) => card(id));
+  for (const spot of [...zones, '#yard-0']) {
+    const all = beasts(spot);
+    for (const id of all) {
+      clear();
+      if (!take(id, `${spot}, ничего не выбрано`)) return { wrong, seen };
+      for (const other of all) {
+        if (other === id) continue;
+        for (const [dx, dy] of [[-0.35, 0], [0.35, 0], [0, -0.35], [0, 0.35]]) {
+          const got = under(other, dx, dy);
+          if (got?.closest('.aims')) wrong.push(`${spot}: выбран ${id}, на звере ${other} — жетон ${got.id}`);
+        }
+        if (!take(other, `${spot}, выбран ${id}`)) return { wrong, seen };
+        clear();
+        take(id, spot);
+      }
+      if (spot !== '#yard-0' && mine.length) {
+        clear();
+        take(mine[0], 'свой');
+        if (!take(id, `${spot}, выбран свой`)) return { wrong, seen };
+      }
+    }
+  }
+  clear();
+  return { wrong, seen };
+}
+
+// Во всех зонах — по два дела: теснее на карте не бывает.
+async function grips(browser, address) {
+  let beasts = 0, cramped = 0;
+  for (let bots = 2; bots <= 5; bots++) {
+    await step(`полные зоны, мест ${bots + 1}: зверь под пальцем выбирается, а не ходит`, async () => {
+      game = await openGame(await browser.newContext(), withSeed(address, 5), { setup: () => localStorage.setItem('ou_hints', '{"seen":[],"off":true}') });
+      await startParty(bots);
+      await game.page.evaluate(() => {
+        const record = JSON.parse(localStorage.getItem('ou_game')), { zones } = record.value.game;
+        zones.forEach((zone, z) => { while (zone.length < 2) zone.push({ id: 9000 + z * 10 + zone.length, habits: ['tail', 'sleep'], thickness: zone.length + 1, signs: 0 }); });
+        localStorage.setItem('ou_game', JSON.stringify(record));
+      });
+      await game.page.reload();
+      await game.see('#yard-0');
+      for (const [width, height] of [[390, 664], [360, 640], [320, 568], [844, 390], [568, 320]]) {
+        await resizeTo(game, width, height);
+        const { wrong, seen } = await game.page.evaluate(gripsNow);
+        beasts += seen.beasts;
+        cramped += seen.cramped;
+        check(!wrong.length, `${width}×${height}:\n  ${wrong.slice(0, 8).join('\n  ')}`);
+      }
+      await game.page.close();
+      game = null;
+    });
+  }
+  check(beasts > 300 && cramped > 20, `зверей проверено ${beasts}, в тесных зонах — ${cramped}`);
 }
 
 // Полный «Вокзал» на низком экране: зверя на нём берут пальцем и тогда, когда выбран свой.
@@ -1315,7 +1396,8 @@ async function station(browser, address) {
     same((await game.all('#zone-0 .token')).length, 2, 'зверей на «Вокзале»');
     check(!await game.has('#zone-0 .token .hit'), 'зона не тесная: проверять нечего');
     await tap('#yard-0 .token .card-edge');
-    check(await game.has('#go-force'), 'свой зверь не выбран');
+    check(await game.has('#yard-0 .chosen-token'), 'свой зверь не выбран');
+    check(/Выехать/.test(await game.text('#panel')), 'на листе нет выезда');
     await tap(beast);
     check(!await game.has('#window'), 'вместо зверя на «Вокзале» открылся выезд чужого');
     await tap(beast);
@@ -1498,6 +1580,7 @@ async function run(browser, url) {
     game = null;
     await risks(browser, address);
     if (name === 'сайт') await pills(browser, address);
+    if (name === 'сайт') await grips(browser, address);
     if (name === 'сайт') await titles(browser, address);
     if (name === 'сайт') await station(browser, address);
     if (name === 'сайт') await scrollbars(browser, address);

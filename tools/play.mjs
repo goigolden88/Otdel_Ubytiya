@@ -533,11 +533,11 @@ export function measure() {
       if (box.left < all.left - 1.5 || box.right > all.right + 1.5 || box.top < all.top - 2 || box.bottom > all.bottom + 2) out.push(`подпись карты «${el.textContent}» за краем`);
     }
     // Меряем не саму цель, а то, что от неё видно: закрытое другой целью не нажать. Пока на
-    // карте жетоны, цели под ними заслонены — тогда меряем жетоны. Открытое место выбрано:
+    // карте жетоны, места под ними заслонены — тогда меряем жетоны и зверей. Открытое место выбрано:
     // его зверей берут по всей его площади, само оно — на вкладке листа.
     const open = document.getElementById('tabPlace')?.dataset.place, pills = [...map.querySelectorAll('.aims .hit')];
     const covered = document.querySelector('.shade, .hint.on-map');
-    for (const el of pills.length ? pills : map.querySelectorAll('.hit')) {
+    for (const el of pills.length ? [...pills, ...map.querySelectorAll('.token:not(.chosen-token) .hit')] : map.querySelectorAll('.hit')) {
       let box = el.getBoundingClientRect(), seen = box;
       if (!covered && el.id !== open) {
         if (box.top < place.top || box.bottom > place.bottom) el.scrollIntoView({ block: 'center' });

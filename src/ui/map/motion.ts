@@ -12,7 +12,8 @@ import { at, box, group, n, oval, strokes, svg, text, type Point } from './svg.t
 export interface Mark extends Point { scale: number }
 export type Marks = ReadonlyMap<string, Mark> & Map<string, Mark>;
 // Фишка на карте; base — её место и размер внутри участка, unit — масштаб участка.
-export interface Piece extends Mark { unit: number; case: Case; node: SVGGElement; base: readonly [number, number, number] }
+// area — где его нажимают, mine — можно ли его выбрать: свой или в зоне.
+export interface Piece extends Mark { unit: number; case: Case; node: SVGGElement; base: readonly [number, number, number]; area: { x: number; y: number; w: number; h: number } | null; mine: boolean }
 // Пешка на счётной дорожке: from и total — путь от нуля.
 export interface Pawn { seat: number; points: number; from: number; total: number; put(along: number): void }
 
@@ -311,9 +312,11 @@ export function play(stage: Stage, done: () => void): Motion {
     if (!amount) continue;
     const plate = near(`plate-${seat}`), words = signed(amount), half = words.length * 5.6 + 8;
     const node = group('gain-words', svg('path', { class: 'paper', d: box(-half, -17, 2 * half, 23) }), text('label strong', 0, 0.6, 18, words, 'middle'));
+    const rise = (k: number) => put(node, { x: plate.x + 40 * plate.scale, y: plate.y + 34 * size }, size, k * 16);
+    rise(0);
     show(node, 0);
     over.append(node);
-    items.push({ from: last - 500, to: last + 700, frame: (k) => { put(node, { x: plate.x + 40 * plate.scale, y: plate.y + 34 * size }, size, k * 16); show(node, Math.min(k * 6, (1 - k) * 4)); } });
+    items.push({ from: last - 500, to: last + 700, frame: (k) => { rise(k); show(node, Math.min(k * 6, (1 - k) * 4)); } });
   }
 
   // ── Часы ──

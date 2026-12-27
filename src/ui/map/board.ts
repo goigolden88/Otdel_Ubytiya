@@ -157,18 +157,20 @@ export function board(does: BoardDoes): Board {
     const size = LABEL * Math.max(1, 1 / spot.scale), k = size / LABEL, width = (name.length * 7.3 + 14) * k;
     const aim = z === STATION ? aims.station : null, alike = twins(cases);
     // Кто что нажимает: один зверь — половина зверя, половина места; двое — под ними табличка
-    // места. Не хватает росту на два ряда — первое касание открывает зону, второе берёт зверя.
+    // места. Не хватает росту на два ряда — первое касание открывает зону, второе берёт зверя:
+    // открытая зона вся отдана им.
     const low = 85, cell = freeAbove(z) / spot.scale, thumb = tight / spot.scale, half = Math.max(ZONE.width / 2, thumb);
-    const full = cases.length > 1, rows = full && cell >= 2 * thumb - 0.5, tall = Math.max(thumb, Math.min(cell, 88));
+    const full = cases.length > 1, feet = Math.min(65, 81 - 16 * k), rows = full && !open && cell >= 2 * thumb - 0.5, tall = Math.max(thumb, Math.min(cell, 88));
     const beasts = !full || rows || open, bottom = rows ? low - thumb : low, upper = rows ? Math.max(thumb, Math.min(cell - thumb, 62)) : tall;
-    // Закрытая тесная зона при любом выборе сперва открывается: иначе до её зверей не дойти.
-    const cramped = full && !rows && !open;
+    // Табличка заходит на зверей — касание только открывает зону, кто бы ни был выбран: иначе
+    // вместо зверя вышел бы чужой выезд.
+    const cramped = full && !open && (!rows || low - thumb < feet - 14);
     const place = hit(`place-z${z}`, 50 - half, low - (rows ? thumb : tall), 2 * half, rows ? thumb : tall,
       `${name}: нейтральная зона, дел — ${cases.length}${cramped ? '' : told(aim)}`, () => (cramped ? does.open(id) : does.pick(id, null)), open && chosen.case === null);
     mark(`zone-${z}`, spot, 50, 58, ZONE);
     const node = at(spot.x - (ZONE.width * spot.scale) / 2, spot.y - (ZONE.height * spot.scale) / 2, spot.scale,
       at(50, 58, 0.98, zoneArt(name)), ...(rows ? [] : [place]),
-      ...cases.map((c, i) => piece(g, c, i ? 81 : 19, Math.min(65, 81 - 16 * k), 0.84, id, chosen, aims, spot, ZONE, alike[i]!,
+      ...cases.map((c, i) => piece(g, c, i ? 81 : 19, feet, 0.84, id, chosen, aims, spot, ZONE, alike[i]!,
         beasts ? { x: i ? 50 : 50 - half, y: bottom - upper, w: half, h: upper } : null)),
       // Имя — поверх папок: по нему зону узнают и нажимают.
       svg('path', { class: 'plate', d: `M${n(50 - width / 2)} ${n(80 - 16 * k)}h${n(width)}l-3.4 ${n(8 * k)}l3.4 ${n(8 * k)}h${n(-width)}l3.4 ${n(-8 * k)}Z` }),
@@ -196,7 +198,9 @@ export function board(does: BoardDoes): Board {
     node.dataset.case = String(c.id);
     if (picked) node.append(at(15, -tokenHeight(c) + 6, 1.1, ...strokes([['gold', oval(0, 0, 8)], ['l bold', 'M-3.6 .2L-1 3L4 -3']])));
     const put = { x: spot.x + (x - frame.width / 2) * spot.scale, y: spot.y + (y - frame.height / 2) * spot.scale };
-    pieces.set(c.id, { ...put, scale: scale * spot.scale, unit: spot.scale, case: c, node, base: [x, base, scale] });
+    pieces.set(c.id, { ...put, scale: scale * spot.scale, unit: spot.scale, case: c, node, base: [x, base, scale], area: mine && area ? {
+      x: spot.x + (area.x - frame.width / 2) * spot.scale, y: spot.y + (area.y - frame.height / 2) * spot.scale, w: area.w * spot.scale, h: area.h * spot.scale,
+    } : null, mine });
     if (mine && area) {
       const habits = c.habits.map((h) => `${HABITS[h].short}${'seat' in id && bans.includes(h) ? ' — запрет' : ''}`).join(', ');
       const name = `${caseText(c).name}: ${habits}. Подписей ${c.signs} из ${c.thickness}, баллов ${count(caseValue(g, c) + jubileeValue(g, c))}${planned ? ', в личный план' : ''}`;
@@ -300,37 +304,47 @@ export function board(does: BoardDoes): Board {
 
   function pills(chosen: Chosen, { sign, seats, pointed, station, chips }: Aims): SVGElement[] {
     const l = plan!, k = l.wide ? 1.4 : 1, wants: Want[] = [], all: Aim[] = [], spot = chosen.case === null ? undefined : pieces.get(chosen.case);
-    const add = (aim: Aim, anchor: Point, home = homeOf(aim.at)): void => {
+    const add = (aim: Aim, anchor: Point, home = homeOf(aim.at), more: Partial<Want> = {}): void => {
       const grown = k * growth(aim, pointed);
       all.push(aim);
-      wants.push({ width: pillWidth(aim.words) * grown, height: 25 * grown, anchor, home, of: JSON.stringify(aim.at) });
+      wants.push({ width: pillWidth(aim.words) * grown, height: 25 * grown, anchor, home, of: JSON.stringify(aim.at), ...more });
     };
-    for (const [seat, aim] of seats) add(aim, marks.get(`feet-${seat}`)!);
+    for (const [seat, aim] of seats) add(aim, marks.get(`feet-${seat}`)!, homeOf(aim.at), { must: true });
     if (station) {
       const zone = l.zones[STATION]!;
-      add(station, { x: zone.x, y: zone.y - (ZONE.height * zone.scale) / 2 - 2 * k });
+      add(station, { x: zone.x, y: zone.y - (ZONE.height * zone.scale) / 2 - 2 * k }, beside(homeOf(station.at), station.words, k));
     }
     // Подпись — у ног зверя, но не на нём самом; касание по нему — тоже подпись.
     if (spot && sign && !sign.why) {
       const beast = pieceRect(spot), side = (pillWidth(sign.words) * k) / 2 - 20 * k;
-      add(sign, { x: spot.x, y: spot.y + 14 * k }, { x: beast.x - side, y: beast.y, w: beast.w + 2 * side, h: beast.h });
+      add(sign, { x: spot.x, y: spot.y + 14 * k }, { x: beast.x - side, y: beast.y, w: beast.w + 2 * side, h: beast.h }, { sign: true });
     }
     if (chips.length && chosen.place) {
       const home = homeOf(chosen.place), y = 'zone' in chosen.place ? home.y - 2 * k : chosen.place.seat === ME ? home.y : home.y + home.h - 14 * k;
       const widths = chips.map((one) => pillWidth(one.words) * k + 5), sum = widths.reduce((total, w) => total + w, 0);
       let from = within('seat' in chosen.place && chosen.place.seat === ME ? home.x + home.w * 0.77 : home.x + home.w / 2, sum / 2 + 4, l.width - sum / 2 - 4) - sum / 2;
       chips.forEach((one, i) => {
-        add(one, { x: from + widths[i]! / 2, y });
+        add(one, { x: from + widths[i]! / 2, y }, 'zone' in chosen.place! ? beside(home, one.words, k) : home);
         from += widths[i]!;
       });
     }
     if (!all.length) return [];
-    const spots = arrange(wants, blocks(chosen), spot ? lifted(spot) : null, l, finger, k);
-    return all.map((aim, i) => pill(spots[i]!, spots[i]!.touch, k * growth(aim, pointed), aim, samePlace(aim.at, pointed === null ? null : { seat: pointed })));
+    const beasts = [...pieces.values()].filter((piece) => piece.mine && piece.case.id !== chosen.case).map(grip);
+    const spots = arrange(wants, blocks(), spot ? lifted(spot) : null, beasts, l, finger, k);
+    return all.flatMap((aim, i) => {
+      const seat = spots[i];
+      return seat ? [pill(seat, seat.touch, k * growth(aim, pointed), aim, samePlace(aim.at, pointed === null ? null : { seat: pointed }))] : [];
+    });
   }
 
   // Навели на участок — его жетон крупнее.
-  const growth = ({ at: place }: Aim, pointed: number | null): number => ('seat' in place && place.seat === pointed ? 1.18 : 1);
+  const growth = ({ at: place }: Aim, pointed: number | null): number => ('seat' in place && place.seat === pointed ? 1.1 : 1);
+
+  // На зверях зоны жетону не место — тогда он встаёт сбоку от неё.
+  function beside(home: Rect, words: string, k: number): Rect {
+    const side = Math.max(0, (pillWidth(words) * k) / 2 - 20 * k);
+    return { ...home, x: home.x - side, w: home.w + 2 * side };
+  }
 
   function homeOf(id: PlaceId): Rect {
     const [spot, frame] = 'zone' in id ? [plan!.zones[id.zone]!, ZONE] : [plan!.districts[id.seat]!, id.seat === ME ? OWN : RIVAL];
@@ -341,6 +355,14 @@ export function board(does: BoardDoes): Board {
     return { x: x - width / 2, y: y - height, w: width, h: height + 2 };
   };
 
+  // За что зверя берут: сам рисунок, а нажимается — то и место для пальца вокруг.
+  function grip(piece: Piece): Rect {
+    const rect = pieceRect(piece), { area } = piece;
+    if (!area) return rect;
+    const y = Math.min(rect.y, area.y + area.h - tight), x = Math.max(area.x, Math.min(rect.x, rect.x + (rect.w - tight) / 2));
+    return { x, y, w: Math.min(area.x + area.w - x, Math.max(rect.w, tight)), h: Math.max(rect.y + rect.h, area.y + area.h) - y };
+  }
+
   // Выбранный приподнят.
   function lifted(piece: Piece): Rect {
     const rect = pieceRect(piece), up = 5 * piece.unit;
@@ -348,7 +370,7 @@ export function board(does: BoardDoes): Board {
   }
 
   // Что жетонам жаль закрывать: чужой участок, зверей, имена и знаки.
-  function blocks(chosen: Chosen): Block[] {
+  function blocks(): Block[] {
     const l = plan!, out: Block[] = [];
     const part = (spot: Spot, frame: { width: number; height: number }, x: number, y: number, w: number, h: number, cost: number) =>
       out.push({ rect: { x: spot.x + (x - frame.width / 2) * spot.scale, y: spot.y + (y - frame.height / 2) * spot.scale, w: w * spot.scale, h: h * spot.scale }, cost });
@@ -362,7 +384,7 @@ export function board(does: BoardDoes): Board {
       } else {
         // С самого края участка жетон ещё можно стерпеть, глубже он читается как ход туда.
         const yard = homeOf({ seat }), of = JSON.stringify({ seat }), rim = 15 * spot.scale;
-        out.push({ rect: yard, cost: 1, of }, { rect: { x: yard.x + rim, y: yard.y, w: yard.w - 2 * rim, h: yard.h }, cost: 4, of });
+        out.push({ rect: yard, cost: 1, of, yard: true }, { rect: { x: yard.x + rim, y: yard.y, w: yard.w - 2 * rim, h: yard.h }, cost: 4, of });
         part(spot, RIVAL, 0, -2, 106, 24, 3);
         part(spot, RIVAL, 44, 22, 62, 32, 1.2);
       }
@@ -371,7 +393,7 @@ export function board(does: BoardDoes): Board {
       out.push({ rect: homeOf({ zone: z }), cost: 1.4, of: JSON.stringify({ zone: z }) });
       part(spot, ZONE, 4, 62, 92, 20, 2.5);
     });
-    for (const piece of pieces.values()) if (piece.case.id !== chosen.case) out.push({ rect: pieceRect(piece), cost: 1.4 });
+    for (const piece of pieces.values()) if (!piece.mine) out.push({ rect: pieceRect(piece), cost: 1.4 });
     if (l.event) out.push({ rect: around(l.event, 104 * l.event.scale, 80 * l.event.scale), cost: 3 });
     const m = l.margin;
     for (const rect of [{ x: 0, y: 0, w: l.width, h: m }, { x: 0, y: l.height - m, w: l.width, h: m }, { x: 0, y: 0, w: m, h: l.height }, { x: l.width - m, y: 0, w: m, h: l.height }]) out.push({ rect, cost: 1.2 });

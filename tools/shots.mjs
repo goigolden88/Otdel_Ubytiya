@@ -135,6 +135,7 @@ async function risk(context, url, what, names) {
   if (names.after) {
     await game.click('#closeWindow');
     await sleep(1200);
+    await motionOver(game);
     await shoot(game, names.after);
   }
   problems.push(...game.page.errors.map((e) => `консоль: ${e}`));
