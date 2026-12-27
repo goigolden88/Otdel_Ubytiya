@@ -1,0 +1,129 @@
+// Советчик: что ответить на вопрос партии и из чего это следует. Ход — у бота «смешанный»
+// (bots.ts), но без его случая: одна и та же видимая партия — один и тот же совет. Знает
+// ровно то, что знает сам игрок: свой сейф и свой план, а чужие — нет. Слов здесь нет:
+// их подставляет экран (src/ui/advice-words.ts).
+
+import { BOTS, type BotStyle } from '../data/bots.ts';
+import { asksFee, botMove, scorer, worthOf, type Part } from './bots.ts';
+import { act } from './game.ts';
+import { legalMoves } from './moves.ts';
+import { district, findCase, isLast, isVetoed } from './state.ts';
+import type { Game, LogEntry, Move } from './types.ts';
+
+// Восемь действий правил; приписка — двумя видами: в отчёт и за закрытую дверь.
+export type Deed = 'sign' | 'force' | 'meeting' | 'raid' | 'move' | 'folder' | 'door' | 'complaint' | 'send';
+export const DEEDS: readonly Deed[] = ['sign', 'force', 'meeting', 'raid', 'move', 'folder', 'door', 'complaint', 'send'];
+
+export interface Choice {
+  move: Move;
+  parts: readonly Part[];                   // слагаемые оценки: первым по величине объясняют
+  worth: number;
+}
+
+export interface Advice extends Choice {
+  instead: Choice | null;                   // лучший ход другого рода — почему не он
+  untried: (Choice & { behind: number }) | null; // чего ещё не пробовали; behind — насколько совет выгоднее
+}
+
+const STYLE: BotStyle = 'mixed';
+const END: Choice = { move: { kind: 'end' }, parts: [], worth: 0 };
+
+// Насколько проба может уступать совету. Осталось мало неиспробованного — ищем настойчивее,
+// иначе редкие действия (пересылка, самовывоз) не встретятся и за десять партий.
+const slack = (left: number): number => (left > 5 ? 2 : left > 3 ? 3 : 4);
+
+// Чужую пересылку бот почти не берёт: для пробы важно лишь, что соседу прибавится дело.
+const SEND_WORTH = 0.4;
+
+export const deedOf = (move: Move): Deed | null => ((DEEDS as readonly string[]).includes(move.kind) ? move.kind as Deed : null);
+
+// Что игрок уже делал — по журналу партии.
+export function deedsIn(log: readonly LogEntry[], seat: number): Deed[] {
+  const done = new Set<Deed>();
+  for (const e of log) {
+    if (!('seat' in e) || e.seat !== seat) continue;
+    if (e.kind === 'signed') done.add('sign');
+    else if (e.kind === 'roll' && (e.what === 'force' || e.what === 'meeting' || e.what === 'raid')) done.add(e.what);
+    else if (e.kind === 'moved') done.add('move');
+    else if (e.kind === 'sent') done.add('send');
+    else if (e.kind === 'folder' || e.kind === 'door' || e.kind === 'complaint') done.add(e.kind);
+  }
+  return DEEDS.filter((deed) => done.has(deed));
+}
+
+// Совет тому, кого спрашивают; null — спрашивать некого. tried — что игрок уже пробовал.
+export function advise(g: Game, tried: ReadonlySet<string>): Advice | null {
+  const { ask } = g;
+  if (!ask) return null;
+  if (ask.kind === 'turn') return turnAdvice(g, ask.seat, tried);
+  // Риск, печать и просьбу соседа «смешанный» решает без жребия.
+  return { move: botMove(g, STYLE), parts: [], worth: 0, instead: null, untried: null };
+}
+
+// Сколько подписей ещё можно поставить в этот ход: вето суда — не больше одной.
+export function signsLeft(g: Game): number {
+  const { seat, actions, signed } = g.turn!;
+  return isVetoed(g, seat, 'sign') ? Math.min(actions, Math.max(0, 1 - signed)) : actions;
+}
+
+// В последний квартал дело, которое не закрыть, подписывать незачем: год кончится раньше.
+// Бот этого под вето не видит — ему всё равно, а человеку такой совет ни к чему.
+function isIdle(g: Game, seat: number, move: Move): boolean {
+  if (move.kind !== 'sign' || !isLast(g)) return false;
+  const { thickness, signs } = findCase(g, seat, move.case)!.case;
+  return thickness - signs > signsLeft(g);
+}
+
+// Подписи до конца хода по советам и то, что после них: случай и соседи сюда не входят.
+// С иного хода дальше не загадываем — останется он один. Личный план выполнен — тоже стоп: следующий
+// ещё не вытянут, и совет не должен от него зависеть.
+export function restOfTurn(g: Game, first: Move): { moves: Move[]; pennant: boolean; unknown: boolean } {
+  const moves = [first];
+  let now = g, move = first, unknown = false;
+  while (move.kind === 'sign') {
+    const seen = now.log.length;
+    now = act(now, move);
+    unknown = now.log.slice(seen).some(({ kind }) => kind === 'planDone');
+    if (unknown || now.ask?.kind !== 'turn') break;
+    move = turnAdvice(now, now.ask.seat, NOTHING).move;
+    moves.push(move);
+  }
+  return { moves, unknown, pennant: move.kind === 'end' && now.turn!.clean && district(now, now.turn!.seat).open.length <= now.rules.numbers.openCasesForPennant };
+}
+const NOTHING: ReadonlySet<string> = new Set();
+
+function turnAdvice(g: Game, seat: number, tried: ReadonlySet<string>): Advice {
+  const parts = scorer(g, seat, BOTS[STYLE]);
+  const choices: Choice[] = [];
+  let best = END;
+  for (const move of legalMoves(g)) {
+    const list = parts(move);
+    if (!list || isIdle(g, seat, move)) continue;
+    const choice = { move, parts: list, worth: worthOf(list) };
+    choices.push(choice);
+    if (choice.worth > best.worth) best = choice; // поровну — первый по порядку, а не по жребию
+  }
+  const top = (list: readonly Choice[]): Choice | null => list.reduce<Choice | null>((a, b) => (a && a.worth >= b.worth ? a : b), null);
+  const others = choices.filter(({ move }) => move.kind !== best.move.kind);
+
+  const left = DEEDS.filter((deed) => !tried.has(deed)), limit = slack(left.length);
+  const fresh = [...others, ...sends(g, seat)].filter(({ move, worth }) =>
+    left.includes(deedOf(move)!) && move.kind !== best.move.kind && best.worth - worth <= limit);
+  const untried = top(fresh);
+  return { ...best, instead: top(others), untried: untried && { ...untried, behind: best.worth - untried.worth } };
+}
+
+// Пересылка для пробы — любая возможная; цена её та же: особое действие, а с ним и вымпел.
+function sends(g: Game, seat: number): Choice[] {
+  // Сколько стоит вымпел, знает сама оценка: у приписки он отдельным слагаемым.
+  const pennant = scorer(g, seat, BOTS[STYLE])({ kind: 'folder' })?.find(({ why }) => why === 'pennant')?.amount ?? 0;
+  return legalMoves(g).flatMap((move) => {
+    if (move.kind !== 'send') return [];
+    const parts: Part[] = [{ why: 'harm', amount: SEND_WORTH * findCase(g, seat, move.case)!.case.thickness }, { why: 'pennant', amount: pennant }];
+    return [{ move, parts, worth: worthOf(parts) }];
+  });
+}
+
+// Возьмёт ли сосед печать — тот же вопрос, что решает оценка.
+export const costsSeal = (g: Game, seat: number, move: Extract<Move, { kind: 'move' }>): boolean =>
+  asksFee(g, seat, move.to, findCase(g, seat, move.case)!.case) && district(g, seat).seals > 0;

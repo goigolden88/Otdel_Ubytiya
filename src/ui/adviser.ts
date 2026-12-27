@@ -1,0 +1,256 @@
+// Советчик на экране: строка на листе под картой, в окнах — под заголовком, и знак на том,
+// чего коснуться следующим. Сам не нажимает ничего. Что советовать, решают правила
+// (src/rules/advice.ts), слова — в advice-words.ts, память — в src/advice.ts.
+
+import type { AdviceMemory } from '../advice.ts';
+import { isMyTurn, ME } from '../party.ts';
+import { advise, deedsIn, type Advice, type Choice } from '../rules/advice.ts';
+import { findCase } from '../rules/state.ts';
+import type { Game, Move } from '../rules/types.ts';
+import { adviceText, rollReason, whatWords, whyWords } from './advice-words.ts';
+import type { Chosen } from './aims.ts';
+import { button, el, within } from './dom.ts';
+import { samePlace } from './map/board.ts';
+import type { PlaceId } from './map/story.ts';
+import { caseText, chief } from './words.ts';
+
+// Вопрос поля, на который ответ — тоже шаг к совету.
+export interface Asking { kind: 'end' | 'deal' | 'gather'; move?: { kind: 'move' | 'send'; case: number; to: number }; picked?: readonly number[] }
+
+// Какое окно открыли: чтобы знать, того ли хода оно.
+export type Opened = { kind: Move['kind']; case?: number; cases?: readonly number[]; zone?: number; target?: number };
+
+export interface AdviserDoes {
+  back(): void;                             // снять выбор и показать совет целиком
+  redraw(): void;                           // включили, выключили, выбрали пробу
+  rules(section: string): void;
+}
+
+export interface Adviser {
+  on(): boolean;
+  about(g: Game, chosen: Chosen): boolean;  // совет — об этом выбранном
+  frame(g: Game, chosen: Chosen, asking: Asking | null): void; // перед отрисовкой поля
+  card(): HTMLElement[];                    // ничего не выбрано — совет целиком
+  line(): HTMLElement[];                    // выбрано — одной строкой, что дальше
+  settle(): void;                           // лист встал — дописать строку
+  point(): string | null;                   // поле стоит — отметить, чего коснуться; id цели
+  opening(what: Opened): void;              // сейчас откроется окно этого хода
+  inWindow(step: string): HTMLElement[];
+  markWindow(sheet: HTMLElement): HTMLElement | null; // …и отметить в нём кнопку; она же — ответ
+  note(g: Game): void;                      // запомнить, что игрок уже пробовал
+}
+
+const MARK = 'advised';
+
+// ── Куда нажать ──
+
+const placeKey = (at: PlaceId): string => ('seat' in at ? `place-d${at.seat}` : `place-z${at.zone}`);
+
+// Место, с которого начинают ход; у подписи и договора — место зверя.
+function placeOf(g: Game, move: Move): PlaceId | null {
+  switch (move.kind) {
+    case 'raid': return { zone: move.zone };
+    case 'folder': case 'door': return { seat: ME };
+    case 'complaint': return { seat: move.target };
+    case 'sign': case 'force': case 'move': case 'send': case 'meeting': {
+      const { zone } = findCase(g, ME, move.kind === 'meeting' ? move.cases[0]! : move.case)!;
+      return zone === null ? { seat: ME } : { zone };
+    }
+    default: return null;
+  }
+}
+
+// Чего коснуться, чтобы сделать ход: по порядку, первое, что есть на экране. Зверя может
+// закрывать соседняя папка или тесная зона — тогда сперва его место.
+export function targets(g: Game, move: Move, chosen: Chosen, asking: Asking | null): string[] {
+  if (move.kind === 'end') return asking?.kind === 'end' ? ['endAnyway'] : ['endTurn'];
+  if (asking?.kind === 'end') return ['keepWorking'];
+  const at = placeOf(g, move);
+  if (!at) return [];
+  const here = samePlace(chosen.place, at), beast = (id: number): string[] => [`piece-${id}`, ...(here ? [`tab-${id}`] : []), placeKey(at)];
+  if (move.kind === 'meeting') {
+    if (asking?.kind === 'gather' && here) {
+      const { picked = [] } = asking, next = move.cases.find((id) => !picked.includes(id)) ?? picked.find((id) => !move.cases.includes(id));
+      return next === undefined ? ['gatherGo'] : beast(next);
+    }
+    if (here && chosen.case === null) return ['go-meeting', `meeting-${'zone' in at ? at.zone + 1 : 0}`];
+  } else if (move.kind === 'raid' || move.kind === 'folder' || move.kind === 'door' || move.kind === 'complaint') {
+    const go = move.kind === 'raid' ? 'raid' : move.kind === 'complaint' ? 'complaint' : 'folder';
+    if (here && chosen.case === null) return [`go-${go}`, go === 'raid' ? `raid-${(at as { zone: number }).zone}` : go];
+  } else if (move.kind === 'sign' || move.kind === 'force' || move.kind === 'move' || move.kind === 'send') {
+    if (chosen.case !== move.case) return chosen.case !== null && !here ? [`piece-${move.case}`, 'adviceLine'] : beast(move.case);
+    if (move.kind === 'sign') return [`go-sign-${move.case}`, `piece-${move.case}`, `sign-${move.case}`];
+    if (move.kind === 'force') return ['go-force', `force-${move.case}`];
+    const { kind, to } = move;
+    if (asking?.move && asking.move.kind === kind && asking.move.case === move.case && asking.move.to === to) return ['dealGo'];
+    return [`go-${kind}-${to}`, `${kind}-${move.case}`];
+  }
+  // Зверь выбран: касание места — уже ход им, а не выбор места.
+  return chosen.case === null ? [placeKey(at)] : here ? ['tabPlace'] : ['adviceLine'];
+}
+
+// Следующий шаг словами — по тому, на чём стоит знак. Надпись — её же словами.
+const SIGN_AGAIN = 'Коснитесь его ещё раз — это подпись.';
+function stepWords(g: Game, move: Move, chosen: Chosen, at: string | null): string {
+  if (move.kind === 'end') return 'Закончите ход — кнопка внизу. Почему?';
+  const to = 'to' in move ? chief(move.to, g.players) : '';
+  const rows: readonly [RegExp, string][] = [
+    [/^go-sign-/, 'Коснитесь надписи «подпись» в синей рамке.'], [/^sign-/, 'Осталась кнопка «Подписать» ниже.'],
+    [/^piece-|^tab-\d/, 'case' in move && move.case === chosen.case ? SIGN_AGAIN : `Коснитесь зверя в синей рамке${'case' in move ? `: ${caseText(g, findCase(g, ME, move.case)!.case).name}` : ''}.`],
+    [/^place-|^tabPlace/, 'Коснитесь места в синей рамке.'],
+    [/force/, 'Теперь — «выезд».'], [/meeting/, 'Теперь — «собрание».'], [/raid/, 'Теперь — «самовывоз».'],
+    [/folder/, 'Теперь — «приписать».'], [/complaint/, 'Теперь — «кляуза».'],
+    [/^(go-)?(move|send)-/, `Теперь — надпись в синей рамке, сосед ${to}.`],
+    [/^dealGo/, 'Осталось согласиться — кнопка ниже.'], [/^gatherGo/, 'Все выбраны — кнопка «Собрать» ниже.'],
+  ];
+  return (at && rows.find(([id]) => id.test(at))?.[1]) ?? `${whatWords(g, move)}. Показать совет`;
+}
+const HOW: Partial<Record<Move['kind'], string>> = {
+  sign: 'Как: коснитесь зверя на карте, потом надписи «подпись».', force: 'Как: коснитесь зверя, потом надписи «выезд».',
+  meeting: 'Как: коснитесь места, где они ждут, потом надписи «собрание».', raid: 'Как: коснитесь этой зоны, потом надписи «самовывоз».',
+  move: 'Как: коснитесь зверя, потом надписи у этого соседа.', send: 'Как: коснитесь зверя, потом надписи у этого соседа.',
+  folder: 'Как: коснитесь своей земли, потом надписи «приписать».', door: 'Как: коснитесь своей земли, потом надписи «приписать».',
+  complaint: 'Как: коснитесь участка соседа, потом надписи «кляуза».', end: 'Как: кнопка внизу.',
+};
+
+// ── В окне ──
+
+const answerButton = (g: Game, move: Move): string[] => {
+  const audit = g.ask?.kind === 'auditSeal';
+  switch (move.kind) {
+    case 'risk': return [move.take ? 'takeRisk' : 'refuseRisk'];
+    case 'seal': return [audit ? (move.use ? 'payAudit' : 'takeAudit') : move.use ? 'paySeal' : 'skipSeal'];
+    case 'consent': return [move.answer === 'accept' ? 'acceptIt' : move.answer === 'fee' ? 'feeIt' : 'refuseIt'];
+    case 'force': case 'meeting': case 'raid': return ['throw'];
+    case 'folder': return ['toReport'];
+    case 'door': return [move.folder ? 'toSafe' : 'toNothing'];
+    case 'complaint': return [`${move.safe ? 'onSafe' : 'onReport'}-${move.target}`];
+    case 'move': case 'send': return [`to-${move.to}`];
+    default: return [];
+  }
+};
+
+// Окно этого же хода: приписать — одно на отчёт и сейф, договор — на всех соседей.
+function fits(move: Move, w: Opened): boolean {
+  const paper = (kind: string) => kind === 'folder' || kind === 'door';
+  if (paper(move.kind) && paper(w.kind)) return true;
+  if (move.kind !== w.kind) return false;
+  if (move.kind === 'meeting') return !w.cases!.length || w.cases!.length === move.cases.length && w.cases!.every((id) => move.cases.includes(id));
+  if (move.kind === 'raid') return move.zone === w.zone;
+  if (move.kind === 'complaint') return w.target === undefined || w.target === move.target;
+  return 'case' in move && move.case === w.case;
+}
+
+const ANSWERS: readonly string[] = ['gamble', 'seal', 'safeSeal', 'defence', 'consent'];
+const RESULTS: readonly string[] = ['outcome', 'check'];
+const MOVES: readonly string[] = ['stakes', 'folder', 'complaint', 'move', 'send'];
+
+const onScreen = (ids: readonly string[]): string | null => ids.find((id) => document.getElementById(id) !== null) ?? null;
+const small = (words: string | null): HTMLElement[] => (words ? [el('p', 'small', words)] : []);
+const titled = (what: string): HTMLElement => el('p', 'advice-what', el('span', 'advice-who', 'Советчик'), ' ', el('b', '', what));
+
+// memory — выбор игрока; нет её — поле без советчика. game — партия сейчас: окно броска
+// открывается раньше, чем поле под ним перерисуют.
+export function adviser(memory: AdviceMemory | null, game: () => Game, does: AdviserDoes): Adviser {
+  let advice: { g: Game; is: Advice } | null = null; // совет на мой ход
+  let trial: { g: Game; choice: Choice } | null = null; // выбрали попробовать — знак на ней
+  let chosen: Chosen = { place: null, case: null }, asking: Asking | null = null;
+  let opened: Opened | null = null, buttons: readonly string[] = [];
+  let step: HTMLElement | null = null;      // слова строки: известны, когда лист уже встал
+  const on = (): boolean => memory?.on() ?? false;
+  const active = (is: Advice): Choice => trial?.choice ?? is;
+  const target = (g: Game, is: Advice): string | null => onScreen(targets(g, active(is).move, chosen, asking));
+
+  // Совет на этот ход; null — советчик выключен или ход не мой.
+  function find(g: Game): typeof advice {
+    if (trial?.g !== g) trial = null;
+    if (!on() || !isMyTurn(g)) advice = null;
+    else if (advice?.g !== g) advice = { g, is: advise(g, memory!.tried())! };
+    return advice;
+  }
+
+  function full(g: Game, is: Advice): HTMLElement {
+    const text = adviceText(g, is), choice = active(is), trying = choice !== is;
+    const swap = (id: string, label: string, next: Choice | null) =>
+      button(id, label, 'plain advice-swap', () => { trial = next && { g, choice: next }; does.redraw(); });
+    const node = el('div', 'advice',
+      titled(trying ? `Проба: ${whatWords(g, choice.move)}` : text.what),
+      el('p', '', trying ? whyWords(g, choice) : text.why),
+      ...small(HOW[choice.move.kind] ?? null),
+      ...(trying ? [swap('adviceBack', `Вернуться к совету. ${text.what}`, null)]
+        : [...(text.goal ? [el('p', '', text.goal)] : []),
+          ...(is.untried ? [swap('untried', text.untried!, is.untried)] : []),
+          ...small(text.instead)]),
+      el('p', 'small', 'Это хороший ход, но не единственный: решаете вы.'),
+      el('div', 'advice-foot',
+        button('adviceMore', 'Подробнее', 'plain', () => does.rules(trying ? 'actions' : text.rules)),
+        button('adviserOff', 'Без советчика', 'plain', () => { memory!.choose(false); trial = null; does.redraw(); })));
+    node.id = 'advice';
+    return node;
+  }
+
+  return {
+    on,
+    about(g, { case: id }) {
+      const move = find(g) && active(advice!.is).move;
+      return move !== null && 'case' in move && move.case === id;
+    },
+    frame(g, picked, question) {
+      [chosen, asking, step] = [picked, question, null];
+      find(g);
+    },
+    card() {
+      if (advice) return [full(advice.g, advice.is)];
+      return memory && !on() && isMyTurn(game())
+        ? [button('adviserOn', 'Позвать советчика', 'plain advice-on', () => { memory.choose(true); does.redraw(); })] : [];
+    },
+    line() {
+      if (!advice) return [];
+      const node = button('adviceLine', '', 'advice-line', does.back);
+      step = el('span', '');
+      node.append(el('span', 'advice-who', 'Советчик'), ' ', step);
+      return [node];
+    },
+    settle() {
+      if (!step || !advice) return;
+      const { g, is } = advice;
+      step.textContent = stepWords(g, active(is).move, chosen, target(g, is));
+    },
+    point: () => {
+      const id = advice && target(advice.g, advice.is);
+      if (id) document.getElementById(id)!.classList.add(MARK);
+      return id;
+    },
+    opening(what) { opened = what; },
+    inWindow(name) {
+      buttons = [];
+      if (!on()) return [];
+      const g = game(), put = (...children: HTMLElement[]) => {
+        const node = el('div', 'advice', ...children);
+        node.id = 'windowAdvice';
+        return [node];
+      };
+      if (RESULTS.includes(name)) {
+        const said = rollReason(g, ME);
+        return said ? put(titled(said.what), el('p', '', said.why)) : [];
+      }
+      if (ANSWERS.includes(name)) {
+        const is = advise(g, memory!.tried())!, text = adviceText(g, is);
+        buttons = answerButton(g, is.move);
+        return put(titled(text.what), el('p', '', text.why));
+      }
+      if (!MOVES.includes(name) || !advice || !opened) return [];
+      const { is } = advice, same = [active(is), is, ...(is.untried ? [is.untried] : [])].find(({ move }) => fits(move, opened!));
+      if (!same) return put(titled('Можно и так'), el('p', '', `Совет был другой. ${whatWords(g, is.move)}.`));
+      const { move } = same;
+      buttons = move.kind === 'meeting' && !opened.cases!.length ? move.cases.map((id) => `pick-${id}`) : answerButton(g, move);
+      return put(titled(whatWords(g, move)), el('p', '', whyWords(g, same)));
+    },
+    markWindow(sheet) {
+      const found = buttons.flatMap((id) => within(sheet, id) ?? []);
+      for (const node of found) node.classList.add(MARK);
+      return found[0] ?? null;
+    },
+    note(g) { memory?.note(deedsIn(g.log, ME)); },
+  };
+}

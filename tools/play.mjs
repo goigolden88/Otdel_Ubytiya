@@ -6,6 +6,7 @@ import { preview } from 'vite';
 import {
   createParty, isMyTurn, ME, myAuditAsk, myConsentAsk, myRiskAsk, mySafeAsk, mySealAsk, openQuarter, playOn, playToMe, waitsForMe,
 } from '../src/party.ts';
+import { advise } from '../src/rules/advice.ts';
 import { asksFee, paysFee } from '../src/rules/bots.ts';
 import { act } from '../src/rules/game.ts';
 import { whyNot } from '../src/rules/moves.ts';
@@ -123,6 +124,10 @@ export const pieceId = (toSign) => Number(toSign.slice('piece-'.length));
 
 // Что светится: сосед или «Вокзал».
 export const litPlaces = (game) => game.page.evaluate(() => document.querySelectorAll('.lit-place').length);
+// Сколько мест должно светиться: соседи, к кому зверя можно, и «Вокзал», если касание его ведёт к выезду.
+export const reachable = (game) => game.page.evaluate(() =>
+  [...document.querySelectorAll('.pill:not(.no) + .hit')].filter(({ id }) => /^go-(move|send)-/.test(id)).length
+  + (/Коснитесь — /.test(document.getElementById('place-z0').getAttribute('aria-label')) ? 1 : 0));
 export const motionOver = (game) => game.page.waitFor('движение кончилось', () => !document.querySelector('.fx')?.childNodes.length);
 
 // «Дальше» торопит соседей, но они ходят и сами: пока палец тянется, кнопка бывает уже не нужна.
@@ -153,6 +158,60 @@ export async function playToReport(game, onTurn = async () => {}) {
   }
   throw new Error('партия не дошла до отчёта');
 }
+
+// Партия целиком по советам: прогон касается только того, на чём стоит знак советчика, и
+// закрывает окна без вопроса. onStep — перед каждым касанием: что за вопрос и чего коснёмся.
+export async function playByAdvice(game, onStep = async () => {}) {
+  for (let step = 0; step < 2000; step++) {
+    const now = await game.page.evaluate(() => {
+      if (document.querySelector('.fx')?.childNodes.length) document.getElementById('turnLine').click();
+      const has = (id) => document.getElementById(id) !== null;
+      const card = document.getElementById('window') ?? document;
+      return {
+        report: has('places'), finished: has('report'), waiting: has('next'), window: document.getElementById('window')?.dataset.step ?? null,
+        close: ['closeCard', 'closeWindow'].find(has) ?? null, target: card.querySelector('.advised')?.id ?? null,
+        mine: has('endTurn') || has('endAnyway'),
+      };
+    });
+    if (now.report) return;
+    if (now.target) {
+      if (await onStep(now) === false) return;
+      await game.click(`#${now.target}`, { gone: true });
+      if (now.target === 'endTurn') await sleep(50);
+    } else if (now.close) {
+      if (await onStep(now) === false) return;
+      await game.click(`#${now.close}`);
+    } else if (now.finished) await game.click('#report');
+    else if (now.waiting) await hurryOn(game);
+    else if (now.window === 'roll') await sleep(30); // кубик катится
+    else if (now.mine || now.window) throw new Error(`советчик молчит: ${JSON.stringify(now)}, лист: ${await game.text('#panel')}`);
+    else await sleep(30);
+  }
+  throw new Error('партия по советам не дошла до отчёта');
+}
+
+// Партия, где человек слушает советчика: на каком вопросе он скажет нужное и как скоро.
+const adviceFor = (what, players, wanted, limit = 12) => () => search(what, (seed) => {
+  const { game, styles } = createParty(players, seed);
+  let g = game;
+  for (let asked = 0; g.ask && asked < limit;) {
+    if (!waitsForMe(g)) g = playToMe(g, styles);
+    else {
+      const { move } = advise(g, new Set());
+      if (wanted(g, move)) return { bots: players - 1, move };
+      g = act(g, move);
+      asked++;
+    }
+  }
+  return null;
+});
+export const ADVICE = {
+  door:      adviceFor('совет: папку в сейф', 4, (_, move) => move.kind === 'door', 30),
+  complaint: adviceFor('совет: пожаловаться', 4, (_, move) => move.kind === 'complaint', 30),
+  consent:   adviceFor('просьба соседа', 4, (g) => myConsentAsk(g) !== null),
+  risk:      adviceFor('рисковая карта первой', 2, (g) => g.quarter === 1 && !g.log.some((e) => e.kind === 'turn') && myRiskAsk(g)),
+  seal:      adviceFor('доплатить печатью', 3, (g) => mySealAsk(g) !== null),
+};
 
 // Закрыть карту квартала; на рисковой — отказаться.
 export async function readCard(game) {
@@ -452,10 +511,12 @@ export async function endTurn(game) {
 // Кнопки листа — запасной путь; главный — жетоны карты.
 export const OPENER = { force: (m) => `#force-${m.case}`, meeting: () => '#meeting-0', raid: (m) => `#raid-${m.zone}` };
 
-// До первого хода; unread — остановиться на карте квартала.
-export async function startParty(game, bots, { unread = false } = {}) {
+// До первого хода; unread — остановиться на карте квартала. Новичку советчика предлагают
+// сразу, а шагам прогона он нужен не всем: кому нужен — просят сами.
+export async function startParty(game, bots, { unread = false, adviser = false } = {}) {
   await game.click('#newGame');
   await game.click(`#bots${bots}`);
+  if (await game.page.evaluate(() => document.getElementById('adviser').checked) !== adviser) await game.click('#adviser');
   await game.click('#start');
   await game.see('#yard-0');
   if (!unread) await readCard(game);

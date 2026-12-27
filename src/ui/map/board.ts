@@ -44,6 +44,7 @@ export interface BoardDoes {
 export interface Board {
   node: HTMLElement;
   draw(g: Game, chosen: Chosen, aims: Aims): void;
+  advise(id: string | null): void;          // чего коснуться, по совету: стрелка у цели
   // Показать, что случилось: turn — кто сходил (null — начался квартал), done — всё доехало.
   // Движения нет — сразу done.
   play(steps: readonly Step[], was: Game, turn: (actor: number | null) => void, done: (moved: boolean) => void): void;
@@ -52,13 +53,14 @@ export interface Board {
 }
 
 const FIRST = 103;                            // где на своём участке стоит первое дело: левее — дом
+const ARROW = 30;                            // рост стрелки советчика, точек экрана
 const LAPS = 50;                             // клеток на счётной дорожке: с пятидесяти — второй круг
 
 export function board(does: BoardDoes): Board {
   const node = el('div', 'map-box');
   let state: { g: Game; chosen: Chosen; aims: Aims } | null = null;
   let size = '', plan: Layout | null = null, land: Terrain | null = null;
-  let live = group('live'), lit = group('aims'), fx = group('fx');
+  let live = group('live'), lit = group('aims'), fx = group('fx'), arrow = group('arrows');
   // Где что стоит сейчас и стояло кадром раньше: между ними и движение.
   let marks: Marks = new Map(), before: Marks = new Map();
   let pieces = new Map<number, Piece>(), stood = new Map<number, Piece>();
@@ -81,8 +83,9 @@ export function board(does: BoardDoes): Board {
     live = group('live');
     lit = group('aims');
     fx = group('fx');
+    arrow = group('arrows');
     const scene = svg('svg', { class: wide ? 'map wide' : 'map', viewBox: `0 0 ${n(plan.width)} ${n(plan.height)}`, role: 'group', 'aria-label': 'Карта квартала' },
-      land.node, creases(plan), frame(plan), svg('clipPath', { id: 'inside' }, svg('path', { d: box(plan.margin, plan.margin, plan.width - 2 * plan.margin, plan.height - 2 * plan.margin) })), live, lit, fx);
+      land.node, creases(plan), frame(plan), svg('clipPath', { id: 'inside' }, svg('path', { d: box(plan.margin, plan.margin, plan.width - 2 * plan.margin, plan.height - 2 * plan.margin) })), live, lit, fx, arrow);
     land.node.addEventListener('click', () => does.pick(null, null));
     if (height > room) scene.style.height = `${height}px`;
     if (width < space) scene.style.width = `${width}px`;
@@ -94,6 +97,7 @@ export function board(does: BoardDoes): Board {
     motion?.finish();
     state = { g, chosen, aims };
     lay(g);
+    fill(arrow);
     [before, stood, marks, pieces] = [marks, pieces, new Map(), new Map()];
     titles = [];
     const l = plan!, beast = chosen.case === null ? null : findBeast(g, chosen.case);
@@ -102,7 +106,7 @@ export function board(does: BoardDoes): Board {
     if (l.decks) mark('deck', l.decks, 0, 0);
     if (l.event) mark('event', l.event, 0, 0);
     fill(land!.glow, ...welcome(aims));
-    fill(live, ...borders(chosen, aims),
+    fill(live, ...borders(g, l, chosen, aims),
       ...(l.decks ? [at(l.decks.x, l.decks.y, l.decks.scale, decks(g))] : []),
       ...(card ? [card] : []),
       ...l.zones.map((spot, z) => zoneNode(g, z, spot, chosen, aims)),
@@ -143,9 +147,11 @@ export function board(does: BoardDoes): Board {
   // ── Места ──
 
   // Чей ход, что выбрано и куда можно — светится граница места.
-  function borders(chosen: Chosen, { seats, station }: Aims): SVGElement[] {
+  function borders(g: Game, l: Layout, chosen: Chosen, { seats, station }: Aims): SVGElement[] {
     const { place: at } = chosen, d = at && borderOf(at);
-    const open: PlaceId[] = [...[...seats].filter(([, aim]) => !aim.why).map(([seat]) => ({ seat })), ...(station && !station.why ? [{ zone: STATION }] : [])];
+    // Тесную зону касание только открывает: выехать — жетоном, а место не светится.
+    const depart = station && !station.why && !cells(g, STATION, l.zones[STATION]!, chosen).cramped;
+    const open: PlaceId[] = [...[...seats].filter(([, aim]) => !aim.why).map(([seat]) => ({ seat })), ...(depart ? [{ zone: STATION }] : [])];
     return [svg('g', { 'clip-path': 'url(#inside)' }, ...open.map(litPlace),
       edge!,
       ...(d ? [svg('path', { class: 'l chosen-under', d }), svg('path', { class: 'l chosen-place', d })] : []))];
@@ -153,19 +159,25 @@ export function board(does: BoardDoes): Board {
   const borderOf = (at: PlaceId): string => ('seat' in at ? land!.yards[at.seat]! : land!.glades[at.zone]!);
   const litPlace = (at: PlaceId): SVGPathElement => svg('path', { class: 'lit-place', d: borderOf(at) });
 
+  // Кто что нажимает в зоне: один зверь — половина зверя, половина места; двое — под ними
+  // табличка места. Не хватает росту на два ряда — первое касание открывает зону, второе берёт
+  // зверя: открытая зона вся отдана им.
+  function cells(g: Game, z: number, spot: Spot, chosen: Chosen) {
+    const open = samePlace(chosen.place, { zone: z }), k = Math.max(1, 1 / spot.scale);
+    const low = 85, cell = freeAbove(z) / spot.scale, thumb = tight / spot.scale, half = Math.max(ZONE.width / 2, thumb);
+    const full = g.zones[z]!.length > 1, feet = Math.min(65, 81 - 16 * k), rows = full && !open && cell >= 2 * thumb - 0.5, tall = Math.max(thumb, Math.min(cell, 88));
+    // Табличка заходит на зверей — касание только открывает зону, кто бы ни был выбран: иначе
+    // вместо зверя вышел бы чужой выезд.
+    const cramped = full && !open && (!rows || low - thumb < feet - 14);
+    return { low, thumb, half, feet, rows, tall, cramped, beasts: !full || rows || open,
+      bottom: rows ? low - thumb : low, upper: rows ? Math.max(thumb, Math.min(cell - thumb, 62)) : tall };
+  }
+
   function zoneNode(g: Game, z: number, spot: Spot, chosen: Chosen, aims: Aims): SVGGElement {
     const id: PlaceId = { zone: z }, name = TABLES[g.players].zones[z]!, cases = g.zones[z]!, open = samePlace(chosen.place, id);
     const size = LABEL * Math.max(1, 1 / spot.scale), k = size / LABEL, width = (name.length * 7.3 + 14) * k;
     const aim = z === STATION ? aims.station : null, alike = twins(g, cases);
-    // Кто что нажимает: один зверь — половина зверя, половина места; двое — под ними табличка
-    // места. Не хватает росту на два ряда — первое касание открывает зону, второе берёт зверя:
-    // открытая зона вся отдана им.
-    const low = 85, cell = freeAbove(z) / spot.scale, thumb = tight / spot.scale, half = Math.max(ZONE.width / 2, thumb);
-    const full = cases.length > 1, feet = Math.min(65, 81 - 16 * k), rows = full && !open && cell >= 2 * thumb - 0.5, tall = Math.max(thumb, Math.min(cell, 88));
-    const beasts = !full || rows || open, bottom = rows ? low - thumb : low, upper = rows ? Math.max(thumb, Math.min(cell - thumb, 62)) : tall;
-    // Табличка заходит на зверей — касание только открывает зону, кто бы ни был выбран: иначе
-    // вместо зверя вышел бы чужой выезд.
-    const cramped = full && !open && (!rows || low - thumb < feet - 14);
+    const { low, thumb, half, feet, rows, tall, bottom, upper, beasts, cramped } = cells(g, z, spot, chosen);
     const place = hit(`place-z${z}`, 50 - half, low - (rows ? thumb : tall), 2 * half, rows ? thumb : tall,
       `${name}: нейтральная зона, дел — ${cases.length}${cramped ? '' : told(aim)}`, () => (cramped ? does.open(id) : does.pick(id, null)), open && chosen.case === null);
     mark(`zone-${z}`, spot, 50, 58, ZONE);
@@ -456,8 +468,20 @@ export function board(does: BoardDoes): Board {
     }).observe(node);
   }
 
+  // Стрелка советчика — над тем, чего коснуться; сверху тесно — под ним, остриём вверх.
+  function advise(id: string | null): void {
+    fill(arrow);
+    const target = id === null ? null : node.querySelector<SVGRectElement>(`#${id}`), scene = arrow.ownerSVGElement;
+    if (!target || !scene) return;
+    target.scrollIntoView({ block: 'nearest' }); // низкий экран: карта листается
+    const sheet = scene.getBoundingClientRect(), area = target.getBoundingClientRect(), k = plan!.width / sheet.width;
+    const up = (area.top - sheet.top) * k, above = up > ARROW * k;
+    arrow.append(svg('g', { transform: `translate(${n((area.left + area.width / 2 - sheet.left) * k)} ${n(above ? up + 3 * k : (area.bottom - sheet.top - 3) * k)}) scale(${n(k)} ${n(above ? k : -k)})` },
+      svg('path', { class: 'arrow', d: 'M0 0L-13 -15H-5.5V-29H5.5V-15H13Z' })));
+  }
+
   return {
-    node, draw,
+    node, draw, advise,
     busy: () => motion !== null,
     finish: () => motion?.finish(),
     play(steps, was, turn, done) {

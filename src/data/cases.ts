@@ -39,7 +39,7 @@ export const CASES: readonly CaseText[] = [
   { habits: ['tail', 'moult'], name: 'гр. Дятел-Парковый', text: 'Приметы сверяли по весне. Весну не согласовали.' },
   { habits: ['tail', 'moult'], name: 'гр. Журавль-Луговой', text: 'Перо приобщено к делу. Отдел им пишет.' },
 
-  { habits: ['sleep', 'stock'], name: 'гр. Ежов', text: 'Опись съел.' },
+  { habits: ['sleep', 'stock'], name: 'гр. Колючкин', text: 'Опись съел.' },
   { habits: ['sleep', 'stock'], name: 'гр. Барсук-Овражный', text: 'Спит до апреля. Срок ответа — до марта.' },
   { habits: ['sleep', 'stock'], name: 'гр. Бурундук-Дачный', text: 'Запасы на зиму. Зима в плане не значится.' },
   { habits: ['sleep', 'stock'], name: 'гр. Суслик-Степной', text: 'Опись вели шёпотом. Половину не расслышали.' },

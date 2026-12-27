@@ -34,6 +34,7 @@
   --m-frame: #f3ead0;
   --m-frame2: #6b5a41;
   --m-card-back: #7a4a52;
+  --m-advice: #1c5fa8;
 }
 .map { display: block; margin: 0 auto; width: 100%; height: 100%; font-family: inherit; user-select: none; -webkit-user-select: none; }
 .map path, .habit-picture path { stroke: var(--m-ink); stroke-width: 1.1; stroke-linejoin: round; stroke-linecap: round; }
@@ -188,6 +189,22 @@
 .sign-words.calm .label { fill: #35573f; }
 .map .hit.hinted { stroke: var(--m-red); stroke-width: 3; }
 .map .ban.fresh .ring { fill: #ffe3b0; stroke-width: 4 !important; }
+.map .hit.advised { stroke: var(--m-advice); stroke-width: 3.4; }
+.arrows { pointer-events: none; }
+.map .arrow { fill: var(--m-advice); stroke: #fff; stroke-width: 2; }
+
+/* Советчик: синее — только его, золото — куда можно ходить. */
+button.advised, .choice.advised { outline: 3px solid var(--m-advice); outline-offset: 2px; }
+.advice { display: grid; gap: 0.3125rem; padding: 0.375rem 0.5rem; border: 2px solid var(--m-advice); border-radius: 0.375rem; line-height: 1.3; }
+.advice-who { margin-right: 0.375rem; padding: 0 0.375rem; border-radius: 0.25rem; background: var(--m-advice); color: var(--sheet); font-size: 0.8125rem; font-weight: 700; }
+.advice-swap { width: 100%; min-height: 2.75rem; padding: 0.25rem 0.5rem; font-size: 0.9375rem; line-height: 1.2; text-align: left; }
+.advice-foot { display: flex; gap: 0.5rem; }
+.advice-foot button, .advice-on { flex: 1; min-height: 2.75rem; padding: 0.25rem 0.5rem; font-size: 0.9375rem; }
+/* Окно прокручено к кнопке из совета — сам совет остаётся сверху. */
+#windowTitle { position: relative; z-index: 2; } /* тень липкого совета не срезает буквы заголовка */
+@media (min-height: 37.5rem) { #windowAdvice { position: sticky; top: 0; z-index: 1; background: var(--sheet); box-shadow: 0 -1rem var(--sheet); } }
+.advice-line { flex: none; width: 100%; min-height: 2.75rem; padding: 0.125rem 0.625rem; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: var(--sheet); font-size: 0.9375rem; line-height: 1.15; text-align: left; }
+.tabs .advised { outline-offset: -3px; }
 
 /* «Что на карте» в «Правилах»: предметы поодиночке. */
 .map-items { display: grid; gap: 0.5rem; margin: 0; padding: 0; list-style: none; }
@@ -203,10 +220,11 @@
   bottom: 0;
   left: 0;
   display: grid;
-  grid-template: "hud" auto "map" minmax(0, 1fr) "panel" 10.5rem "bar" auto / minmax(0, 1fr);
+  grid-template: "hud" auto "map" minmax(0, 1fr) "panel" var(--panel, 10.5rem) "bar" auto / minmax(0, 1fr);
   padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   background: var(--sheet);
 }
+.advised-field { --panel: 12.5rem; }           /* совет должен быть виден весь */
 .hud { grid-area: hud; display: flex; align-items: stretch; gap: 0.25rem; padding: 0.125rem 0.25rem; background: var(--sheet); }
 .hud .round { flex: none; width: 2.75rem; min-width: 0; min-height: 2.75rem; padding: 0; border: 0; }
 .round-sign { font-size: 1.5rem; line-height: 1; }
@@ -293,7 +311,7 @@
   .act { font-size: 0.75rem; min-width: 3.75rem; padding-left: 0; padding-right: 0; }
 }
 @media (max-height: 43rem) {
-  .field { grid-template-rows: auto minmax(0, 1fr) 9rem auto; }
+  .field { --panel: 9rem; }
   .panel-body { padding: 0.25rem 0.5rem; gap: 0.25rem; }
   .act { min-height: 2.75rem; gap: 0; }
   .acts-row { order: -1; } /* лист низкий: сперва — что можно сделать */
@@ -358,7 +376,7 @@
   :root { font-size: 112.5%; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .map .lit-place, .map .lit-road { animation: beckon 1.6s ease-in-out infinite; }
+  .map .lit-place, .map .lit-road, .arrows { animation: beckon 1.6s ease-in-out infinite; }
 }
 @keyframes beckon { 50% { opacity: 0.55; } }
 
@@ -403,6 +421,7 @@
     --m-shade: rgba(0, 0, 0, 0.38);
     --m-frame: #cbbf9f;
     --m-frame2: #40362a;
+    --m-advice: #5aa6f2;
   }
   .map .contours path { stroke: #6f8f77; opacity: 0.28; }
   .birch { fill: #b9b5a6; }

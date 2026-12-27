@@ -13,7 +13,8 @@ export function tableSummary(players: Players): string {
     + `(${zones.join(', ')}), около ${minutes} ${plural(minutes, 'минуты', 'минут', 'минут')}`;
 }
 
-export function newGameScreen(onStart: (players: Players) => void, onBack: () => void): HTMLElement {
+// adviser — предложить ли советчика сразу.
+export function newGameScreen(onStart: (players: Players, adviser: boolean) => void, onBack: () => void, adviser = false): HTMLElement {
   let bots: number = 3;
   const choices = el('div', 'choices');
   choices.setAttribute('role', 'group');
@@ -42,11 +43,17 @@ export function newGameScreen(onStart: (players: Players) => void, onBack: () =>
   }
   const label = el('h2', '', 'Сколько соседей-ботов');
   label.id = 'botsLabel';
+  const wants = el('input', '');
+  wants.type = 'checkbox';
+  wants.id = 'adviser';
+  wants.checked = adviser;
+  const helper = el('label', 'adviser-choice', wants, el('span', '', el('b', '', 'С советчиком'),
+    el('span', 'small', 'На каждом ходу подскажет, что сделать, и объяснит почему. Решаете вы.')));
   const screen = el('section', 'screen new-game',
     el('h1', 'heading', 'Новая партия'),
-    label, choices, summary, districts,
+    label, choices, summary, helper, districts,
     el('div', 'actions',
-      button('start', 'Принять участок', 'main', () => onStart((bots + 1) as Players)),
+      button('start', 'Принять участок', 'main', () => onStart((bots + 1) as Players, wants.checked)),
       button('back', 'Назад', 'plain', onBack)),
   );
   show();

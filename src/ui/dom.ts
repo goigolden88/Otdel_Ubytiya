@@ -23,3 +23,12 @@ export function button(id: string, label: string, className: string, onClick: ()
   node.addEventListener('click', onClick);
   return node;
 }
+
+// Элемент внутри другого: окна ещё может не быть на странице, и document его не найдёт.
+export function within(node: Element, id: string): HTMLElement | null {
+  for (const child of node.children) {
+    const found = child.id === id ? child as HTMLElement : within(child, id);
+    if (found) return found;
+  }
+  return null;
+}

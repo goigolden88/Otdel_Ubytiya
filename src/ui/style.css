@@ -264,3 +264,6 @@ summary { padding: 0.75rem 0; font-size: 1.125rem; font-weight: 700; cursor: poi
 @keyframes appear { from { opacity: 0; } }
 @keyframes rolling { 25% { transform: rotate(-8deg); } 75% { transform: rotate(8deg); } }
 @keyframes depart { from { flex-grow: 0; } }
+.adviser-choice { display: flex; align-items: center; gap: 0.75rem; min-height: 3rem; padding: 0.5rem 0.75rem; border: 1px solid var(--line); border-radius: 0.375rem; line-height: 1.35; cursor: pointer; }
+.adviser-choice > span { display: grid; }
+.adviser-choice input { flex: none; width: 1.75rem; height: 1.75rem; margin: 0; accent-color: var(--stamp); }
