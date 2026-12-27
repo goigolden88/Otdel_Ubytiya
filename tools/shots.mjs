@@ -1,5 +1,5 @@
-// npm run shots — снимки экранов в shots/ (в репо не кладутся) при ширине 360, 390
-// и 1280. Заодно замер: прокрутка вбок или вылезшая надпись — код выхода 1.
+// npm run shots — снимки экранов в shots/ (в репо не кладутся) при ширине 360, 390,
+// 844 (телефон боком) и 1280. Заодно замер: прокрутка вбок или вылезшая надпись — код выхода 1.
 import fs from 'node:fs';
 import path from 'node:path';
 import { launch, sleep } from './browser.mjs';
@@ -10,8 +10,8 @@ import {
 } from './play.mjs';
 
 const DIR    = path.join(ROOT, 'shots');
-const SHOTS  = [[360, 740, true], [390, 844, true], [1280, 800, false]];
-const WIDTHS = [[320, 640, true], [768, 1024, true], [1920, 1080, false]];   // только замер
+const SHOTS  = [[360, 740, true], [390, 844, true], [844, 390, true], [1280, 800, false]];
+const WIDTHS = [[320, 640, true], [360, 640, true], [740, 360, true], [800, 600, false], [768, 1024, true], [1920, 1080, false]];   // только замер
 const SEED   = 7;                           // партии на снимках всегда одни и те же
 
 const problems = [];
@@ -34,7 +34,7 @@ async function shoot(game, name) {
     await game.page.evaluate(() => window.scrollTo(0, 0));
     await fits(game, name, width);
     // Страница — целиком, а поле — как есть: оно всегда ростом с экран.
-    const all = await game.has('.map') ? height : await game.page.evaluate(() => document.documentElement.scrollHeight);
+    const all = await game.has('.map-box') ? height : await game.page.evaluate(() => document.documentElement.scrollHeight);
     await resizeTo(game, width, Math.max(height, all), mobile);
     await game.page.screenshot(path.join(DIR, `${name}-${width}.png`));
   }
@@ -49,7 +49,7 @@ async function shootHint(game, name) {
     await resizeTo(game, width, height, mobile);
     await game.see('#hint');                 // встаёт на место заново
     await fits(game, name, width);
-    if (width !== 768 && width !== 1920) await game.page.screenshot(path.join(DIR, `${name}-${width}.png`));
+    if (SHOTS.some(([one]) => one === width)) await game.page.screenshot(path.join(DIR, `${name}-${width}.png`));
   }
   console.log(`✓ ${name}`);
 }
@@ -59,7 +59,7 @@ async function firstParty(context, url) {
   const game = await open(context, withSeed(url, SEED));
   await game.click('#rules');
   await shoot(game, 'rules');
-  for (const id of ['actions', 'die', 'paths', 'end']) await game.click(`#rules-${id} summary`);
+  for (const id of ['map', 'actions', 'die', 'paths', 'end']) await game.click(`#rules-${id} summary`);
   await shoot(game, 'rules-open');
   await game.click('#back');
   await startParty(game, 3);
@@ -113,6 +113,13 @@ async function risk(context, url, what, names) {
   const { seed, bots, move } = RISKS[what]();
   const game = await openGame(context, withSeed(url, seed));
   await startParty(game, bots);
+  if (names.gather) {                       // кого собрать: отмечен один из зверей
+    await look(game, 'place-d0');
+    await game.click('#go-meeting');
+    await game.click(`#piece-${move.cases[0]}`);
+    await shoot(game, names.gather);
+    await game.click('#mapNo');
+  }
   await openRisk(game, move);
   if (names.stakes) await shootWindow(game, names.stakes);
   await game.click('#throw');
@@ -144,6 +151,12 @@ async function deal(context, url, what, name, after) {
     await choose(game, move.case);
     if (after) await shoot(game, `map-${what}`);
     if (!(await litPlaces(game))) problems.push(`map-${what}: ничего не светится`);
+    if (what === 'move') {                   // навели на соседа: слова на листе, жетон крупнее
+      await game.click(`#place-d${move.to}`);
+      await game.see('#pointed');
+      await shoot(game, 'map-pointed');
+      await look(game, 'place-d0');
+    }
     await openDeal(game, move);
   } else {
     await endTurn(game);
@@ -325,7 +338,7 @@ try {
     seal:          { seal: 'risk-seal' },
     court:         { outcome: 'risk-court', after: 'field-veto' },
     lost:          { outcome: 'risk-lost' },
-    meetingDone:   { stakes: 'risk-meeting', outcome: 'risk-meeting-done' },
+    meetingDone:   { gather: 'map-gather', stakes: 'risk-meeting', outcome: 'risk-meeting-done' },
     meetingFailed: { outcome: 'risk-consequence' },
     raidDone:      { stakes: 'risk-raid', outcome: 'risk-raid-done' },
     raidFailed:    { outcome: 'risk-raid-failed' },

@@ -32,7 +32,7 @@ async function step(name, action) {
 }
 
 async function fits(what) {
-  for (const [width, height] of [[320, 568], [320, 844], [360, 844], [390, 844]]) {
+  for (const [width, height] of [[320, 568], [320, 844], [360, 640], [360, 844], [844, 390], [740, 360], [800, 600], [390, 844]]) {
     await resizeTo(game, width, height);
     same((await game.page.evaluate(measure)).join('; '), '', `${what}, экран ${width} × ${height}`);
   }
@@ -527,7 +527,7 @@ async function deals(browser, address) {
 
   // ── То же — касанием карты ──
 
-  await from('move', 'с карты: выбрал зверя — сосед светится, коснулся — поселился; куда нельзя — сказано почему', async (move) => {
+  await from('move', 'с карты: выбрал зверя — сосед светится, жетон у него — поселит, участок — только покажет; куда нельзя — сказано почему', async (move) => {
     const had = await points(), left = await actions(), other = [1, 3].find((seat) => seat !== move.to);
     await choose(game, move.case);
     check(await litPlaces(game) >= 2, 'не светятся ни сосед, ни «Вокзал»');
@@ -536,7 +536,14 @@ async function deals(browser, address) {
     await says('#panel [role="alert"]', 'зверь и там «лишний»');
     same(`${await points()}, ${await actions()}`, `${had}, ${left}`, 'баллы и действия после отказа');
     await fits('сосед не примет');
+    await game.click(`#go-move-${other}`);
+    same(`${await points()}, ${await actions()}`, `${had}, ${left}`, 'баллы и действия после серого жетона');
     await game.click(`#place-d${move.to}`);
+    await says('#pointed', 'поселить +');
+    check(await game.has('.chosen-token'), 'зверь перестал быть выбран');
+    await fits('навели на соседа');
+    same(`${await points()}, ${await actions()}`, `${had}, ${left}`, 'баллы и действия, пока только навели');
+    await game.click(`#go-move-${move.to}`);
     same(await actions(), left - 1, 'действий после переселения с карты');
     check(!(await game.has('#window')), 'бесплатное переселение открыло окно');
     check(await points() > had, 'баллов не прибавилось');
@@ -548,26 +555,26 @@ async function deals(browser, address) {
   await from('moveFee', 'с карты: за печать — сперва вопрос; «Не сейчас» и «Назад» ничего не тратят', async (move) => {
     const stamps = await seals(), left = await actions();
     await choose(game, move.case);
-    await game.click(`#place-d${move.to}`);
+    await game.click(`#go-move-${move.to}`);
     same(await game.text('#dealGo'), 'Переселить · −1 печать', 'кнопка с ценой');
     await fits('вопрос о печати на листе');
     await game.click('#mapNo');
     check(!(await game.has('#asked')), 'вопрос не закрылся');
-    await game.click(`#place-d${move.to}`);
+    await game.click(`#go-move-${move.to}`);
     await game.see('#asked');
     await goBack();
     await game.page.waitFor('«Назад» закрыл вопрос', () => !document.getElementById('asked'));
     same(`${await seals()}, ${await actions()}`, `${stamps}, ${left}`, 'печати и действия, пока не решили');
-    await game.click(`#place-d${move.to}`);
+    await game.click(`#go-move-${move.to}`);
     await game.click('#dealGo');
     same(`${await seals()}, ${await actions()}`, `${stamps - 1}, ${left - 1}`, 'печати и действия после сделки');
   });
 
-  await from('send', 'с карты: переслать — касанием соседа, где зверь «лишний»', async (move) => {
+  await from('send', 'с карты: переслать — жетоном у соседа, где зверь «лишний»', async (move) => {
     const cases = () => count(`#yard-${move.to} .token`), before = await cases();
     await choose(game, move.case);
     await fits('выбран зверь из зоны');
-    await game.click(`#place-d${move.to}`);
+    await game.click(`#go-send-${move.to}`);
     same(await cases(), before + 1, 'фишек у соседа');
     await says('.gone', 'дело переслано');
   });
@@ -576,6 +583,10 @@ async function deals(browser, address) {
     const board = () => game.page.evaluate(() => document.querySelector('.map .live').innerHTML);
     await endTurn(game);
     await game.page.waitFor('карта движется', () => document.querySelector('.fx').childNodes.length > 0);
+    // Пока едет чужой ход, строка, участок и табличка — о том, кто ходит, а не о том, что вышло.
+    const during = await game.page.evaluate(() => ({ line: document.getElementById('turnLine').textContent,
+      yard: document.querySelector('.title.moving')?.parentNode.id ?? null, moving: document.querySelector('.fx').childNodes.length > 0 }));
+    if (during.moving) same(`${during.line}, ${during.yard}`, 'Ходит Крот, yard-1', 'строка и участок во время хода');
     // Касание в середине движения: оно кончается сразу, и всё стоит на своих местах.
     await game.click('#turnLine');
     same(await count('.fx > *'), 0, 'движение после касания');
@@ -588,6 +599,50 @@ async function deals(browser, address) {
     same(await count('.coming'), 0, 'фишек, оставшихся невидимыми');
   });
 
+  await from('move', 'касание цели посреди движения: место выбрано с первого раза, слой движения касаний не ловит', async () => {
+    await endTurn(game);
+    const at = await game.page.waitFor('карта движется', () => {
+      const fx = document.querySelector('.fx');
+      if (!fx.querySelector('.ghost')) return null;
+      // Ни одна копия касания не перехватывает.
+      const caught = [...fx.querySelectorAll('path')].some((path) => {
+        const box = path.getBoundingClientRect();
+        return document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)?.closest('.fx');
+      });
+      const box = document.getElementById('place-d0').getBoundingClientRect();
+      return { caught, x: box.left + box.width * 0.6, y: box.top + 8 };
+    });
+    check(!at.caught, 'слой движения перехватывает касания');
+    await game.page.mouseClick(at.x, at.y);
+    same(await count('.fx > *'), 0, 'движение после касания');
+    same(await game.page.evaluate(() => document.getElementById('tabPlace')?.dataset.place), 'place-d0', 'место, которого коснулись');
+  });
+
+  await from('moveFee', 'двойное касание соседа и жетона: вопрос и причина остаются; Enter — то же касание', async (move) => {
+    const twice = async (id) => {
+      const at = await game.page.evaluate((s) => { const box = document.querySelector(`${s}`).getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + 8 }; }, id);
+      await game.page.mouseClick(at.x, at.y);
+      await game.page.mouseClick(at.x, at.y);
+    };
+    const other = [1, 3].find((seat) => seat !== move.to);
+    await choose(game, move.case);
+    await twice(`#place-d${other}`);
+    check(await game.has('#panel [role="alert"]'), 'причина мелькнула и пропала');
+    await twice(`#place-d${move.to}`);
+    check(await game.has('#pointed'), 'слова о соседе мелькнули и пропали');
+    await twice(`#go-move-${move.to}`);
+    check(await game.has('#dealGo'), 'вопрос мелькнул и пропал');
+    await game.click('#mapNo');
+    const events = await game.page.evaluate((id) => {
+      let clicks = 0;
+      document.querySelector('.field').addEventListener('click', () => { clicks++; }, true);
+      document.getElementById(id).dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      return clicks;
+    }, `go-move-${move.to}`);
+    same(events, 1, 'касаний от Enter');
+    check(await game.has('#dealGo'), 'Enter ничего не нажал');
+  });
+
   await from('move', '«меньше движения»: ничего не едет, а кто сходил — сказано', async (move) => {
     await game.page.media({ 'prefers-reduced-motion': 'reduce' });
     await game.page.evaluate(() => {
@@ -597,7 +652,7 @@ async function deals(browser, address) {
     });
     await choose(game, move.case);
     same(await game.page.evaluate(() => getComputedStyle(document.querySelector('.lit-place')).animationName), 'none', 'мерцание светящихся мест');
-    await game.click(`#place-d${move.to}`);
+    await game.click(`#go-move-${move.to}`);
     await endTurn(game);
     await game.page.waitFor('сказано, кто сходил', () => /^(Крот|Сова|Выдра): .*Ходит /.test(document.getElementById('turnLine').textContent));
     await toMyTurn();
@@ -1045,7 +1100,8 @@ async function readRules(where) {
   await says('#rules-goal', 'Побеждает лучший годовой отчёт');
   await says('#rules-turn', 'одно за ход');
   await fits(`«Правила», ${where}`);
-  for (const id of ['actions', 'die', 'paths', 'end']) await game.click(`#rules-${id} summary`);
+  for (const id of ['map', 'actions', 'die', 'paths', 'end']) await game.click(`#rules-${id} summary`);
+  same((await game.all('#rules-map .item-picture')).length, 15, 'предметов карты с рисунками');
   same((await game.all('#rules-actions tbody tr')).length, 8, 'действий в таблице');
   await says('#rules-paths', '0, 3, 5, 7, дальше по 8');
   await fits(`«Правила» раскрытые, ${where}`);
@@ -1087,10 +1143,22 @@ async function hints(browser, address) {
     await game.click('#back');
     await game.see('#yard-0');
     same(await fieldText(), before, 'поле после «Правил»');
+    // …и выбранный зверь выбран, и листаемая карта стоит, где стояла.
+    await game.page.resize(320, 568, true);
+    await sleep(100);
+    await choose(game, pieceId((await nowOn(game)).toSign));
+    const place = () => game.page.evaluate(() => `${document.querySelector('.map-box').scrollTop}, ${document.querySelector('.chosen-token')?.dataset.case}`);
+    await game.page.evaluate(() => { document.querySelector('.map-box').scrollTop = 20; });
+    await sleep(100);
+    const at = await place();
+    check(at.startsWith('20,'), `карта не пролисталась: ${at}`);
     await game.click('#rules');
     await game.see('#rules-goal');
     await goBack();
     await game.see('#yard-0');
+    await sleep(100);
+    same(await place(), at, 'поле на том же месте');
+    await game.page.resize(390, 844, true);
   });
   await step('первая партия — до отчёта: каждая подсказка один раз', async () => {
     await playToReport(game);
@@ -1128,6 +1196,111 @@ async function hints(browser, address) {
   });
   await game.page.close();
   game = null;
+}
+
+// ---------- Жетоны ходов: где стоят, что нажимают ----------
+
+// Выполняется в странице: каждый зверь и каждое место выбраны по разу; у жетонов — касания
+// середины и четырёх краёв. Что не так — списком.
+function pillsNow() {
+  const wrong = [], seen = { pills: 0, no: 0, move: 0, force: 0, sign: 0, tokens: 0 };
+  const press = (el) => el.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  const cross = (a, b) => Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left)) * Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+  const box = document.querySelector('.map-box').getBoundingClientRect();
+  const look = (what) => {
+    // Карта выше места листается: смотрим жетон там, где его видно.
+    for (const hit of document.querySelectorAll('.aims .hit')) {
+      const shape = hit.parentNode.querySelector('.pill-outline');
+      if (shape.getBoundingClientRect().top < box.top || shape.getBoundingClientRect().bottom > box.bottom) hit.scrollIntoView({ block: 'center' });
+      const at = shape.getBoundingClientRect(), touch = hit.getBoundingClientRect(), name = `${what}, ${hit.id} «${hit.parentNode.textContent}»`;
+      const middle = (at.top + at.bottom) / 2, center = (at.left + at.right) / 2;
+      seen.pills++;
+      if (hit.id.startsWith('go-move') || hit.id.startsWith('go-send')) seen.move++;
+      if (hit.id === 'go-force') seen.force++;
+      if (hit.id.startsWith('go-sign')) seen.sign++;
+      if (hit.parentNode.querySelector('.no')) seen.no++;
+      for (const [x, y, side] of [[center, middle, 'середина'], [at.left + 2, middle, 'левый край'], [at.right - 2, middle, 'правый край'], [center, at.top + 2, 'верх'], [center, at.bottom - 2, 'низ']]) {
+        const got = document.elementFromPoint(x, y);
+        if (got !== hit) wrong.push(`${name}: ${side} нажимает ${got?.id || got?.getAttribute('class')} (${Math.round(x)}, ${Math.round(y)})`);
+      }
+      if (touch.width < 43.9) wrong.push(`${name}: шириной ${touch.width.toFixed(1)}`);
+      if (at.left < 0 || at.right > document.documentElement.clientWidth) wrong.push(`${name}: за краем`);
+      const beast = document.querySelector('.chosen-token .card-edge')?.getBoundingClientRect();
+      if (beast && cross(at, beast) > 6) wrong.push(`${name}: закрывает выбранного зверя на ${Math.round(100 * cross(at, beast) / (beast.width * beast.height))}%`);
+      // На чужом участке — только его жетон: иначе он читается как ход туда.
+      for (const yard of document.querySelectorAll('[id^="place-d"]')) {
+        const seat = yard.id.slice('place-d'.length), share = cross(at, yard.getBoundingClientRect()) / (at.width * at.height);
+        if (seat !== '0' && !hit.id.endsWith(`-${seat}`) && !hit.id.startsWith('go-sign') && !(what === yard.id) && share > 0.25) wrong.push(`${name}: на участке ${seat} на ${Math.round(share * 100)}%`);
+      }
+    }
+  };
+  const ids = (s) => [...document.querySelectorAll(s)].map((el) => el.id);
+  for (const id of ids('.token.can .hit')) { press(document.getElementById(id)); look(id); }
+  for (const id of ids('.map .hit[id^="place-"]')) {
+    press(document.getElementById('tabPlace'));
+    press(document.getElementById(id));
+    look(id);
+  }
+  // Чужая фишка — часть участка: касание по ней — касание места.
+  for (const token of document.querySelectorAll('[id^="yard-"]:not(#yard-0) .token')) {
+    token.scrollIntoView({ block: 'center' });
+    const at = token.querySelector('.card-edge').getBoundingClientRect(), got = document.elementFromPoint((at.left + at.right) / 2, (at.top + at.bottom) / 2);
+    if (!/^(go|place)-/.test(got?.id ?? '')) wrong.push(`фишка на ${token.closest('[id^="yard-"]').id} нажимает ${got?.id || got?.getAttribute('class')}`);
+    seen.tokens++;
+  }
+  return { wrong, seen };
+}
+
+async function pills(browser, address) {
+  const all = {};
+  for (let bots = 1; bots <= 5; bots++) {
+    await step(`жетоны ходов, мест ${bots + 1}: стоят у своего места, нажимаются целиком, зверя не закрывают`, async () => {
+      for (const seed of [16, 23, 24]) {
+        game = await openGame(await browser.newContext(), withSeed(address, seed), { setup: () => localStorage.setItem('ou_hints', '{"seen":[],"off":true}') });
+        await startParty(bots);
+        // Второй квартал: у соседей есть дела, у меня — больше.
+        await passTurns(game, 1);
+        await motionOver(game);
+        for (const [width, height, mobile] of [[320, 568, true], [360, 640, true], [390, 844, true], [844, 390, true], [1280, 800, false]]) {
+          await resizeTo(game, width, height, mobile);
+          await unselect();
+          same((await game.page.evaluate(measure)).join('; '), '', `зерно ${seed}, ${width}×${height}, ничего не выбрано`);
+          const { wrong, seen } = await game.page.evaluate(pillsNow);
+          for (const [key, n] of Object.entries(seen)) all[key] = (all[key] ?? 0) + n;
+          check(!wrong.length, `зерно ${seed}, ${width}×${height}:\n  ${wrong.slice(0, 12).join('\n  ')}`);
+        }
+        await game.page.close();
+        game = null;
+      }
+    });
+  }
+  for (const [key, n] of Object.entries(all)) check(n > (key === 'no' ? 3 : 40), `жетонов «${key}» проверено всего ${n}`);
+}
+
+// Узкое окно компьютера, полоса прокрутки обычная: карта не перерисовывается по кругу.
+async function scrollbars(_, address) {
+  await step('узкое окно с полосой прокрутки: карта стоит на месте', async () => {
+    const other = await launch({ scrollbars: true });
+    try {
+      game = await openGame(await other.newContext(), withSeed(address, SEED), { width: 500, height: 836, mobile: false });
+      await startParty(3);
+      // Уже 480 рост карты идёт от ширины: тут полоса её и раскачивала бы.
+      for (const [width, height] of [[500, 600], [500, 700], [500, 830], [500, 836], [500, 840], [470, 812], [470, 817], [470, 822], [470, 827]]) {
+        await resizeTo(game, width, height, false);
+        await motionOver(game);
+        const drawn = await game.page.evaluate(() => new Promise((done) => {
+          let n = 0;
+          new MutationObserver((list) => { n += list.length; }).observe(document.querySelector('.map-box'), { childList: true });
+          setTimeout(() => done(n), 500);
+        }));
+        check(drawn <= 1, `окно ${width}×${height}: за полсекунды карта перерисована раз: ${drawn}`);
+      }
+      await game.page.close();
+      game = null;
+    } finally {
+      await other.close();
+    }
+  });
 }
 
 // ---------- Закрыть и продолжить ----------
@@ -1275,6 +1448,8 @@ async function run(browser, url) {
     await game.page.close();
     game = null;
     await risks(browser, address);
+    if (name === 'сайт') await pills(browser, address);
+    if (name === 'сайт') await scrollbars(browser, address);
     if (name === 'сайт') await deals(browser, address);
     if (name === 'сайт') await papers(browser, address);
     if (name === 'сайт') await quarters(browser, address);

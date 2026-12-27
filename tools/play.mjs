@@ -92,17 +92,19 @@ function fieldNow() {
 
 export const nowOn = (game) => game.page.evaluate(fieldNow);
 
-// Мой участок на карте: счёт — на табличке, печати и чернильницы — предметами.
+// Мой участок на карте: счёт — на табличке, печати и чернильницы — предметами. Пока карта
+// движется, счёт на ней прежний, поэтому движение сперва доигрываем.
 export const mine = (game) => game.page.evaluate(() => {
+  if (document.querySelector('.fx')?.childNodes.length) document.getElementById('turnLine').click();
   const yard = document.getElementById('yard-0'), count = (s) => yard.querySelectorAll(s).length;
   return { points: Number(document.getElementById('score-0').textContent.replace('−', '-')), seals: count('.stamp'), actions: count('.pen') };
 });
 
 // Выбрать место на карте; что о нём — на листе #panel.
-// Пока выбран зверь, касание места — ход, поэтому сперва возвращаемся к месту зверя.
+// Пока выбран зверь, касание места значит другое, поэтому сперва возвращаемся к месту зверя.
 export async function look(game, place) {
   if (await game.has('#tabPlace[aria-pressed="false"]')) await game.click('#tabPlace');
-  await game.click(`#${place}`);
+  if (!(await game.has(`#tabPlace[data-place="${place}"]`))) await game.click(`#${place}`);
   await game.page.waitFor(`лист места ${place}`, () => document.querySelector('#tabPlace[aria-pressed="true"]') !== null);
   return game.text('#panel');
 }
@@ -511,7 +513,7 @@ export function measure() {
     if (card && (box.right > card.right + 1 || box.bottom > card.bottom + 1)) out.push(`${name} вылезла из своей карточки`);
   }
   // Карта: видна целиком, подпись не мельче 12 px и не за краем, цель — не мельче пальца.
-  const map = document.querySelector('.map');
+  const map = document.querySelector('.map-box .map');
   if (map) {
     const { a: scale } = map.getScreenCTM(), all = map.getBoundingClientRect(), place = map.parentNode.getBoundingClientRect();
     if (all.left < 0 || place.top < 0 || all.right > innerWidth + 1 || place.bottom > innerHeight + 1) out.push('карта не помещается в окно');
@@ -522,9 +524,32 @@ export function measure() {
       if (size < 11.95) out.push(`подпись карты «${el.textContent}» — ${size.toFixed(1)} px`);
       if (box.left < all.left - 1.5 || box.right > all.right + 1.5 || box.top < all.top - 2 || box.bottom > all.bottom + 2) out.push(`подпись карты «${el.textContent}» за краем`);
     }
-    for (const el of map.querySelectorAll('.hit')) {
-      const box = el.getBoundingClientRect();
-      if (Math.min(box.width, box.height) < 43.9) out.push(`цель карты ${el.id} — ${box.width.toFixed(0)} × ${box.height.toFixed(0)}, масштаб ${scale.toFixed(2)}`);
+    // Меряем не саму цель, а то, что от неё видно: закрытое другой целью не нажать. Пока на
+    // карте жетоны, цели под ними заслонены — тогда меряем жетоны. Открытое место выбрано:
+    // его зверей берут по всей его площади, само оно — на вкладке листа.
+    const open = document.getElementById('tabPlace')?.dataset.place, pills = [...map.querySelectorAll('.aims .hit')];
+    const covered = document.querySelector('.shade, .hint.on-map');
+    for (const el of pills.length ? pills : map.querySelectorAll('.hit')) {
+      let box = el.getBoundingClientRect(), seen = box;
+      if (!covered && el.id !== open) {
+        if (box.top < place.top || box.bottom > place.bottom) el.scrollIntoView({ block: 'center' });
+        box = el.getBoundingClientRect();
+        const free = (x, y) => document.elementFromPoint(x, y) === el, step = 4;
+        // Самый большой крест из видимых точек: столько у пальца по ширине и по высоте.
+        seen = { width: 0, height: 0 };
+        for (let y = box.top + 2; y < box.bottom; y += 8) for (let x = box.left + 2; x < box.right; x += 8) {
+          if (!free(x, y)) continue;
+          let [l, r, t, b] = [x, x, y, y];
+          while (l - step >= box.left && free(l - step, y)) l -= step;
+          while (r + step <= box.right && free(r + step, y)) r += step;
+          while (t - step >= box.top && free(x, t - step)) t -= step;
+          while (b + step <= box.bottom && free(x, b + step)) b += step;
+          const width = Math.min(box.width, r - l + step), height = Math.min(box.height, b - t + step);
+          if (Math.min(width, height) > Math.min(seen.width, seen.height)) seen = { width, height };
+          if (Math.min(seen.width, seen.height) >= 43.9) { x = box.right; y = box.bottom; }
+        }
+      }
+      if (Math.min(seen.width, seen.height) < 43.9) out.push(`цель карты ${el.id} — видно ${seen.width.toFixed(0)} × ${seen.height.toFixed(0)} из ${box.width.toFixed(0)} × ${box.height.toFixed(0)}, масштаб ${scale.toFixed(2)}`);
     }
   }
   // Подсказка не заслоняет то, о чём говорит.

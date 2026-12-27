@@ -93,13 +93,14 @@ function connect(address) {
   });
 }
 
-export async function launch() {
+// scrollbars — с обычной полосой прокрутки, как в окне компьютера: без неё снимки ровнее.
+export async function launch({ scrollbars = false } = {}) {
   if (typeof WebSocket === 'undefined') throw new Error(`Нужен Node 22 или новее, а здесь ${process.version}`);
   const program = chromePath();
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'otdel-chrome-'));
   const chrome  = spawn(program, [
     '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
-    '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--hide-scrollbars', '--mute-audio',
+    '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--mute-audio', ...(scrollbars ? [] : ['--hide-scrollbars']),
     // Наружу — никуда: игре сеть не нужна.
     '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
     'about:blank',
