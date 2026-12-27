@@ -25,13 +25,13 @@ function status(g: Game, c: Case, to: number): string {
 
 // ── Переселить ──
 
-const NO_SEAL = 'нужна печать, а её нет';
+export const NO_SEAL = 'нужна печать, а её нет', UNLAWFUL_THERE = 'зверь и там «лишний»', ALREADY_HOSTED = 'в этом квартале уже принял';
 
 function whyNotMove(g: Game, c: Case, to: number, fee: boolean): string | null {
   const why = whyNot(g, { kind: 'move', case: c.id, to });
   if (why === VETOED) return why;
-  if (!isLawful(district(g, to), c)) return 'зверь и там «лишний»';
-  if (district(g, to).hosted >= g.rules.numbers.hostPerQuarter) return 'в этом квартале уже принял';
+  if (!isLawful(district(g, to), c)) return UNLAWFUL_THERE;
+  if (district(g, to).hosted >= g.rules.numbers.hostPerQuarter) return ALREADY_HOSTED;
   if (fee && district(g, ME).seals < 1) return NO_SEAL;
   return why;
 }
@@ -55,6 +55,12 @@ export function moveOffers(party: Party, c: Case): Offer[] {
 export function moveTerms(g: Game, seat: number, c: Case): { now: number; contract: number; later: number } {
   const { contracts } = district(g, seat);
   return { now: moveValue(g, c), contract: contracts + 1, later: stepGain(g.rules.ladders.contracts, contracts) };
+}
+
+// Закроется это дело — выполнится ли мой личный план и что прибавит.
+export function planBonus(g: Game, c: Case): number {
+  const { plan, planDone } = district(g, ME), { planCases, planGain } = g.rules.numbers;
+  return plan && c.habits.includes(plan) && planDone + 1 >= planCases ? planGain : 0;
 }
 
 // ── Переслать по принадлежности ──

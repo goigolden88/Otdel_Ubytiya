@@ -48,7 +48,7 @@ const list = (id: string, rows: readonly string[]): HTMLElement => {
 function chance(id: string, label: string, value: string): HTMLElement {
   const b = el('b', '', value);
   b.id = id;
-  return el('span', 'cell chance', b, el('span', 'small', label));
+  return el('span', 'chance', b, el('span', 'small', label));
 }
 
 const chances = ({ from, bonus, plain, sealed }: Stakes): HTMLElement =>
@@ -81,11 +81,12 @@ export function riskWindow(screen: HTMLElement, party: Party, sheet: Sheet, does
     const own = `Ваш участок ${place(ME, g.players)}`;
     const zone = (z: number) => `«${TABLES[g.players].zones[z]!}»`;
     if (bet.for === 'raid') return `${own} и зона ${zone(bet.zone)} — все дела разом`;
-    const id = bet.for === 'force' ? bet.case : choice[0]!.id;
+    const id = bet.for === 'force' ? bet.case : (choice[0]?.id ?? (bet.for === 'meeting' ? bet.cases[0]! : 0));
     const at = findCase(g, ME, id)!.zone;
     return at === null ? own : `Зона ${zone(at)}`;
   }
 
+  // choice — из кого выбирать собрание; выбрали на карте — второй раз не спрашивают.
   function open(first: Bet, choice: readonly Case[] = []): void {
     const g = party.game, { meetingCases } = g.rules.numbers;
     let bet = first, ready = false;
@@ -120,13 +121,13 @@ export function riskWindow(screen: HTMLElement, party: Party, sheet: Sheet, does
 
     function draw(): void {
       const now = stakes(g, bet), { cases, extra, total: sum, losses, from, signs, bonus } = now;
-      const rows = bet.for === 'meeting' ? [] : cases.map(({ case: c, amount }) => el('li', 'term', ...facts(c, amount)));
+      const rows = choice.length ? [] : cases.map(({ case: c, amount }) => el('li', 'term', ...facts(c, amount)));
       const gains = el('ul', 'terms', ...rows, ...extra.map((t) => term(t.label, t.amount)));
       const all = el('b', 'gain', signed(sum));
       all.id = 'windowGain';
       mayThrow();
       fill(body,
-        ...(bet.for === 'meeting' ? picks(bet.cases) : []),
+        ...(bet.for === 'meeting' && choice.length ? picks(bet.cases) : []),
         el('h3', '', 'Удастся: ', all), ...(gains.children.length ? [gains] : []),
         el('h3', '', 'Сорвётся'), list('windowLosses', losses),
         chances(now),

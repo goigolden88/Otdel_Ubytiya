@@ -10,7 +10,7 @@ import { district, findCase, isSmezhnik } from '../rules/state.ts';
 import type { Case, Game } from '../rules/types.ts';
 import { habitChips } from './case.ts';
 import { button, el } from './dom.ts';
-import { moveOffers, moveTerms, sendOffers, type Offer } from './offers.ts';
+import { moveOffers, moveTerms, planBonus, sendOffers, type Offer } from './offers.ts';
 import { caseFacts, late, term, type Sheet } from './sheet.ts';
 import { chief, count, place, side } from './words.ts';
 
@@ -88,7 +88,8 @@ export function dealWindow(party: Party, sheet: Sheet, does: DealDoes): DealWind
 
   function moveGain(g: Game, c: Case): HTMLElement[] {
     const { now, contract, later } = moveTerms(g, ME, c);
-    const terms = el('ul', 'terms', term('Вам за дело, сразу', now), term(`Договор № ${contract}, в годовом отчёте ещё`, later));
+    const plan = planBonus(g, c);
+    const terms = el('ul', 'terms', term('Вам за дело, сразу', now), ...(plan ? [term('Личный план выполнен', plan)] : []), term(`Договор № ${contract}, в годовом отчёте ещё`, later));
     terms.id = 'dealTerms';
     return [terms];
   }

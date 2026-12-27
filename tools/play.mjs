@@ -31,8 +31,9 @@ export async function openGame(context, url, { width = 390, height = 844, mobile
   const game = {
     page,
     has:  (selector) => page.evaluate((s) => document.querySelector(s) !== null, selector),
-    text: (selector) => page.evaluate((s) => document.querySelector(s)?.innerText.trim() ?? null, selector),
-    all:  (selector) => page.evaluate((s) => [...document.querySelectorAll(s)].map((el) => el.innerText.trim()), selector),
+    // У рисунка карты innerText нет — читаем подписи как есть.
+    text: (selector) => page.evaluate((s) => { const el = document.querySelector(s); return el && (el.innerText ?? el.textContent).trim(); }, selector),
+    all:  (selector) => page.evaluate((s) => [...document.querySelectorAll(s)].map((el) => (el.innerText ?? el.textContent).trim()), selector),
     see:  (selector) => page.waitFor(`на экране ${selector}`, (s) => document.querySelector(s) !== null, selector),
 
     // Нажатие мышью в середину кнопки: закрытая чем-то кнопка не нажмётся, как и у человека.
@@ -44,14 +45,27 @@ export async function openGame(context, url, { width = 390, height = 844, mobile
         if (!el || el.disabled) return null;
         const middle = () => {
           const box = el.getBoundingClientRect();
-          const x = box.left + box.width / 2, y = box.top + box.height / 2;
-          return el.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
+          const free = (dx, dy) => {
+            const x = box.left + box.width * dx, y = box.top + box.height * dy;
+            return el.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
+          };
+          // Место на карте загораживают фишки, стоящие на нём: человек коснётся там, где пусто, —
+          // таблички или земли.
+          return free(0.5, 0.5) ?? (el.classList.contains('hit') ? free(0.5, 0.94) ?? free(0.5, 0.1) ?? free(0.9, 0.5) : null);
         };
         const at = middle();
         if (at) return at;
         el.scrollIntoView({ block: 'center', behavior: 'instant' });
-        return middle();
+        const seen = middle();
+        if (seen) return seen;
+        // Поверх — подсказка: человек сперва закроет её касанием.
+        const hint = document.querySelector('.hint.on-map p')?.getBoundingClientRect();
+        return hint ? { hint: true, x: hint.left + 4, y: hint.top + 4 } : null;
       }, selector, gone);
+      if (at.hint) {
+        await page.mouseClick(at.x, at.y);
+        return game.click(selector, { gone });
+      }
       if (!at.gone) await page.mouseClick(at.x, at.y);
     },
   };
@@ -62,25 +76,60 @@ export async function openGame(context, url, { width = 390, height = 844, mobile
 // Партию с заданным случаем открывает адрес: ?seed=7.
 export const withSeed = (url, seed) => `${url}?seed=${seed}`;
 
-// Что сейчас на поле. Выполняется в странице.
+// Что сейчас на поле. Выполняется в странице. Движение на карте доигрывает касанием: окно,
+// которое его ждёт, открывается сразу, а не между двумя шагами прогона.
 function fieldNow() {
+  if (document.querySelector('.fx')?.childNodes.length) document.getElementById('turnLine').click();
   const has = (id) => document.getElementById(id) !== null;
   return {
     report: has('places'), finished: has('report'), waiting: has('next'), mine: has('endTurn'), asking: has('endAnyway'),
     // Окно, которое открылось само: просьба соседа, карта квартала, рисковая карта, проверка.
     window: ['acceptIt', 'closeCard', 'refuseRisk', 'payAudit'].find(has) ?? null,
-    toSign: document.querySelector('.case:not([disabled])')?.id ?? null,
-    quarter: document.getElementById('quarter')?.innerText ?? '',
+    toSign: document.querySelector('.token.can .hit')?.id ?? null,
+    quarter: document.getElementById('quarter')?.innerText.replace('Квартал ', '') ?? '',
   };
 }
 
 export const nowOn = (game) => game.page.evaluate(fieldNow);
 
+// Мой участок на карте: счёт — на табличке, печати и чернильницы — предметами. Пока карта
+// движется, счёт на ней прежний, поэтому движение сперва доигрываем.
+export const mine = (game) => game.page.evaluate(() => {
+  if (document.querySelector('.fx')?.childNodes.length) document.getElementById('turnLine').click();
+  const yard = document.getElementById('yard-0'), count = (s) => yard.querySelectorAll(s).length;
+  return { points: Number(document.getElementById('score-0').textContent.replace('−', '-')), seals: count('.stamp'), actions: count('.pen') };
+});
+
+// Выбрать место на карте; что о нём — на листе #panel.
+// Пока выбран зверь, касание места значит другое, поэтому сперва возвращаемся к месту зверя.
+export async function look(game, place) {
+  if (await game.has('#tabPlace[aria-pressed="false"]')) await game.click('#tabPlace');
+  if (!(await game.has(`#tabPlace[data-place="${place}"]`))) await game.click(`#${place}`);
+  await game.page.waitFor(`лист места ${place}`, () => document.querySelector('#tabPlace[aria-pressed="true"]') !== null);
+  return game.text('#panel');
+}
+
+// Выбрать зверя: касание того, кто уже выбран, — подпись, поэтому второй раз не касаемся.
+export async function choose(game, id) {
+  if (!(await game.has(`.chosen-token #piece-${id}`))) await game.click(`#piece-${id}`);
+  await game.see(`.chosen-token #piece-${id}`);
+}
+// Подпись с карты: касание выбранного зверя.
+export async function sign(game, id) {
+  await choose(game, id);
+  await game.click(`#piece-${id}`);
+}
+export const pieceId = (toSign) => Number(toSign.slice('piece-'.length));
+
+// Что светится: сосед или «Вокзал».
+export const litPlaces = (game) => game.page.evaluate(() => document.querySelectorAll('.lit-place').length);
+export const motionOver = (game) => game.page.waitFor('движение кончилось', () => !document.querySelector('.fx')?.childNodes.length);
+
 // «Дальше» торопит соседей, но они ходят и сами: пока палец тянется, кнопка бывает уже не нужна.
 export const hurryOn = (game) => game.click('#next', { gone: true });
 
-// Играет как человек: читает карту квартала, подписывает первое, что можно, заканчивает
-// ход, жмёт «Дальше», соседям не отказывает, в риск не ввязывается.
+// Играет как человек: читает карту квартала, подписывает касанием карты первое, что можно,
+// (первое касание выбирает зверя, следующее — подпись), заканчивает ход, жмёт «Дальше», соседям не отказывает, в риск не ввязывается.
 // onTurn — в начале каждого своего хода; вернул false — остановиться на нём.
 export async function playToReport(game, onTurn = async () => {}) {
   let turn = '';                            // квартал последнего своего хода: он в квартале один
@@ -344,11 +393,22 @@ export async function passTurns(game, turns) {
   }
 }
 
+// Приписать и пожаловаться — жетонами карты.
+export async function openFolder(game) {
+  await look(game, 'place-d0');
+  await game.click('#go-folder');
+  await seeStep(game, 'folder');
+}
+export async function openComplaint(game, seat) {
+  await look(game, `place-d${seat}`);
+  await game.click('#go-complaint');
+  await seeStep(game, 'complaint');
+}
+
 // Свои ходы, в каждом — папка в отчёт.
 export async function writeFolders(game, turns, asked = false) {
   for (let i = 0; i < turns; i++) {
-    await game.click('#folder');
-    await seeStep(game, 'folder');
+    await openFolder(game);
     await game.click('#toReport');
     await passTurn(game);
     await toMyTurn(game, asked);
@@ -358,11 +418,11 @@ export async function writeFolders(game, turns, asked = false) {
 // Приписчик доигрывает до карты «Годовая сверка».
 export async function toFinalAudit(game) {
   for (;;) {
-    const [now, , all] = (await game.text('#quarter')).split(' ');
+    const [now, , all] = (await nowOn(game)).quarter.split(' ');
     if (Number(now) === Number(all) - 1) break;
     await writeFolders(game, 1);
   }
-  await game.click('#folder');
+  await openFolder(game);
   await game.click('#toReport');
   await passTurn(game);
   for (let left = 120; left; left--) {
@@ -389,6 +449,7 @@ export async function endTurn(game) {
   await game.click('#endAnyway');
 }
 
+// Кнопки листа — запасной путь; главный — жетоны карты.
 export const OPENER = { force: (m) => `#force-${m.case}`, meeting: () => '#meeting-0', raid: (m) => `#raid-${m.zone}` };
 
 // До первого хода; unread — остановиться на карте квартала.
@@ -396,18 +457,40 @@ export async function startParty(game, bots, { unread = false } = {}) {
   await game.click('#newGame');
   await game.click(`#bots${bots}`);
   await game.click('#start');
-  await game.see('#mine');
+  await game.see('#yard-0');
   if (!unread) await readCard(game);
 }
 
-// С поля — до окна «что на кону»; дела собрания выбраны.
+// С карты — до окна «что на кону»; дела собрания выбраны.
 export async function openRisk(game, move) {
-  await game.click(OPENER[move.kind](move));
-  await seeStep(game, 'stakes');
-  if (move.kind !== 'meeting') return;
-  for (const id of move.cases) {
-    if (!(await game.has(`#pick-${id}[aria-pressed="true"]`))) await game.click(`#pick-${id}`);
+  if (move.kind === 'force') {
+    await choose(game, move.case);
+    await game.click('#go-force');
+  } else if (move.kind === 'raid') {
+    await look(game, `place-z${move.zone}`);
+    await game.click('#go-raid');
+  } else {
+    await look(game, 'place-d0');
+    await game.click('#go-meeting');
+    if (await game.has('#asked')) {         // подходящих больше двух — отмечаем на карте
+      for (const id of move.cases) await game.click(`#piece-${id}`);
+      await game.click('#gatherGo');
+    }
   }
+  await seeStep(game, 'stakes');
+}
+
+// Переселить или переслать с листа, через окно со списком соседей.
+export async function openDeal(game, { kind, case: id }) {
+  await choose(game, id);
+  await game.click(`#${kind}-${id}`);
+  await seeStep(game, kind);
+}
+
+// Другой экран: карта рисуется заново в следующем кадре.
+export async function resizeTo(game, width, height, mobile = true) {
+  await game.page.resize(width, height, mobile);
+  await game.page.evaluate(() => new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(() => done(null))); }));
 }
 
 export const seeStep = (game, step) => game.see(`#window[data-step="${step}"]`);
@@ -418,15 +501,64 @@ export function measure() {
   const out  = [];
   const root = document.documentElement;
   if (root.scrollWidth > root.clientWidth) out.push(`прокрутка вбок на ${root.scrollWidth - root.clientWidth} px`);
-  for (const el of document.querySelectorAll('button, p, h1, h2, h3, li, summary, th, td, .hint, .cell, .chips, .chip, .case-row, .gone, .fact, .side, .place-name, .button-note, .verdict, .term span, .articles span, .articles b')) {
+  for (const el of document.querySelectorAll('button, p, h1, h2, h3, li, summary, th, td, .hint, .tab, .chips, .chip, .habit-chip, .gone, .fact, .side, .place-name, .button-note, .verdict, .term span, .articles span, .articles b')) {
     if (el.getClientRects().length === 0) continue;
     const box  = el.getBoundingClientRect();
     const name = `«${el.innerText.trim().slice(0, 40) || el.id}»`;
-    if (box.left < 0 || box.right > innerWidth) out.push(`${name} за краем окна`);
+    // Вкладки зверей листают вбок: за край уходят только они.
+    if (!el.closest('.tabs') && (box.left < 0 || box.right > innerWidth)) out.push(`${name} за краем окна`);
     if (el.scrollWidth > el.clientWidth + 1) out.push(`${name} шире своего места`);
-    if ((el.tagName === 'BUTTON' || el.tagName === 'SUMMARY') && box.height < 44) out.push(`${name} ниже 44 px`);
-    const card = el.closest('.case, .gone, .neighbour, .arrival, .offer, .check, .papers, .places > li')?.getBoundingClientRect();
+    if ((el.tagName === 'BUTTON' || el.tagName === 'SUMMARY') && (el.closest('.field') ? Math.min(box.height, box.width) : box.height) < 43.9) out.push(`${name} мельче 44 px`);
+    const card = el.closest('.gone, .came, .offer, .check, .papers, .places > li, .bar')?.getBoundingClientRect();
     if (card && (box.right > card.right + 1 || box.bottom > card.bottom + 1)) out.push(`${name} вылезла из своей карточки`);
+  }
+  // Название события: слово не рвётся посередине.
+  const title = document.querySelector('.card-words b')?.firstChild;
+  for (const { index, 0: word } of title?.data.matchAll(/[^\s-]+/g) ?? []) {
+    const range = document.createRange();
+    range.setStart(title, index);
+    range.setEnd(title, index + word.length);
+    if (new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size > 1) out.push(`название события: слово «${word}» разорвано`);
+  }
+  // Карта: видна целиком, подпись не мельче 12 px и не за краем, цель — не мельче пальца.
+  const map = document.querySelector('.map-box .map');
+  if (map) {
+    const { a: scale } = map.getScreenCTM(), all = map.getBoundingClientRect(), place = map.parentNode.getBoundingClientRect();
+    if (all.left < 0 || place.top < 0 || all.right > innerWidth + 1 || place.bottom > innerHeight + 1) out.push('карта не помещается в окно');
+    // Листается она только на совсем низком экране.
+    if (innerHeight >= innerWidth * 1.9 && all.height > place.height + 1) out.push(`карта выше своего места на ${Math.round(all.height - place.height)} px`);
+    for (const el of map.querySelectorAll('text')) {
+      const { a, b } = el.getScreenCTM(), size = parseFloat(getComputedStyle(el).fontSize) * Math.hypot(a, b), box = el.getBoundingClientRect();
+      if (size < 11.95) out.push(`подпись карты «${el.textContent}» — ${size.toFixed(1)} px`);
+      if (box.left < all.left - 1.5 || box.right > all.right + 1.5 || box.top < all.top - 2 || box.bottom > all.bottom + 2) out.push(`подпись карты «${el.textContent}» за краем`);
+    }
+    // Меряем не саму цель, а то, что от неё видно: закрытое другой целью не нажать. Пока на
+    // карте жетоны, места под ними заслонены — тогда меряем жетоны и зверей. Открытое место выбрано:
+    // его зверей берут по всей его площади, само оно — на вкладке листа.
+    const open = document.getElementById('tabPlace')?.dataset.place, pills = [...map.querySelectorAll('.aims .hit')];
+    const covered = document.querySelector('.shade, .hint.on-map');
+    for (const el of pills.length ? [...pills, ...map.querySelectorAll('.token:not(.chosen-token) .hit')] : map.querySelectorAll('.hit')) {
+      let box = el.getBoundingClientRect(), seen = box;
+      if (!covered && el.id !== open) {
+        if (box.top < place.top || box.bottom > place.bottom) el.scrollIntoView({ block: 'center' });
+        box = el.getBoundingClientRect();
+        const free = (x, y) => document.elementFromPoint(x, y) === el, step = 4;
+        // Самый большой крест из видимых точек: столько у пальца по ширине и по высоте.
+        seen = { width: 0, height: 0 };
+        for (let y = box.top + 2; y < box.bottom; y += 8) for (let x = box.left + 2; x < box.right; x += 8) {
+          if (!free(x, y)) continue;
+          let [l, r, t, b] = [x, x, y, y];
+          while (l - step >= box.left && free(l - step, y)) l -= step;
+          while (r + step <= box.right && free(r + step, y)) r += step;
+          while (t - step >= box.top && free(x, t - step)) t -= step;
+          while (b + step <= box.bottom && free(x, b + step)) b += step;
+          const width = Math.min(box.width, r - l + step), height = Math.min(box.height, b - t + step);
+          if (Math.min(width, height) > Math.min(seen.width, seen.height)) seen = { width, height };
+          if (Math.min(seen.width, seen.height) >= 43.9) { x = box.right; y = box.bottom; }
+        }
+      }
+      if (Math.min(seen.width, seen.height) < 43.9) out.push(`цель карты ${el.id} — видно ${seen.width.toFixed(0)} × ${seen.height.toFixed(0)} из ${box.width.toFixed(0)} × ${box.height.toFixed(0)}, масштаб ${scale.toFixed(2)}`);
+    }
   }
   // Подсказка не заслоняет то, о чём говорит.
   const hint = document.getElementById('hint')?.getBoundingClientRect();
@@ -434,6 +566,7 @@ export function measure() {
   if (hint && aim && hint.left < aim.right && aim.left < hint.right && hint.top < aim.bottom && aim.top < hint.bottom) {
     out.push('подсказка заслоняет то, о чём говорит');
   }
+  if (hint && (hint.left < 0 || hint.right > innerWidth || hint.top < 0 || hint.bottom > innerHeight)) out.push('подсказка за краем окна');
   // Окно поверх поля прокручивается вниз, но не вбок, и не выше экрана.
   const sheet = document.getElementById('window');
   if (sheet && sheet.scrollWidth > sheet.clientWidth) out.push(`окно: прокрутка вбок на ${sheet.scrollWidth - sheet.clientWidth} px`);
@@ -441,7 +574,7 @@ export function measure() {
   // Кнопки одного ряда — одной высоты.
   for (const row of document.querySelectorAll('.bar-buttons, .choices, .answers, .pair')) {
     const heights = [...row.children].map((b) => Math.round(b.getBoundingClientRect().height));
-    if (new Set(heights).size > 1) out.push(`кнопки ряда разной высоты: ${heights.join(', ')}`);
+    if (Math.max(...heights) - Math.min(...heights) > 1) out.push(`кнопки ряда разной высоты: ${heights.join(', ')}`);
   }
   return out;
 }

@@ -9,7 +9,7 @@ import { createParty, restoreParty, type Party } from './party.ts';
 import type { Game } from './rules/types.ts';
 import { erase, load, save } from './save.ts';
 import { fill } from './ui/dom.ts';
-import { gameScreen } from './ui/game.ts';
+import { gameScreen, newView } from './ui/game.ts';
 import { newGameScreen } from './ui/new-game.ts';
 import { protocolScreen } from './ui/protocol.ts';
 import { reportScreen } from './ui/report.ts';
@@ -25,7 +25,7 @@ let party: Party | null = restoreParty(load()); // начатая: до годо
 let report: Game | null = null;             // последняя сданная в этом запуске
 let drawn: Screen = 'title';                // что на экране: от истории отстаёт на миг
 let closeQuestion: (() => void) | null = null;
-let fieldScroll = 0;                        // где стояло поле, когда открыли протокол или правила
+const view = newView();                     // каким оставили поле
 
 // Прогон и разбор ошибок задают зерно в адресе: ?seed=7, следующая партия — 8.
 const givenSeed = new URLSearchParams(location.search).get('seed');
@@ -42,7 +42,6 @@ function start(players: Players): void {
   hints.newParty();
   party = createParty(players, takeSeed());
   save(party);
-  fieldScroll = 0;
   open('game', true);
 }
 
@@ -85,7 +84,7 @@ function build(screen: Screen): HTMLElement {
   if (screen === 'title' || !party) {
     return titleScreen(party && party.game, {
       ...question,
-      resume: () => { fieldScroll = 0; open('game'); },
+      resume: () => open('game'),
       newGame: () => open('new-game', closeQuestion !== null),
       rules: () => open('rules'),
     });
@@ -95,17 +94,17 @@ function build(screen: Screen): HTMLElement {
     ...question,
     moved: () => save(party),
     title: toTitle,
-    protocol: () => { fieldScroll = window.scrollY; open('protocol'); },
-    rules: () => { fieldScroll = window.scrollY; open('rules'); },
+    protocol: () => open('protocol'),
+    rules: () => open('rules'),
     report: finish,
-  }, hints);
+  }, hints, view);
 }
 
-function draw(screen: Screen, scroll = 0): void {
+function draw(screen: Screen): void {
   drawn = screen;
   closeQuestion = null;
   fill(root, build(screen));
-  window.scrollTo(0, scroll);
+  window.scrollTo(0, 0);
 }
 
 // ── История ──
@@ -139,7 +138,7 @@ window.addEventListener('popstate', () => {
   leaving = false;
   if (skipEmpty()) return;
   const screen = current();
-  if (screen !== drawn) return draw(screen, screen === 'game' ? fieldScroll : 0);
+  if (screen !== drawn) return draw(screen);
   // Экран тот же: вопрос закрыла кнопка — в истории место следующему, если он уже открыт.
   if (left) {
     if (closeQuestion) pushQuestion();

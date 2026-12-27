@@ -19,7 +19,7 @@ installDom();
 // ── «Правила» ──
 
 const all = (sections: ReturnType<typeof rulesText>): string =>
-  sections.flatMap((s) => [s.title, ...s.lines, ...(s.rows ?? []).flat()]).join('\n');
+  sections.flatMap((s) => [s.title, ...(s.items ?? []).flat(), ...s.lines, ...(s.rows ?? []).flat()]).join('\n');
 const text = (options: Partial<Options> = {}) => all(rulesText(NUMBERS, LADDERS, TABLES, { ...OPTIONS, ...options }));
 
 test('каждое число раздела «Правила» — из таблицы: своих чисел у текста нет', () => {
@@ -124,31 +124,32 @@ test('каждая подсказка поля — в свой момент и �
   for (const id of ['extra', 'sign', 'zone', 'door', 'special', 'raid', 'folders'] as const) assert.equal(due(empty, id), null, id);
 
   const mine = lay(3, (t) => { t.districts[ME]!.open = [paper(1, 2), paper(2, 1)]; });
-  assert.deepEqual([due(mine, 'extra')!.place, due(mine, 'extra')!.target], ['cases-0', 'case-2']);
-  assert.deepEqual([due(mine, 'sign')!.place, due(mine, 'sign')!.target], ['cases-0', 'case-2']);
+  assert.equal(due(mine, 'extra')!.target, 'piece-1');
+  assert.equal(due(mine, 'sign')!.target, 'piece-1');
   assert.equal(due(mine, 'pennant'), null, 'два открытых дела — вымпела не будет');
 
   const zone = lay(3, (t) => { t.zones[1] = [paper(3, 3)]; });
   assert.equal(due(zone, 'zone'), null, 'сперва — своя первая подпись');
   const signed = play(zone, { kind: 'sign', case: 3 });
-  assert.deepEqual([due(signed, 'zone')!.place, due(signed, 'zone')!.target], ['cases-2', 'case-3']);
+  assert.equal(due(signed, 'zone')!.target, 'place-z1');
 
   const door = lay(3, (t) => { t.districts[2]!.doors = 1; });
-  assert.deepEqual([due(door, 'door')!.place, due(door, 'door')!.target], ['rivals', 'neighbour-2']);
+  assert.equal(due(door, 'door')!.target, 'place-d2');
   assert.match(due(door, 'door')!.text, /^Сова: дверь закрывали/);
   // Что за дверью, подсказка не знает.
   assert.deepEqual(due(lay(3, (t) => { Object.assign(t.districts[2]!, { doors: 1, safe: 1 }); }), 'door'), due(door, 'door'));
 
+  assert.equal(due(lay(3, (t) => { t.districts[2]!.doors = 1; t.quarter = t.rules.quarters; }), 'door'), null, 'в последнем квартале кляуз нет');
   assert.equal(due(empty, 'pennant')!.target, 'endTurn');
 
   assert.equal(due(mine, 'special'), null, 'не с первого хода');
-  assert.equal(due(turns(mine, 2), 'special')!.target, 'force-2');
-  assert.equal(due(turns(mine, 3), 'folders')!.target, 'folder');
+  assert.equal(due(turns(mine, 2), 'special')!.target, 'piece-1');
+  assert.equal(due(turns(mine, 3), 'folders')!.target, 'place-d0');
   assert.equal(due(turns(mine, 2), 'folders'), null);
 
   const raid = lay(3, (t) => { t.districts[ME]!.open = [paper(1, 1), paper(2, 1)]; t.zones[0] = [paper(3, 1)]; });
   assert.equal(due(raid, 'raid'), null);
-  assert.deepEqual([due(turns(raid, 2), 'raid')!.place, due(turns(raid, 2), 'raid')!.target], ['risks-1', 'raid-0']);
+  assert.equal(due(turns(raid, 2), 'raid')!.target, 'place-z0');
 
   // Законные дела — не «лишние».
   assert.equal(due(lay(3, (t) => { t.districts[ME]!.open = []; t.districts[ME]!.residents = [paper(9, 1, 0, [LOOSE[0]!, LOOSE[1]!])]; }), 'extra'), null);
@@ -173,7 +174,7 @@ test('на поле — одна подсказка; «Без подсказок
 
   const data = memoryStorage();
   field(g).press('hintsOff');
-  assert.equal(data.get('ou_hints'), '{"seen":[],"off":true}');
+  assert.equal(data.get('ou_hints'), '{"seen":["extra"],"off":true}');
   assert.ok(!field(g).has('hint'));
 });
 

@@ -6,14 +6,20 @@ import { OPTIONS } from '../data/options.ts';
 import { TABLES } from '../data/tables.ts';
 import type { Hints } from '../hints.ts';
 import { button, el } from './dom.ts';
+import { itemPicture } from './map/items.ts';
 import { rulesText, type RulesSection } from './rules-text.ts';
 
-function body({ lines, rows }: RulesSection): HTMLElement[] {
+function body({ lines, rows, items }: RulesSection): HTMLElement[] {
+  const things = items ? [el('ul', 'map-items', ...items.map(([picture, name, means]) => {
+    const node = el('li', '');
+    node.append(itemPicture(picture), el('span', '', el('b', '', name), ` — ${means}`));
+    return node;
+  }))] : [];
   const table = rows ? [el('table', 'acts',
     el('thead', '', el('tr', '', el('th', '', 'Действие'), el('th', '', 'Что даёт'))),
     el('tbody', '', ...rows.map(([name, price, gives]) => el('tr', '',
       el('td', '', el('b', '', name), el('span', 'small', price)), el('td', '', gives)))))] : [];
-  return [...table, ...lines.map((line) => el('p', '', line))];
+  return [...things, ...table, ...lines.map((line) => el('p', '', line))];
 }
 
 export function rulesScreen(hints: Hints, onBack: () => void): HTMLElement {

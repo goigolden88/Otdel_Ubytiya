@@ -78,6 +78,7 @@ test('приписать: обещанная прибавка, цена раск
 
 test('поле: свои папки — с записями, сейф целиком; кнопки говорят, почему нельзя', () => {
   const g = writeAll(lay(3), REPORT, HIDE, EMPTY), page = field(g);
+  page.press('place-d0');
   const { report, safe } = papers(g).piles[ME]!;
   for (const f of [...report, ...safe]) assert.ok(page.text('papers').includes(f.text));
   assert.match(page.text('papers'), /В сейфе — 1 из 3. Соперники видят: дверь закрывали — 2/);
@@ -85,11 +86,15 @@ test('поле: свои папки — с записями, сейф целик
 
   const last = lay(3, (t) => { t.quarter = t.rules.quarters; });
   for (const id of ['folder', 'complaint']) {
-    assert.ok(!field(last).can(id));
-    assert.match(field(last).text(id), /в последнем квартале приписок и кляуз нет/);
+    const shut = field(last);
+    shut.press('place-d0');
+    assert.ok(shut.has(id) && !shut.can(id));
+    assert.match(shut.text('panel'), /Приписать, Кляуза: в последнем квартале приписок и кляуз нет/);
+    assert.ok(!shut.has(`go-${id}`), 'жетона недоступного хода на карте нет');
   }
   // Действий нет: приписать даром ещё можно, закрыть дверь — уже нет.
   const spent = field({ ...g, turn: { ...g.turn!, actions: 0 } });
+  spent.press('place-d0');
   assert.ok(spent.can('folder') && !spent.can('complaint'));
   spent.press('folder');
   assert.match(spent.text('toSafe'), /действия кончились/);
@@ -157,10 +162,13 @@ test('вскрытый сейф: на поле видно, сколько в н�
     // Двери закрывает сам соперник: журнал о них знает. Дальше до моего хода — ни одного действия.
     let g = writeAll(play(lay(3), END), ...(safe ? [HIDE, HIDE] : [EMPTY]));
     while (!isMyTurn(g)) g = act(g, END);
-    assert.match(field(g).text('neighbours'), new RegExp(`Дверь закрывали ${safe || 1}`));
+    const before = field(g);
+    before.press('place-d1');
+    assert.match(before.text('panel'), new RegExp(`Дверь закрывали ${safe || 1}`));
     const open = withDie(g, complain(true), 5), page = field(open);
-    assert.match(page.text('neighbours'), new RegExp(`Сейф вскрыли в квартале 2, папок там было — ${safe}`));
-    assert.doesNotMatch(page.text('neighbours'), /Дверь закрывали [1-9]/);
+    page.press('place-d1');
+    assert.match(page.text('panel'), new RegExp(`Сейф вскрыли в квартале 2, папок там было — ${safe}`));
+    assert.match(page.text('panel'), /Дверь закрывали 0/);
   }
   const once = writeAll(lay(3), HIDE);
   const opened = papers({ ...once, log: [...once.log, { kind: 'safeOpened', seat: ME, by: 1, lost: 1 }] });
@@ -226,6 +234,11 @@ function otherSafes(g: Game): Game {
 function everything(g: Game, party: Party): string {
   const page = field(g, party.styles);
   const out = [page.html()];
+  // Каждый участок — и на карте, и на листе; свой — последним: на нём кнопки приписок.
+  for (let seat = g.players - 1; seat >= 0; seat--) {
+    if (!page.has('window')) page.press(`place-d${seat}`);
+    out.push(page.html());
+  }
   for (const id of ['complaint', 'folder']) {
     if (!page.can(id)) continue;
     page.press(id);

@@ -25,7 +25,7 @@ export interface CheckDoes {
 
 export interface CheckWindow {
   folder(): void;
-  complaint(): void;
+  complaint(seat?: number): void;          // seat — на кого: участок выбрали на карте
   resume(): void;                           // партия ждёт моего ответа о печати
 }
 
@@ -123,9 +123,9 @@ export function checkWindow(screen: HTMLElement, party: Party, sheet: Sheet, doe
       el('div', 'pair', onReport, node('onSafe', 'На сейф', true, safe)));
   }
 
-  function complaint(): void {
+  function complaint(seat?: number): void {
     const g = party.game;
-    const list = el('ul', 'offers', ...complaintOffers(g).map((offer) => rival(g, offer)));
+    const list = el('ul', 'offers', ...complaintOffers(g).filter((offer) => seat === undefined || offer.seat === seat).map((offer) => rival(g, offer)));
     list.id = 'complaintOffers';
     sheet.show('complaint', 'Кляуза', () => close(null),
       ...complaintRules(g).map((rule) => el('p', '', rule)), list,
