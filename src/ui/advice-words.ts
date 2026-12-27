@@ -144,7 +144,7 @@ const whyForce = (g: Game, move: Turn<'force'>): string =>
 const whyMeeting = (g: Game, move: Turn<'meeting'>): string => {
   const { consequenceFee, consequenceBigFee } = g.rules.numbers;
   return `Бросок, ${luck(g, betOf(move))}. Тогда ${move.cases.length > 1 ? `уедут сразу ${beasts(move.cases.length)}` : 'зверь уедет'}: ${points(betGain(g, betOf(move)))}. `
-    + `Провал: неприятность, самая большая — ${points(-Math.max(consequenceFee, consequenceBigFee))}.`;
+    + `Провал: неприятность, самое большее ${points(-Math.max(consequenceFee, consequenceBigFee))}.`;
 };
 
 const whyRaid = (g: Game, move: Turn<'raid'>): string => {
