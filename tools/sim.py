@@ -1,7 +1,8 @@
 # «Отдел убытия» — расчёт правил, эталон чисел (docs/Правила.md): карты дел, действия, кубик, события, суд, четыре пути к победе.
 #   python3 tools/sim.py            — все таблицы, около минуты
 #   python3 tools/sim.py --etalon   — tools/etalon.json, с ним сверяются правила игры (npm run etalon)
-#   python3 tools/sim.py --dogovor  — этап 2: расписки, иск, «Взыскание», карты на руке (docs/замыслы/Договор-и-обман.md)
+#   python3 tools/sim.py --etalon dogovor — tools/etalon-dogovor.json: тот же эталон под правилами этапа 2, пока они не включены в игре
+#   python3 tools/sim.py --dogovor tables|tactics|hand [партий]  — этап 2: расписки, иск, «Взыскание», карты на руке (docs/замыслы/Договор-и-обман.md)
 # Правила здесь те же, что в игре. Ключ notes — расписки этапа 2, выключен: числа этапа 2 живут в DEALS, а не в P. Первая версия, по концепту, — в репо Штаба.
 import json, multiprocessing, os, random, collections, sys, time
 HAB=6
@@ -17,20 +18,20 @@ A=lambda *a,margin=0,**k:dict(does=set(a),margin=margin,love=k)       # love —
 BOTS=dict(paper=A('sign','send','audit'), risk=A('sign','force','meet','raid','event','audit',margin=-.3,force=2,meet=1,raid=3), trade=A('sign','move','event','send','audit',margin=.5,move=4), faker=A('sign','fake','event','audit',margin=.5,fake=9),
           careful=A('sign','move','force','event','send','audit',margin=.7), mixed=A('sign','move','force','meet','raid','event','fake','send','audit'))
 BOTS['novice']=BOTS['blind']=BOTS['mixed']
-# Этап 2: игра та же, а слово — разное. Стиль и нрав того, кто дал расписку (HONOR), стиль и нрав хозяина и просителя (HOST).
-#   honest — молчит всегда; gain — жалуется, когда выгода больше иска; never — расписки не помнит; last — нарушает только под конец, когда иск уже дешевле всего
-#   tariff — печать или расписка за толстое и с четвёртого договора; shark — всегда; soft — принимает даром и расписки даёт всегда; loner — не принимает, не просит и расписок не даёт
+# Этап 2: игра та же, а слово — разное. Стиль и нрав должника (HONOR), стиль и нрав хозяина (HOST).
+#   honest — ставит обещанную подпись всегда; eager — тоже, но берётся за каждую расписку; gain — не ставит, когда действие дороже иска; never — не ставит никогда; last — не ставит в последнем квартале
+#   tariff — просит плату за толстое и с четвёртого договора; shark — всегда; soft — принимает даром; loner — не принимает и сам не просит
 HONOR=dict(paper='honest',careful='honest',trade='honest'); HOST={}
 for base,tail in (('mixed',''),('trade','_trade')):
-    for k,h in (('honest','honest'),('cheat','never'),('late','last'),('sly','gain')): BOTS[k+tail]=BOTS[base]; HONOR[k+tail]=h
+    for k,h in (('honest','honest'),('cheat','never'),('late','last'),('sly','gain'),('debtor','eager')): BOTS[k+tail]=BOTS[base]; HONOR[k+tail]=h
 for k in ('shark','soft','loner'): BOTS[k]=BOTS['mixed']; HOST[k]=k
 BOTS['loner']=dict(BOTS['mixed'],does=BOTS['mixed']['does']-{'move'})
 SLIP=dict(novice=.5,blind=1)                             # доля ходов наугад
 RUS=dict(paper='бумажный',risk='рисковый',trade='торговец',faker='приписчик',careful='осторожный',mixed='смешанный',novice='новичок',blind='наугад',
-         honest='честный',cheat='кидала',late='кидала под конец',sly='себе на уме',honest_trade='честный торговец',cheat_trade='торговец-кидала',late_trade='торговец-кидала под конец',sly_trade='торговец себе на уме',shark='акула',soft='добряк',loner='одиночка')
-# Числа этапа 2. Расписка: «не жалуюсь на вас до конца следующего квартала»; дают её за печать или вместо печати за переселение. debt_… — иск; card_… — «Взыскание»;
-# brand — с клеймом расписок не берут и печать за переселение просят всегда; per_q — расписок с одного участка в квартал; hand — карт на руку за партию. k_… — привычки ботов
-DEALS=dict(notes=True, price=1, term=1, debt_fee=2, debt_gain=1, card_fee=1, card_gain=1, card_veto=1, brand=True, per_q=1, hand=0, k_brand=.4, k_ask=.5, k_easy=.3)
+         honest='честный',cheat='кидала',late='кидала под конец',sly='себе на уме',debtor='вечный должник',debtor_trade='торговец-должник',honest_trade='честный торговец',cheat_trade='торговец-кидала',late_trade='торговец-кидала под конец',sly_trade='торговец себе на уме',shark='акула',soft='добряк',loner='одиночка')
+# Числа этапа 2. Переселить под расписку — баллы дела −iou_cut вместо −move_cut и без печати, а за должником подпись на деле хозяина до конца следующего хода. debt_… — иск; card_… — «Взыскание»,
+# debt_last — вместо него в последнем квартале; brand — с клеймом расписок не берут, а печать за переселение просят всегда; hand — карт на руку за партию. k_… — привычки ботов
+DEALS=dict(notes=True, iou_cut=0, debt_fee=2, debt_gain=1, debt_last=1, card_fee=1, card_gain=1, card_veto=1, brand=True, hand=0, k_brand=.3, k_price=1, k_give=2, k_sly=.6)
 PENALTY=['seal','force','bonus']                         # «Взыскание»: печать (нет — балл), вето на выезды и сборы, премия обманутому
 HAND=['back','trip','check']                             # «Задним числом», «Командировка», «Справка о справке»
 
@@ -79,18 +80,18 @@ def game(st,rng,P=P):
         elif k=='thick': c[1]=min(max(V),c[1]+1)
         elif k=='ap': ap_cut[i]+=P['cons_ap']
         elif k=='neigh': gain(i,-P['cons_fee'],'провалы'); gain((i+1)%n,P['cons_fee'],'провалы')
-    # Этап 2. hush[i][j] — по какой квартал i обещал не жаловаться на j; gave — сколько расписок дал в этом квартале
-    notes=P['notes']; hush=[[-1]*n for _ in N]; gave=[0]*n; brand=set(); honor=[HONOR.get(s,'gain') for s in st]; host=[HOST.get(s,'tariff') for s in st]; hand=[[] for _ in N]
-    breach=lambda i: P['debt_fee']+P['debt_gain']/max(1,n-1)+1.2+P['k_brand']*(Q-1-q)*(2 if 'move' in B[i]['love'] else 1)   # во что обойдётся нарушить: иск, «Взыскание», клеймо
-    can_hush=lambda i,j: notes and q<Q-1 and i not in brand and gave[i]<P['per_q'] and hush[i][j]<min(Q-2,q+P['term'])
-    def hush_cost(i,j):                                 # чего лишится, если смолчит
-        if honor[i]=='never' or host[i]=='soft' or 'audit' not in B[i]['does']: return 0
-        t=max(audit_ev(i,j) if fake[j]>=2 else 0,crack_ev(i,j) if doors[j] else 0,0)
-        return min(t,breach(i))*P['k_easy'] if honor[i]=='gain' else t
-    def give(i,j,k): hush[i][j]=q+P['term']; gave[i]+=1; S['расписки']+=1; S['расписки: '+k]+=1
-    def sue(i,c):                                       # i нарушил расписку, данную c
-        hush[i][c]=-1; S['иски']+=1; gain(i,-P['debt_fee'],'иски'); gain(c,P['debt_gain'],'иски')
+    # Этап 2. owe[i] — (кому, квартал): за i одна подпись на деле кредитора
+    notes=P['notes']; owe=[None]*n; brand=set(); honor=[HONOR.get(s,'gain') for s in st]; host=[HOST.get(s,'tariff') for s in st]; hand=[[] for _ in N]
+    due=lambda i: owe[i] is not None and owe[i][1]<q     # срок — этот ход
+    cheats=lambda i: honor[i]=='never' or honor[i]=='last' and q==Q-1
+    def breach(i):                                      # что бот отдаст, лишь бы не нарушить: иск, «Взыскание», клеймо
+        if honor[i]!='gain': return 99
+        return P['k_sly']*(P['debt_fee']+P['debt_gain']/max(1,n-1)+(1.2+P['k_brand']*(Q-1-q)*(2 if 'move' in B[i]['love'] else 1) if q<Q-1 else P['debt_last']))
+    iou_price=lambda i: 0 if honor[i] in ('never','eager') else P['k_price']+P['k_give']/max(1,n-1)   # обещанное действие — и чужая подпись, которую оно подарит сопернику
+    def sue(i):
+        c,_=owe[i]; owe[i]=None; S['иски']+=1; S['обманут '+st[c]]+=1; gain(i,-P['debt_fee'],'иски'); gain(c,P['debt_gain'],'иски')
         if P['brand']: brand.add(i)
+        if q==Q-1: gain(i,-P['debt_last'],'иски'); S['иски в последнем']+=1; return
         k=rng.choice(PENALTY); S['взыскание: '+k]+=1
         if k=='seal':
             if seals[i]: seals[i]-=1
@@ -146,7 +147,7 @@ def game(st,rng,P=P):
                 go='event' in B[i]['does'] and ev_roll(i,0,ev[1],ev[2])>=B[i]['margin']*.7
                 if rng.random()<SLIP.get(st[i],0): go=rng.random()<.5
                 if go: S['ввязались']+=1; ok,_=roll(i,0); gain(i,ev[1] if ok else -ev[2],'события')
-        took=[0]*na; gave=[0]*n
+        took=[0]*na
         if P.get('hand') and q in [h*Q//P['hand'] for h in range(P['hand'])]:
             for i in N: hand[i].append(rng.choice(HAND))
         for i in [(q+h)%n if P['rotate'] else h for h in N]:
@@ -159,7 +160,7 @@ def game(st,rng,P=P):
             ap=P['ap']-ap_cut[i]-cut; ap_cut[i]=0; signs=0; used=set(); last=q==Q-1; b=B[i]; does=b['does']; clean=P['pen']
             for j in N:
                 if j!=i and doors[j]: S['окон']+=1; S['точно']+=safe[j]==min(P['safe_cap'],doors[j]); S['точно умно']+=safe[j]==seen(i,j)
-            played=False
+            played=False; ap0=ap
             while True:
                 if notes and not played and not ap and 'back' in hand[i] and not v_('sign'):   # «Задним числом»: одна подпись даром — когда ею дело закроется
                     one=[(val(c)+pb(i,c)+(own and len(sec[i])>P['slack'])*3,pl,c) for pl,own in [(sec[i],1)]+[(z,0) for z in zone] for c in pl if c[1]-c[2]==1]
@@ -191,13 +192,14 @@ def game(st,rng,P=P):
                             if not legal(c,j): continue
                             fee=1 if j>=n or c[1]>=3 or con[i]>=3 else 0
                             up=max(1,val(c)-P['move_cut'])+pb(i,c)+(.5 if pl is sec[i] else 0)+(mar if last else look)('move_step',con[i])-pv
-                            if notes and j<n:           # хозяин решает о цене сам; с клеймом — печать всегда
+                            if notes and j<n:           # хозяин решает о плате сам: есть открытые дела — возьмёт подпись, нет — печать; с клеймом — только печать
                                 fee=1 if host[j]=='shark' or i in brand and host[j]!='soft' else 0 if host[j]=='soft' else fee
-                            if not notes or not fee or j>=n:
+                            if not notes or j>=n:
                                 if fee and not seals[i]: continue
                                 opts.append((up-fee*.9,'move',j,(pl,c,fee))); continue
+                            if not last and i not in brand and owe[i] is None and sec[j]: opts.append((up+val(c)-P['iou_cut']-max(1,val(c)-P['move_cut'])-iou_price(i),'move',j,(pl,c,2)))
+                            if not fee: opts.append((up,'move',j,(pl,c,0))); continue
                             if seals[i]: opts.append((up-.9,'move',j,(pl,c,1)))
-                            if q<Q-2 and (fake[j]>=2 or doors[j]) and can_hush(i,j): opts.append((up-hush_cost(i,j),'move',j,(pl,c,2)))   # хозяину есть что прятать: возьмёт расписку
                             if 'trip' in hand[i] and not played: opts.append((up-.6,'move',j,(pl,c,3)))
                 if P['fakes'] and 'fake' in does and not (last and P['stop']) and 'fake' not in used:
                     now=fake_loss(i,fake[i],safe[i]); up=(mar if last else look)('step',fake[i]+safe[i])-pv
@@ -206,12 +208,8 @@ def game(st,rng,P=P):
                 if P['counter'] and 'audit' in does and 'audit' not in used and not (last and P['stop']):
                     for j in N:
                         if j==i: continue
-                        no=0                            # нарушить расписку: во что это встанет
-                        if hush[i][j]>=q and honor[i]!='never':
-                            if honor[i]=='gain': no=breach(i)
-                            elif honor[i]!='last' or q<Q-2: continue
-                        if fake[j]>=2: opts.append((audit_ev(i,j)-no,'audit',j,None))
-                        if doors[j]: opts.append((crack_ev(i,j)-no,'crack',j,None))
+                        if fake[j]>=2: opts.append((audit_ev(i,j),'audit',j,None))
+                        if doors[j]: opts.append((crack_ev(i,j),'crack',j,None))
                 if P['counter'] and 'send' in does and 'send' not in used:
                     for j in {(i+1)%n,(i-1)%n}-{i}:
                         if pen[j]>=2 and (j==top or n==2) and len(sec[j])<=P['slack']:
@@ -223,8 +221,11 @@ def game(st,rng,P=P):
                         if j!=i and (j==top or n==2):
                             for c in sec[j]:
                                 if pen[j]>=2 and len(sec[j])<=2 or c[2]: opts.append(((1.8 if pen[j]>=2 else 1.2)/(1 if n==2 else 1.5),'check',j,c))
+                if notes and due(i) and not cheats(i):  # долг: подпись на любом открытом деле кредитора, баллы — ему
+                    k=owe[i][0]
+                    for c in sec[k]: opts.append((breach(i)-(.5+(c[1]-c[2]==1)*.5*val(c))/max(1,n-1),'pay',sec[k],c))
                 if b['love']: opts=[(o[0]+b['love'].get('fake' if o[1]=='hide' else o[1],0),)+o[1:] for o in opts]
-                opts=[o for o in opts if o[0]>0 and (ap>0 or o[1] in ('fake','check')) and (o[1] in ('sign','check') or len(used)<P['special'])]
+                opts=[o for o in opts if o[0]>0 and (ap>0 or o[1] in ('fake','check')) and (o[1] in ('sign','check','pay') or len(used)<P['special'])]
                 if not opts: break
                 o=rng.choice(opts) if rng.random()<SLIP.get(st[i],0) else max(opts,key=lambda o:(o[0],rng.random()))
                 _,a,pl,c=o
@@ -234,12 +235,15 @@ def game(st,rng,P=P):
                     else: c[2]=max(0,c[2]-1)
                     continue
                 ap-=P['safe_ap'] if a=='hide' else P['raid_ap'] if a=='raid' else a!='fake'; S['действия']+=1
+                if a=='pay':
+                    k=owe[i][0]; owe[i]=None; S['расписок исполнено']+=1; c[2]+=1
+                    if c[2]>=c[1]: pl.remove(c); close(k,c,val(c)+(jub if c[1]>=3 else 0),'бумагой')
+                    continue
                 if a=='sign':
                     c[2]+=1; signs+=1
                     if c[2]>=c[1]: pl.remove(c); close(i,c,val(c)+(jub if c[1]>=3 else 0),'бумагой')
                     continue
                 used.add(a)
-                if a in ('audit','crack') and hush[i][pl]>=q: sue(i,pl)
                 if a=='audit':
                     S['кляузы']+=1; ok=caught(pl,rng.randint(1,6)); S['броски']+=1; gain(i,P['hunter'] if ok else -P['hunter_fee'],'кляузы'); continue
                 if a=='crack':
@@ -277,20 +281,17 @@ def game(st,rng,P=P):
                     safe[i]+=k; S['в сейф']+=k; S['обманов']+=not k
                 elif a=='send': z,x=c; z.remove(x); sec[pl].append(x); S['переслано соседу']+=1
                 else:                                   # переселение
-                    z,x,fee=c; z.remove(x); took[pl]+=1; con[i]+=1; close(i,x,max(1,val(x)-P['move_cut']),'переселением')
+                    z,x,fee=c; z.remove(x); took[pl]+=1; con[i]+=1; close(i,x,val(x)-P['iou_cut'] if fee==2 else max(1,val(x)-P['move_cut']),'переселением')
                     if pl<n:
                         x[2]=0; res[pl].append(x); gain(pl,P['host_gain'],'хозяину')
-                        if fee==2: give(i,pl,'за переселение')
+                        if fee==2: owe[i]=(pl,q); S['расписки']+=1; S['взял расписку '+st[pl]]+=1; S['дал расписку '+st[i]]+=1
                         elif fee==3: hand[i].remove('trip'); played=True; S['карта: trip']+=1
                         elif fee: seals[i]-=1; seals[pl]=min(P['seal_cap'],seals[pl]+1); S['печать хозяину']+=1
                     else: seals[i]-=1
-            if notes and seals[i]>=P['price'] and q<Q-1 and host[i]!='loner' and (fake[i]>=2 or doors[i]):   # купить молчание: одна просьба за ход, у того, кому жаловаться выгоднее
-                fear=[(max(audit_ev(j,i) if fake[i]>=2 else 0,crack_ev(j,i) if doors[i] else 0),j) for j in N if j!=i and can_hush(j,i)]
-                t=tot('step',fake[i]+safe[i]); loss=max(.4*(t-tot('step',fake[i])+P['safe_fee']*safe[i]) if doors[i] else 0,.4*(t-tot('step',fake[i]+safe[i]-max(1,fake[i]//2))+P['found_fee']) if fake[i]>=2 else 0)
-                fear=[f for f in fear if f[0]>0]
-                if fear and P['k_ask']*loss>.9*P['price']:
-                    _,j=max(fear); S['просьб о расписке']+=1
-                    if host[j]!='loner' and hush_cost(j,i)<=.9*P['price']: seals[i]-=P['price']; seals[j]=min(P['seal_cap'],seals[j]+P['price']); give(j,i,'за печать')
+            if notes and due(i):
+                if not sec[owe[i][0]]: owe[i]=None; S['подписывать нечего']+=1
+                elif not ap0: owe[i]=(owe[i][0],q)      # без единого действия срок переносится
+                else: sue(i)
             if clean and len(sec[i])<=P['slack']: gain(i,mar('pen_step',pen[i]),'вымпелы'); pen[i]+=1; S['вымпелы']+=1
             else: pen[i]=0
         lead.append(max(N,key=lambda j: shown(j,j)))
@@ -318,24 +319,39 @@ def run(st,N=500,P=P,label='',full=False,quiet=False,seed=7):
         print('   откуда баллы:',', '.join(f"{k} {sum(v for (a,b),v in src.items() if b==k)/S['сумма']:.0%}" for k in dict.fromkeys(b for a,b in src)),f'| длина ≈ {sec/60:.0f} мин')
     return r,S,seat
 
-def quiet_run(st,N): return run(st,N=N,quiet=True)      # отдельной функцией: столы считаются параллельно
+def quiet_run(st,N,D=None): return run(st,N=N,P=dict(P,**D) if D else P,quiet=True)      # отдельной функцией: столы считаются параллельно
 
 # Эталон первого этапа: расписок ещё нет, события — колодой. Числа правил и доли побед — одним файлом.
-def etalon(N=6000):
+def etalon(N=6000,D=None):                              # D — числа этапа 2: тогда файл другой, etalon-dogovor.json
     F=['paper','risk','trade','faker']; M='mixed'
     tables=[F,F+[M],F+[M,M],F+[M,'careful'],F[:3],['paper','risk','faker'],['paper','trade','faker'],['risk','trade','faker'],['paper','risk'],['paper','trade'],['paper','faker'],['risk','trade'],['risk','faker'],['trade','faker'],
             [M,'novice'],[M,'novice','novice','novice'],['paper',M,M,M],['trade',M,M,M]]+[[M]*n for n in range(2,7)]
     out=[]
-    with multiprocessing.Pool() as pool: done=pool.starmap(quiet_run,[(st,N) for st in tables])
+    with multiprocessing.Pool() as pool: done=pool.starmap(quiet_run,[(st,N,D) for st in tables])
     for st,(wins,pts,S,_) in zip(tables,done):
         out.append(dict(bots=st,wins={k:round(v,3) for k,v in wins.items()},points={k:round(v,1) for k,v in pts.items()},
-                        perGame={RU:round(S[RU]/N,2) for RU in ('выслано','бумагой','выезды','собранием','переселением','приписки','поймано приписок','собрания','самовывозы','самовывозы удачные','самовывозом','двери','в сейф','вскрыто сейфов','кляузы','жалобы на сейф','вымпелы','суды','переслано соседу','ввязались')}))
+                        perGame={RU:round(S[RU]/N,2) for RU in ('выслано','бумагой','выезды','собранием','переселением','приписки','поймано приписок','собрания','самовывозы','самовывозы удачные','самовывозом','двери','в сейф','вскрыто сейфов','кляузы','жалобы на сейф','вымпелы','суды','переслано соседу','ввязались')+(('расписки','расписок исполнено','подписывать нечего','иски') if D else ())}))
         print(out[-1]['bots'],out[-1]['wins'],flush=True)
-    data=dict(games=N,rules=P,events=dict(collections.Counter(map(str,EVENTS))),consequences=dict(collections.Counter(CONS)),court=COURT,tables=out)
-    path=os.path.join(os.path.dirname(os.path.abspath(__file__)),'etalon.json')
+    data=dict(games=N,rules=dict(P,**(D or {})),events=dict(collections.Counter(map(str,EVENTS))),consequences=dict(collections.Counter(CONS)),court=COURT,**(dict(penalty=PENALTY) if D else {}),tables=out)
+    path=os.path.join(os.path.dirname(os.path.abspath(__file__)),'etalon-dogovor.json' if D else 'etalon.json')
     with open(path,'w',encoding='utf-8',newline='\n') as f: json.dump(data,f,ensure_ascii=False,indent=1); f.write('\n')
 
-if __name__=='__main__' and '--etalon' in sys.argv: etalon()
+# Этап 2: те же столы под новыми правилами и простые тактики — слово держать или нет — против одних смешанных.
+def deal_run(st,N,D,seed): return run(st,N=N,P=dict(P,**D) if D else P,quiet=True,seed=seed)
+def minutes(S,n,N): return (S['ходы']*15+S['действия']*9+S['броски']*6+S['переселением']*15+S['расписки']*6+S['иски']*10+sum(S['карта: '+k] for k in HAND)*8)/N/60+P['quarters'][n]/2
+def dogovor(N,part):
+    F=['paper','risk','trade','faker']; M='mixed'; seeds=(7,11); G=dict(DEALS,hand=2)
+    def table(jobs):                                    # (подпись, стол, числа): доли — по двум зёрнам
+        with multiprocessing.Pool(2) as pool: done=pool.starmap(deal_run,[(st,N,D,seed) for _,st,D in jobs for seed in seeds],chunksize=1)
+        for (name,st,D),a,b in zip(jobs,done[::2],done[1::2]):
+            S=a[2]; print(f"{name}: "+', '.join(f"{RUS[k]} {a[0][k]*100:.0f}/{b[0][k]*100:.0f}" for k in dict.fromkeys(st))+f" | {minutes(S,len(st),N):.1f} мин; "+', '.join(f"{k} {S[k]/N:.2f}" for k in ('переселением','расписки','расписок исполнено','подписывать нечего','иски','карта: back','карта: trip','карта: check') if S[k]),flush=True)
+    tables=[F,F+[M],F+[M,M],F[:3],['paper','risk','faker'],['paper','trade','faker'],['risk','trade','faker'],['paper','trade'],['risk','trade'],['trade','faker'],[M,'novice']]+[[M]*n for n in range(2,7)]
+    if part=='tables': table([(w,st,D) for st in tables for w,D in (('было ',{}),('стало',DEALS))])
+    if part=='tactics': table([(f'{n}, честная {100/n:.0f}',[x]+[M]*(n-1),DEALS) for x in ('honest','cheat','late','debtor','shark','soft','loner','trade','cheat_trade','debtor_trade') for n in range(2,7)])
+    if part=='hand': table([('карты',st,G) for st in tables if len(st)!=5])
+
+if __name__=='__main__' and '--dogovor' in sys.argv: dogovor(int(sys.argv[3]) if len(sys.argv)>3 else 3000,sys.argv[2] if len(sys.argv)>2 else 'tables')
+elif __name__=='__main__' and '--etalon' in sys.argv: etalon(D=DEALS if 'dogovor' in sys.argv else None)
 elif __name__=='__main__':
     t0=time.time(); M='mixed'; F=['paper','risk','trade','faker']; mix=lambda **k:dict(P,**k)
     print('== Четыре пути за одним столом'); run(F,N=2000,full=True)
