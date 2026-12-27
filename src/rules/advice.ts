@@ -75,17 +75,20 @@ function isIdle(g: Game, seat: number, move: Move): boolean {
 }
 
 // Подписи до конца хода по советам и то, что после них: случай и соседи сюда не входят.
-// С иного хода дальше не загадываем — останется он один.
-export function restOfTurn(g: Game, first: Move): { moves: Move[]; pennant: boolean } {
+// С иного хода дальше не загадываем — останется он один. Личный план выполнен — тоже стоп: следующий
+// ещё не вытянут, и совет не должен от него зависеть.
+export function restOfTurn(g: Game, first: Move): { moves: Move[]; pennant: boolean; unknown: boolean } {
   const moves = [first];
-  let now = g, move = first;
+  let now = g, move = first, unknown = false;
   while (move.kind === 'sign') {
+    const seen = now.log.length;
     now = act(now, move);
-    if (now.ask?.kind !== 'turn') break;
+    unknown = now.log.slice(seen).some(({ kind }) => kind === 'planDone');
+    if (unknown || now.ask?.kind !== 'turn') break;
     move = turnAdvice(now, now.ask.seat, NOTHING).move;
     moves.push(move);
   }
-  return { moves, pennant: move.kind === 'end' && now.turn!.clean && district(now, now.turn!.seat).open.length <= now.rules.numbers.openCasesForPennant };
+  return { moves, unknown, pennant: move.kind === 'end' && now.turn!.clean && district(now, now.turn!.seat).open.length <= now.rules.numbers.openCasesForPennant };
 }
 const NOTHING: ReadonlySet<string> = new Set();
 

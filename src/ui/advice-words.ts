@@ -129,7 +129,8 @@ function whySign(g: Game, { move, parts }: Choice): string {
   const { id, thickness, signs } = caseOf(g, (move as Turn<'sign'>).case), c = caseOf(g, id);
   const { zone } = findCase(g, seatOf(g), id)!, can = signsLeft(g);
   const rest = thickness - signs, plan = planGain(g, [c]), gain = caseValue(g, c) + jubileeValue(g, c) + plan;
-  const toPennant = biggest(parts) === 'pennant';
+  // Вымпел обещаем, только если до конца хода советчик и сам не позовёт к броску или бумаге.
+  const toPennant = biggest(parts) === 'pennant' && restOfTurn(g, move).pennant;
   if (rest === 1) {
     return `Это последняя подпись: зверь уедет, вам ${points(gain)}${plan ? `, из них ${signed(plan)} — ${planWords(g)}` : ''}.`
       + (toPennant && !plan ? ` А за ход из одних подписей дают ${pennantWords(g)}.` : '');
@@ -288,6 +289,7 @@ function insteadWords(g: Game, best: Choice, { move, parts, worth }: Choice): st
   const because = (): string => {
     // Причина должна остаться верной и через подпись, когда до этого дойдёт черёд.
     if (rest?.moves.some(({ kind }) => kind === move.kind)) return 'сначала важнее подпись, а это — следом.';
+    if (rest?.unknown && move.kind !== 'sign') return 'сначала важнее подпись, а там будет видно.'; // новый личный план ещё не вытянут
     if (rest?.pennant && loses > 0 && loses >= best.worth - worth) return 'тогда не будет вымпела — награды за ход из одних подписей.';
     switch (move.kind) {
       case 'sign': return left > 0 ? `ещё успеете, после совета останется действий — ${left}.` : 'на одно действие это даст меньше.';

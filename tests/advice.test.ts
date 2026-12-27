@@ -259,6 +259,38 @@ test('«почему не…» не спорит со следующим сов�
   assert.ok(checked > 150 && pennants > 20, `${checked}, ${pennants}`);
 });
 
+test('вымпел обещан — до конца хода советчик не зовёт ни к броску, ни к бумаге', () => {
+  let promised = 0;
+  for (let seed = 0; seed < 700; seed += 2) {   // чётные зёрна: ходят только по советам
+    let words: string | null = null;
+    eachAsk(TABLE_SIZES[(seed / 2) % 5]!, seed, (g, advice) => {
+      if (g.ask!.kind !== 'turn') return;
+      const { kind } = advice.move;
+      if (!g.turn!.signed && !g.turn!.specials.length) words = null;
+      if (words) assert.ok(kind === 'sign' || kind === 'end', `зерно ${seed}, квартал ${g.quarter}: «${words}» — а теперь ${kind}`);
+      const { why } = adviceText(g, advice);
+      if (kind === 'sign' && /За ход из одних подписей|за ход из одних подписей/.test(why)) { words = why; promised++; }
+    });
+  }
+  assert.ok(promised > 10, String(promised));
+});
+
+test('слова совета не зависят от того, что ещё не вытянуто: ни жребий, ни новый личный план', () => {
+  let asked = 0;
+  // Партии, где новый план менял слова, пока советчик заглядывал за него.
+  for (const seed of [160, 209, 257, 282, 509, 595, 702, 753, 819, 1048, 1082, 1287]) {
+    eachAsk(TABLE_SIZES[seed % 5]!, seed, (g, advice, tried) => {
+      const said = JSON.stringify(adviceText(g, advice));
+      for (const state of [1, 77_777, 123_456_789]) {
+        const other = { ...g, random: { ...g.random, state } } as Game;
+        assert.equal(JSON.stringify(adviceText(other, advise(other, tried)!)), said, `зерно ${seed}, квартал ${g.quarter}`);
+      }
+      asked++;
+    });
+  }
+  assert.ok(asked > 300, String(asked));
+});
+
 test('личный план: где он назван — там и сказано, что это', () => {
   let named = 0;
   for (let seed = 0; seed < 200; seed++) {
