@@ -7,19 +7,21 @@ import { caseValue, isLawful, district, findCase, jubileeValue, neighbours, work
 import type { Case, Game } from '../rules/types.ts';
 import type { ActIcon } from './map/pictures.ts';
 import type { PlaceId } from './map/story.ts';
-import { ALREADY_HOSTED, moveOffers, moveTerms, NO_SEAL, sendOffers, UNLAWFUL_THERE, type Offer } from './offers.ts';
+import { ALREADY_HOSTED, moveOffers, moveTerms, NO_SEAL, planBonus, sendOffers, UNLAWFUL_THERE, type Offer } from './offers.ts';
 import { stakes, toMove } from './outcome.ts';
 import { isAutomat, percent, signed } from './words.ts';
 
 export interface Chosen { place: PlaceId | null; case: number | null }
 
-// why — почему нельзя: место отмечено, касание называет причину.
-export interface Aim { id: string; icon: ActIcon; words: string; why: string | null; run(): void }
+// why — почему нельзя: место отмечено, касание называет причину. at — чей это жетон;
+// note — что ответит сосед.
+export interface Aim { id: string; at: PlaceId; icon: ActIcon; words: string; why: string | null; note?: string; run(): void }
 
 export interface Aims {
   ready: boolean;                           // мой ход, и дела можно подписывать
   sign: Aim | null;                         // второе касание выбранного зверя
-  seats: ReadonlyMap<number, Aim>;          // соседи: поселить или переслать
+  seats: ReadonlyMap<number, Aim>;          // соседи: поселить или переслать — жетоном, не участком
+  pointed: number | null;                   // на чей участок навели: его жетон крупнее
   station: Aim | null;                      // «Вокзал», первая зона: выехать
   chips: readonly Aim[];                    // жетоны ходов у выбранного места
   gather: { fit: readonly number[]; picked: readonly number[] } | null; // собрание: звери по выбору
@@ -40,6 +42,7 @@ export const STATION = 0;                   // рельсы на карте — 
 const SHORT: Readonly<Record<string, string>> = {
   [VETOED]: 'вето', [NO_SEAL]: 'нет печати', [UNLAWFUL_THERE]: '«лишний»', [ALREADY_HOSTED]: 'уже принял',
   'в этом квартале ни выездов, ни сборов': 'тихий час', 'сосед уже отказал в этом ходу': 'отказал',
+  '«Смежник» принимает только за печать': 'нет печати', '«Смежник» принимает только законных': '«лишний»',
 };
 const short = (why: string): string => SHORT[why] ?? 'нельзя';
 
@@ -49,40 +52,41 @@ function open(g: Game, kind: 'force' | 'move' | 'send'): boolean {
   return why === null || turn.actions > 0 && turn.specials.length < g.rules.options.specialsPerTurn;
 }
 
-export const fitForMeeting = (g: Game, place: PlaceId): Case[] =>
+const fitForMeeting = (g: Game, place: PlaceId): Case[] =>
   workplaces(g, ME)['zone' in place ? place.zone + 1 : 0]!.filter((c) => c.thickness <= g.rules.numbers.meetingMaxThickness);
 
 export function aims(party: Party, { place, case: id }: Chosen, picked: readonly number[] | null, does: AimDoes): Aims {
   const g = party.game, mine = isMyTurn(g);
-  const none: Aims = { ready: mine && legalMoves(g).some((m) => m.kind === 'sign'), sign: null, seats: new Map(), station: null, chips: [], gather: null };
+  const none: Aims = { ready: mine && legalMoves(g).some((m) => m.kind === 'sign'), sign: null, seats: new Map(), pointed: null, station: null, chips: [], gather: null };
   if (!mine || !place) return none;
   if (picked) return { ...none, gather: { fit: fitForMeeting(g, place).map((c) => c.id), picked } };
   const spot = id === null ? null : findCase(g, ME, id);
-  if (spot) return { ...none, ...forCase(party, spot.case, spot.zone !== null, does) };
+  if (spot) return { ...none, ...forCase(party, spot.case, place, spot.zone !== null, does) };
   return id === null ? { ...none, chips: forPlace(g, place, does) } : none;
 }
 
-function forCase(party: Party, c: Case, inZone: boolean, does: AimDoes): Partial<Aims> {
+function forCase(party: Party, c: Case, here: PlaceId, inZone: boolean, does: AimDoes): Partial<Aims> {
   const g = party.game, seats = new Map<number, Aim>();
-  const last = c.signs + 1 >= c.thickness, worth = caseValue(g, c) + jubileeValue(g, c);
+  const last = c.signs + 1 >= c.thickness, plan = planBonus(g, c);
+  const worth = caseValue(g, c) + jubileeValue(g, c) + plan;
   const moves = open(g, 'move') ? moveOffers(party, c) : [], sends = inZone && open(g, 'send') ? sendOffers(g, c) : [];
   for (const to of neighbours(g, ME)) {
     // Где законен — поселить, где «лишний» — переслать: одно касание, одна возможность.
     const kind = !isLawful(district(g, to), c) && inZone ? 'send' : 'move';
     const offer = (kind === 'move' ? moves : sends).find((one) => one.to === to);
     if (!offer) continue;
-    const gain = signed(moveTerms(g, ME, c).now);
+    const gain = signed(moveTerms(g, ME, c).now + plan);
     seats.set(to, {
-      id: `go-${kind}-${to}`, icon: kind, why: offer.why, run: () => does.deal(kind, c.id, offer),
+      id: `go-${kind}-${to}`, at: { seat: to }, icon: kind, why: offer.why, note: offer.lines.join('. '), run: () => does.deal(kind, c.id, offer),
       words: offer.why ? short(offer.why) : kind === 'send' ? 'переслать' : offer.fee ? `за печать ${gain}` : `поселить ${gain}`,
     });
   }
   const noForce = whyNot(g, { kind: 'force', case: c.id });
   return {
-    sign: { id: `go-sign-${c.id}`, icon: 'sign', words: last ? `подпись ${signed(worth)}` : 'подпись', why: whyNot(g, { kind: 'sign', case: c.id }), run: () => does.sign(c.id) },
+    sign: { id: `go-sign-${c.id}`, at: here, icon: 'sign', words: last ? `подпись ${signed(worth)}` : 'подпись', why: whyNot(g, { kind: 'sign', case: c.id }), run: () => does.sign(c.id) },
     seats,
     station: open(g, 'force') ? {
-      id: 'go-force', icon: 'force', why: noForce, run: () => does.force(c.id),
+      id: 'go-force', at: { zone: STATION }, icon: 'force', why: noForce, run: () => does.force(c.id),
       words: noForce ? short(noForce) : `выезд ${percent(stakes(g, { for: 'force', case: c.id }).plain)}`,
     } : null,
   };
@@ -92,7 +96,7 @@ function forCase(party: Party, c: Case, inZone: boolean, does: AimDoes): Partial
 function forPlace(g: Game, at: PlaceId, does: AimDoes): Aim[] {
   const turn = g.turn!, out: Aim[] = [];
   const add = (id: string, icon: ActIcon, words: string, why: string | null, run: () => void) => {
-    if (why === null) out.push({ id, icon, words, why, run });
+    if (why === null) out.push({ id, at, icon, words, why, run });
   };
   if ('seat' in at && at.seat !== ME) {
     if (!isAutomat(at.seat, g.players)) add('go-complaint', 'complaint', 'кляуза', whyNotSpecial(g, turn, 'complaint'), () => does.complaint(at.seat));

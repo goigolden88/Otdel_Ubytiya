@@ -31,8 +31,8 @@ export const HINT_TEXTS: Readonly<Record<Exclude<HintId, 'door'>, string>> = {
   zone: 'Зона общая: подписать может любой, баллы — за последнюю подпись.',
   pennant: `Вымпел: ход без особых действий, открытых дел не больше ${NUMBERS.openCasesForPennant}.`,
   special: `Выбрали зверя — места светятся: особое действие, ${specialsWords(OPTIONS)}.`,
-  raid: `Самовывоз берёт все дела участка и зоны. Провал: ${points(-NUMBERS.raidFee)} и хуже.`,
-  folders: '«Приписать»: папка о том, кого не было. Даёт баллы, но проверяют.',
+  raid: `Коснитесь этой зоны: самовывоз — все её дела и ваши. Риск: ${points(-NUMBERS.raidFee)}.`,
+  folders: 'Коснитесь своей земли: «Приписать» — баллы за бумагу. Но проверяют.',
   seal: 'Кубик брошен, а печать ещё меняет исход. Платить не обязательно.',
   consent: `Согласитесь — вам ${points(NUMBERS.hostGain)}, откажете — ничего не потеряете.`,
 };
@@ -64,7 +64,7 @@ export function dueHint(g: Game, wants: (id: HintId) => boolean): Due | null {
     },
     door: () => {
       const seat = g.districts.findIndex((_, i) => i !== ME && i < g.players && safeView(g, ME, i).doors > 0);
-      return seat < 0 ? null : { id: 'door', target: `place-d${seat}`, text: doorText(chief(seat, g.players)) };
+      return seat < 0 || g.quarter >= g.rules.quarters ? null : { id: 'door', target: `place-d${seat}`, text: doorText(chief(seat, g.players)) };
     },
     pennant: () => (g.turn!.clean && district(g, ME).open.length <= g.rules.numbers.openCasesForPennant ? due('pennant', 'endTurn') : null),
     special: () => {

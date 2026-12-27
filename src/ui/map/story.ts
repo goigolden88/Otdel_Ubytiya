@@ -10,7 +10,7 @@ export type PlaceId = { readonly seat: number } | { readonly zone: number };
 // actor — чей ход; null — начало квартала.
 export type Step = { actor: number | null } & (
   | { kind: 'quarter' }
-  | { kind: 'arrive'; case: Case; at: PlaceId; settled: boolean }
+  | { kind: 'arrive'; seat: number; case: Case; at: PlaceId; settled: boolean }
   | { kind: 'sign'; case: Case; at: PlaceId }
   | { kind: 'leave'; case: Case; at: PlaceId }              // убыл: чемодан и рельсы
   | { kind: 'settle' | 'send'; case: Case; at: PlaceId; to: number }
@@ -25,22 +25,29 @@ export function story(was: Game, now: Game): Step[] {
   const spots = new Map<number, Spot>(), out: Step[] = [];
   was.zones.forEach((list, zone) => { for (const c of list) spots.set(c.id, { case: c, at: { zone } }); });
   was.districts.forEach(({ open, residents }, seat) => { for (const c of [...open, ...residents]) spots.set(c.id, { case: c, at: { seat } }); });
-  let actor = was.turn?.seat ?? null;
+  let actor = was.turn?.seat ?? null, opened = false; // начало квартала: дела приносит карта, а не чей-то ход
 
   for (const e of now.log.slice(was.log.length)) {
     switch (e.kind) {
       case 'quarter':
         actor = null;
+        opened = true;
         out.push({ actor, kind: 'quarter' });
         break;
       case 'turn':
         actor = e.seat;
+        opened = false;
+        // Дела хода открываются раньше записи о самом ходе.
+        for (let i = out.length - 1, left = now.rules.numbers.casesPerTurn; left && i >= 0; i--, left--) {
+          const step = out[i]!;
+          if (step.kind !== 'arrive' || step.seat !== e.seat) break;
+          step.actor = e.seat;
+        }
         break;
       case 'drawn': {
-        // Дела хода открываются раньше записи о самом ходе; в начале квартала — по карте.
         const at: PlaceId = e.zone === null ? { seat: e.seat } : { zone: e.zone };
         spots.set(e.case.id, { case: e.case, at });
-        out.push({ actor: e.seat, kind: 'arrive', case: e.case, at, settled: e.settled });
+        out.push({ actor: opened ? null : e.seat, seat: e.seat, kind: 'arrive', case: e.case, at, settled: e.settled });
         break;
       }
       case 'signed': {

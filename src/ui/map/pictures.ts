@@ -2,10 +2,10 @@
 // папках, постройки зон. Каждый стоит на своей точке: (0, 0) — середина низа.
 
 import type { CalmEvent } from '../../data/events.ts';
-import type { Habit } from '../../data/habits.ts';
+import { HABITS, type Habit } from '../../data/habits.ts';
 import type { Case } from '../../rules/types.ts';
 import { beast, beastOf } from '../beasts.ts';
-import { at, box, group, n, oval, strokes, svg, type Stroke } from './svg.ts';
+import { at, box, group, n, oval, strokes, svg, text, type Stroke } from './svg.ts';
 
 // ── Знаки участков: цвет и фигура ──
 
@@ -273,3 +273,35 @@ export const seatPicture = (seat: number, automat: boolean): SVGSVGElement =>
   svg('svg', { viewBox: '-10 -10 20 20', class: `place-picture ${seatClass(seat, automat)}`, 'aria-hidden': 'true' }, svg('path', { class: 'own-fill', d: oval(0, 0, 9) }), at(0, 0, 1.25, emblem(seat, automat)));
 export const zonePicture = (name: string): SVGSVGElement =>
   svg('svg', { viewBox: '-28 -46 58 52', class: 'place-picture', 'aria-hidden': 'true' }, zoneArt(name));
+
+// ── Бумаги и ярлыки с надписями ──
+
+export const LABEL = 14.1;                          // единиц карты: на самом узком телефоне — 12 точек
+
+export const round = (x: number, y: number, w: number, h: number, r: number): string =>
+  `M${x + r} ${y}h${w - 2 * r}q${r} 0 ${r} ${r}v${h - 2 * r}q0 ${r} ${-r} ${r}h${2 * r - w}q${-r} 0 ${-r} ${-r}v${2 * r - h}q0 ${-r} ${r} ${-r}Z`;
+
+// Вето суда — оттиск на крыше отдела; какое именно — в листе.
+export const vetoStamp = (x: number, y: number, scale: number): SVGGElement => {
+  const node = at(x, y, scale, svg('g', { transform: 'rotate(-12)' },
+    ...strokes([['paper', box(-20, -9, 40, 18)], ['l alert', box(-17.6, -6.8, 35.2, 13.6)]]), text('label alarm', 0, 4.8, LABEL, 'вето', 'middle')));
+  node.setAttribute('class', 'veto');
+  return node;
+};
+
+// Папка вместо тех, кто не поместился.
+export const moreTag = (x: number, y: number, more: number, k = 1): SVGGElement => at(x, y, k, ...strokes([['q shade', 'M-15 21V-13H20V21Z'], ['manila', 'M-18 18V-15H-7L-4 -19H18V18Z']]),
+  text('label soft', 0, -3, LABEL, 'ещё', 'middle'), text('label strong', 0, 13, 16, String(more), 'middle'));
+
+// Пешка на втором круге: к своей клетке прибавляет весь первый.
+export const lapTag = (from: number): SVGGElement => group('lap-tag', svg('path', { class: 'lap', d: round(-15, -8.5, 30, 17, 5) }), text('label strong', 0, 5, LABEL, `${from}+`, 'middle'));
+
+// Личный план: привычка и сколько ещё надо.
+export function planCard(habit: Habit, done: number, all: number): SVGGElement {
+  const node = group('plan-card', ...strokes([['q shade', box(2, 2, 35, 50)], ['paper', 'M0 0H35L36.4 48H1Z']]),
+    text('label soft', 18, 13, LABEL, 'план', 'middle'), at(18, 25, 0.82, habitArt(habit)),
+    ...Array.from({ length: all }, (_, i) => svg('path', { class: i < done ? 'red' : 'slot', d: oval(12.6 + i * 11, 41, 3.6) })),
+    ...strokes([['red', oval(18, -0.6, 2.6)]]));
+  node.append(svg('title', {}, `Личный план: ${HABITS[habit].full}, убыли ${done} из ${all}`));
+  return node;
+}

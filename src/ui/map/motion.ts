@@ -29,6 +29,7 @@ export interface Stage {
   yards: readonly string[];
   road(a: number, b: number): readonly Point[] | null;
   rails: readonly Point[];
+  says(actor: number | null): void;         // чей ход пошёл сейчас
   gate: Point;                              // откуда приезжают, когда колоды на карте нет
 }
 
@@ -272,6 +273,7 @@ export function play(stage: Stage, done: () => void): Motion {
 
   // ── Чей ход: сияет участок, у таблички — имя ──
 
+  for (const { actor, from } of turns.slice(1)) items.push({ from, to: from + 1, frame() {}, end: () => stage.says(actor) });
   for (const { actor, from, to } of turns) {
     if (actor === null || actor === ME || !stage.yards[actor]) continue; // свой ход человек и так знает
     const plate = near(`plate-${actor}`), name = chief(actor, stage.players), half = Math.max(36, name.length * 4.6 + 6);
@@ -344,6 +346,7 @@ export function play(stage: Stage, done: () => void): Motion {
     if (t >= total) finish();
     else asked = window.requestAnimationFrame(tick);
   }
+  if (turns[0]) stage.says(turns[0].actor);  // первый — сразу, не дожидаясь кадра
   asked = window.requestAnimationFrame(tick);
   // Вкладка в фоне кадров не даёт — партия из-за этого не стоит.
   window.setTimeout(finish, total / speed + 1500);

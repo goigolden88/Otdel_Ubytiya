@@ -17,6 +17,7 @@ import { casesAt, placeName, samePlace } from './map/board.ts';
 import { actPicture, habitPicture, seatPicture, zonePicture, type ActIcon } from './map/pictures.ts';
 import type { PlaceId } from './map/story.ts';
 import { arrivals, blockRows, protocol, recent } from './protocol.ts';
+import { planBonus } from './offers.ts';
 import type { Papers } from './papers.ts';
 import type { Traces } from './quarter.ts';
 import { caseText, chief, count, isAutomat, place, side, signed, until } from './words.ts';
@@ -34,6 +35,8 @@ export interface Look {
   gone: ReadonlyMap<number, { was: Case; left: Gone; place: PlaceId }>;
   asked: Asked | null;
   planned: number;                          // последний ход выполнил личный план: сколько дал
+  gather: { fit: readonly number[]; picked: readonly number[] } | null; // собрание: вкладки выбирают, кого звать
+  pointed: string | null;                   // что предложит сосед, на которого навели
   refused: string | null;                   // почему туда нельзя: места только что коснулись
   pick(place: PlaceId | null, caseId: number | null): void;
 }
@@ -44,7 +47,14 @@ export function panel(g: Game, look: Look): HTMLElement[] {
   if (look.asked) return [tabs(g, at, look), el('div', 'panel-body', ...question(look.asked))];
   const note = el('p', 'refused', look.refused ?? '');
   note.setAttribute('role', 'alert');
-  return [tabs(g, at, look), el('div', 'panel-body', ...(look.refused ? [note] : []), ...body(g, at, look))];
+  return [tabs(g, at, look), el('div', 'panel-body', ...(look.refused ? [note] : []), ...(look.pointed ? [pointing(look.pointed)] : []), ...body(g, at, look))];
+}
+
+function pointing(words: string): HTMLElement {
+  const node = el('p', 'pointed-words', words);
+  node.id = 'pointed';
+  node.setAttribute('role', 'status');
+  return node;
 }
 
 function question({ title, lines, yes, no }: Asked): HTMLElement[] {
@@ -72,7 +82,7 @@ function latest(g: Game, look: Look): HTMLElement[] {
   const rows = came.map(({ case: c, zone, crowded, settled }) => {
     const name = (z: number) => TABLES[g.players].zones[z]!;
     const home = settled ? 'законен, поселился у вас' : '«лишний» у вас';
-    const to = zone !== null ? `в зону «${name(zone)}»` : crowded !== null ? `«${name(crowded)}» полна; ${home}` : home;
+    const to = zone !== null ? `в зону «${name(zone)}»` : crowded !== null ? `зона «${name(crowded)}» полна; ${home}` : home;
     const here: PlaceId = zone !== null ? { zone } : { seat: ME };
     const node = button(`came-${c.id}`, '', 'came', () => look.pick(here, settled ? null : c.id));
     node.append(beastPicture(c), el('span', '', el('b', '', caseText(c).name), el('span', 'small', to)), el('span', 'habits', ...c.habits.map((h) => habitPicture(h, zone === null && bans.includes(h)))));
@@ -86,16 +96,18 @@ function latest(g: Game, look: Look): HTMLElement[] {
 // ── Место: кто на нём ──
 
 function tabs(g: Game, at: PlaceId, look: Look): HTMLElement {
-  const { chosen, pick, gone } = look;
+  const { chosen, pick, gone, gather } = look;
   const here = button('tabPlace', '', 'tab tab-place', () => pick(at, null));
   here.append('seat' in at ? seatPicture(at.seat, isAutomat(at.seat, g.players)) : zonePicture(placeName(g, at)), el('span', '', placeName(g, at)));
   here.setAttribute('aria-pressed', String(chosen.case === null));
+  here.dataset.place = 'seat' in at ? `place-d${at.seat}` : `place-z${at.zone}`;
   const left = [...gone.values()].filter((one) => samePlace(one.place, at)).map((one) => one.was);
   return el('div', 'tabs', here, ...[...casesAt(g, at), ...left].map((c) => {
     const node = button(`tab-${c.id}`, '', gone.has(c.id) ? 'tab left' : 'tab', () => pick(at, c.id));
     node.append(beastPicture(c));
     node.setAttribute('aria-label', caseText(c).name);
-    node.setAttribute('aria-pressed', String(chosen.case === c.id));
+    node.setAttribute('aria-pressed', String(gather ? gather.picked.includes(c.id) : chosen.case === c.id));
+    node.disabled = gather !== null && !gather.fit.includes(c.id);
     return node;
   }));
 }
@@ -120,12 +132,12 @@ function beastBody(g: Game, at: PlaceId, c: Case, look: Look): HTMLElement[] {
   const { name, text } = caseText(c), mine = !('seat' in at) || at.seat === ME, { plan } = district(g, ME);
   const bans = 'seat' in at ? district(g, at.seat).bans : [];
   const lawful = neighbours(g, ME).filter((seat) => isLawful(district(g, seat), c)).map((seat) => place(seat, g.players));
-  const marks = mine ? look.trace.marks(c) : [];
+  const bonus = mine ? planBonus(g, c) : 0, marks = mine ? look.trace.marks(c) : [];
   return [
     el('div', 'about',
       el('p', 'about-name', el('b', '', name), ' ', el('span', 'small', `${THICKNESS[c.thickness]}, подписей ${c.signs} из ${c.thickness}`), el('b', 'worth', signed(caseValue(g, c) + jubileeValue(g, c)))),
       el('p', 'habit-row', ...c.habits.map((h) => chip(h, bans.includes(h))),
-        ...(mine && plan && c.habits.includes(plan) ? [el('span', 'chip planned', 'в план')] : []), ...marks.map((mark) => el('span', 'chip mark', mark)))),
+        ...(mine && plan && c.habits.includes(plan) ? [el('span', 'chip planned', bonus ? `план ${signed(bonus)}` : 'в план')] : []), ...marks.map((mark) => el('span', 'chip mark', mark)))),
     ...acts(look.acts),
     ...(mine && lawful.length ? [el('p', 'small', `Законен у соседа: ${lawful.join(', ')}`)] : []),
     ...(text ? [el('p', 'card-text', text)] : []),

@@ -57,6 +57,12 @@ export function moveTerms(g: Game, seat: number, c: Case): { now: number; contra
   return { now: moveValue(g, c), contract: contracts + 1, later: stepGain(g.rules.ladders.contracts, contracts) };
 }
 
+// Закроется это дело — выполнится ли мой личный план и что прибавит.
+export function planBonus(g: Game, c: Case): number {
+  const { plan, planDone } = district(g, ME), { planCases, planGain } = g.rules.numbers;
+  return plan && c.habits.includes(plan) && planDone + 1 >= planCases ? planGain : 0;
+}
+
 // ── Переслать по принадлежности ──
 
 export function sendOffers(g: Game, c: Case): Offer[] {

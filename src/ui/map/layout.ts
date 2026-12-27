@@ -25,9 +25,22 @@ export const ZONE = { width: 100, height: 78 } as const;
 
 const PHONE = 360, PHONE_HEIGHT = 470, WIDE = 1000, WIDE_HEIGHT = 745;
 
+// Лежачей карте меньше этого нельзя: подписи станут мельче 12 точек.
+const LYING_WIDTH = 850, LYING_HEIGHT = 640;
+// Стоячая карта выше своей ширины во столько раз: иначе участки и зоны не читаются.
+const TALLER: Readonly<Record<number, number>> = { 4: 1.18, 6: 1.17 };
+
+// Размер карты в точках на отведённом ей месте. Низкому окну она не по росту — тогда уже
+// места или листается, но не мельчает.
+export function mapSize(width: number, room: number, players: number): { width: number; height: number } {
+  if (width >= LYING_WIDTH && width > room * 1.05) return { width, height: Math.max(room, LYING_HEIGHT) };
+  const taller = TALLER[players] ?? 1.06, own = width < 480 ? width : Math.min(width, Math.max(PHONE, Math.floor(room / taller)));
+  return { width: own, height: Math.max(room, Math.round(own * taller)) };
+}
+
 // Во сколько раз единица карты крупнее точки экрана.
 export function mapScale(width: number, height: number): { scale: number; wide: boolean } {
-  const wide = width >= 620 && width > height * 1.05;
+  const wide = width >= LYING_WIDTH && width > height * 1.05;
   return { wide, scale: wide ? Math.min(width / WIDE, height / WIDE_HEIGHT) : Math.min(width / PHONE, Math.max(height, 380) / Math.min(PHONE_HEIGHT, 430)) };
 }
 

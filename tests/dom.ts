@@ -57,6 +57,7 @@ class Fake {
   }
   // Размеров здесь нет: карта встаёт как на телефоне, подписи никто не сжимает.
   querySelectorAll(): Fake[] { return []; }
+  querySelector(): Fake | null { return null; }
   getBoundingClientRect() { return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }; }
 
 

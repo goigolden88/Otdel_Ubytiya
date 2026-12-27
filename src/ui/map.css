@@ -35,7 +35,7 @@
   --m-frame2: #6b5a41;
   --m-card-back: #7a4a52;
 }
-.map { display: block; width: 100%; height: 100%; font-family: inherit; user-select: none; -webkit-user-select: none; }
+.map { display: block; margin: 0 auto; width: 100%; height: 100%; font-family: inherit; user-select: none; -webkit-user-select: none; }
 .map path, .habit-picture path { stroke: var(--m-ink); stroke-width: 1.1; stroke-linejoin: round; stroke-linecap: round; }
 .map .beast path, .beast-picture path { stroke-width: 1.2; }
 .map .beast path:not([stroke]) { stroke: none; }
@@ -169,7 +169,9 @@
 .map .lit-place { fill: var(--m-glow); fill-opacity: 0.8; stroke: var(--m-gold); stroke-width: 3.6; pointer-events: none; }
 .wide .lit-place { stroke-width: 5; }
 .map .fit-token .card-edge { stroke: var(--m-gold); stroke-width: 2.6; stroke-dasharray: 4 3; }
-.pill { pointer-events: none; }
+.live, .aims { pointer-events: none; }        /* нажимаются только места, звери и жетоны */
+.live .hit, .aims .hit { pointer-events: all; }
+.pill.pointed .pill-outline { stroke: var(--m-ink); stroke-width: 2.6; }
 .pill-fill { fill: var(--m-gold); }
 .pill.no .pill-fill { fill: var(--m-stone); }
 .pill.no .label { fill: #5a4f43; }
@@ -186,6 +188,12 @@
 .sign-words.calm .label { fill: #35573f; }
 .map .hit.hinted { stroke: var(--m-red); stroke-width: 3; }
 .map .ban.fresh .ring { fill: #ffe3b0; stroke-width: 4 !important; }
+
+/* «Что на карте» в «Правилах»: предметы поодиночке. */
+.map-items { display: grid; gap: 0.5rem; margin: 0; padding: 0; list-style: none; }
+.map-items li { display: flex; align-items: center; gap: 0.75rem; }
+.map-items .item-picture { flex: none; width: 4rem; height: 4rem; margin: 0; background: var(--m-yard); border: 1px solid var(--line); border-radius: 0.375rem; }
+@media (min-width: 56rem) { .map-items { grid-template-columns: 1fr 1fr; gap: 0.75rem 1.5rem; } }
 
 /* ---------- Экран поля: карта целиком, под ней — лист ---------- */
 .field {
@@ -209,12 +217,14 @@
 .card-words b { overflow-wrap: anywhere; }
 .hud .event-picture { flex: none; width: 2.125rem; height: 2.125rem; }
 .hud .card-rule { display: none; }
-.map-box { grid-area: map; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; background: var(--m-land); border-top: 1px solid var(--m-ink); border-bottom: 1px solid var(--m-ink); }
+.map-box { grid-area: map; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; background: var(--m-land2); border-top: 1px solid var(--m-ink); border-bottom: 1px solid var(--m-ink); }
+.map-box::-webkit-scrollbar { display: none; } /* полоса прокрутки сужала бы карту, а узкой карте полоса не нужна */
 .panel { grid-area: panel; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 .panel-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 0.375rem; padding: 0.375rem 0.625rem 0.5rem; line-height: 1.3; }
 .panel h2 { font-size: 1rem; }
 .asked { display: grid; gap: 0.25rem; }
-.asked .bar-buttons { margin-top: 0.125rem; }
+.asked .bar-buttons { position: sticky; bottom: -0.5rem; padding: 0.25rem 0; background: var(--sheet); }
+.pointed-words { padding: 0.25rem 0.5rem; border: 2px solid var(--m-gold); font-weight: 700; }
 .refused { padding: 0.25rem 0.5rem; border: 2px solid var(--stamp); font-weight: 700; }
 .journal { display: none; }
 .latest { display: grid; gap: 0.375rem; }
@@ -284,6 +294,11 @@
   .act-picture { height: 1.375rem; }
   .habit-picture { width: 1.375rem; height: 1.375rem; }
   .about { line-height: 1.2; }
+}
+/* Телефон боком и низкое окно: карта слева, лист справа. */
+@media (min-width: 36rem) and (max-width: 55.99rem) and (min-aspect-ratio: 11/10) {
+  .field { grid-template: "map hud" auto "map panel" minmax(0, 1fr) "map bar" auto / minmax(22.5rem, 1fr) minmax(17rem, 24rem); }
+  .map-box { border: 0; border-right: 2px solid var(--m-ink); }
 }
 @media (min-width: 56rem) and (min-aspect-ratio: 11/10) {
   .field { grid-template: "map hud" auto "map panel" minmax(15rem, auto) "map journal" minmax(0, 1fr) "map bar" auto / minmax(0, 1fr) clamp(22rem, 25vw, 28rem); }

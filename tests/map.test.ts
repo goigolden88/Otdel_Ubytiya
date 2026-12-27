@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { BotStyle } from '../src/data/bots.ts';
 import type { Players } from '../src/data/tables.ts';
-import { createParty, ME, type Party } from '../src/party.ts';
+import { EVENTS } from '../src/data/events.ts';
+import { createParty, ME, playOn, type Party } from '../src/party.ts';
 import { botMove } from '../src/rules/bots.ts';
 import { act } from '../src/rules/game.ts';
 import { legalMoves, whyNotSpecial } from '../src/rules/moves.ts';
@@ -13,6 +14,7 @@ import type { Game } from '../src/rules/types.ts';
 import { aims, type AimDoes, type Chosen } from '../src/ui/aims.ts';
 import { gameScreen, type FieldDoes } from '../src/ui/game.ts';
 import { lastTurn, story } from '../src/ui/map/story.ts';
+import { caseText } from '../src/ui/words.ts';
 import { installDom, show } from './dom.ts';
 import { END, lay, LOOSE, paper, play, playToTurn, reply, withDie } from './table.ts';
 
@@ -28,6 +30,11 @@ function field(game: Game) {
   };
   return { ...show(gameScreen(now, does)), party: now, asked: () => question !== null, back: () => question!() };
 }
+// Прошла секунда: быстрое второе касание экран не слушает.
+let ahead = 0;
+const clock = Date.now.bind(Date);
+Date.now = () => clock() + ahead;
+const later = () => { ahead += 1000; };
 const last = (g: Game) => g.log[g.log.length - 1]!;
 const kinds = (g: Game, from: Game) => g.log.slice(from.log.length).map((e) => e.kind);
 
@@ -48,25 +55,31 @@ test('подпись: касание выбирает зверя, второе �
   assert.ok(!page.asked());
 });
 
-test('переселить: касание соседа — ход; за печать — сперва вопрос, «Не сейчас» ничего не тратит', () => {
+test('переселить: касание жетона — ход, касание участка — только навести; за печать — сперва вопрос, «Не сейчас» ничего не тратит', () => {
   const g = lay(4, (t) => { t.districts[ME]!.open = [paper(1, 1), paper(2, 3)]; t.districts[1]!.bans = [...LOOSE]; });
   const free = field(g);
   free.press('piece-1');
   free.press('place-d1');
+  assert.equal(free.party.game, g, 'касание участка зверя не отдаёт');
+  assert.match(free.text('pointed'), /Крот.*поселить \+/s);
+  assert.ok(free.has('go-move-1') && free.has('go-sign-1'), 'зверь остался выбран');
+  free.press('place-d1');
+  assert.match(free.text('pointed'), /Крот/, 'второе быстрое касание не прячет сказанного');
+  free.press('go-move-1');
   assert.equal(free.party.game.districts[1]!.residents[0]!.id, 1);
   assert.equal(free.party.game.districts[ME]!.contracts, 1);
 
   const paid = field(g);                     // за толстое дело сосед берёт печать
   paid.press('piece-2');
-  paid.press('place-d1');
+  paid.press('go-move-1');
   assert.equal(paid.party.game, g);
   assert.match(paid.text('asked'), /Переселить · −1 печать/);
   paid.press('mapNo');
   assert.ok(!paid.has('asked') && !paid.asked() && paid.party.game === g);
-  paid.press('place-d1');
+  paid.press('go-move-1');
   paid.back();                               // «Назад» закрывает вопрос
   assert.ok(!paid.has('asked') && paid.party.game === g);
-  paid.press('place-d1');
+  paid.press('go-move-1');
   paid.press('dealGo');
   assert.equal(paid.party.game.districts[ME]!.seals, 1);
   assert.equal(paid.party.game.districts[1]!.residents[0]!.id, 2);
@@ -76,7 +89,7 @@ test('серия вымпелов прервётся — бесплатный х
   const g = lay(4, (t) => { t.districts[ME]!.open = [paper(1, 1)]; t.districts[ME]!.streak = 2; t.districts[1]!.bans = [...LOOSE]; });
   const page = field(g);
   page.press('piece-1');
-  page.press('place-d1');
+  page.press('go-move-1');
   assert.match(page.text('asked'), /Серия вымпелов прервётся: подряд — 2/);
   page.press('dealGo');
   assert.equal(page.party.game.districts[1]!.residents.length, 1);
@@ -86,25 +99,40 @@ test('куда нельзя: причина на листе, ход не сде�
   const g = lay(4, (t) => { t.districts[ME]!.open = [paper(1, 1)]; });
   const page = field(g);
   page.press('piece-1');
-  page.press('place-d1');
+  page.press('go-move-1');                   // серый жетон — тоже только причина
+  assert.match(page.text('panel'), /^Опушка.*Крот: зверь и там «лишний»/s);
+  page.press('go-move-1');
   assert.match(page.text('panel'), /^Опушка.*Крот: зверь и там «лишний»/s);
   assert.equal(page.party.game, g);
+  const yard = field(g);
+  yard.press('piece-1');
+  yard.press('place-d1');
+  assert.match(yard.text('panel'), /^Опушка.*Крот: зверь и там «лишний»/s);
+  yard.press('place-d1');                    // палец дрогнул: причина ещё не прочитана
+  assert.match(yard.text('panel'), /^Опушка.*Крот: зверь и там «лишний»/s);
+  later();
+  yard.press('place-d1');
+  assert.match(yard.text('panel'), /^Овраг/);
+  assert.equal(yard.party.game, g);
+  later();
   page.press('place-d1');
   assert.match(page.text('panel'), /Крот — ?.*сосед|Кротсосед|Крот сосед/s);
   assert.equal(page.party.game, g);
 });
 
-test('переслать: зверь из зоны, у соседа «лишний», — касание участка; законный там же — поселится', () => {
+test('переслать: зверь из зоны, у соседа «лишний», — жетон; законный там же — поселится', () => {
   const g = lay(4, (t) => { t.zones[1] = [paper(1, 2)]; t.districts[1]!.bans = [...LOOSE]; });
   const [there, other] = neighbours(g, ME) as [number, number];
   assert.deepEqual([there, other].sort(), [1, 3]);
   const sent = field(g);
   sent.press('piece-1');
   sent.press('place-d3');
+  assert.equal(sent.party.game, g);
+  sent.press('go-send-3');
   assert.equal(sent.party.game.districts[3]!.open[0]!.id, 1);
   const moved = field(g);
   moved.press('piece-1');
-  moved.press('place-d1');
+  moved.press('go-move-1');
   assert.equal(moved.party.game.districts[1]!.residents[0]!.id, 1);
 });
 
@@ -130,10 +158,71 @@ test('бросок с карты — через окно с шансами: вы
   meeting.press('place-d0');
   meeting.press('go-meeting');
   assert.ok(!meeting.can('gatherGo'), 'никто не выбран');
-  for (const id of [1, 2, 3, 1, 3, 1]) meeting.press(`piece-${id}`); // последний выбор вытесняет первый
+  for (const id of [1, 2, 3, 1]) meeting.press(`piece-${id}`); // последний выбор вытесняет первый
   meeting.press('gatherGo');
   assert.ok(meeting.has('throw'));
+  assert.match(meeting.text('window'), new RegExp(caseText(g.districts[ME]!.open[2]!).name));
   assert.equal(meeting.party.game, g);
+});
+
+test('серый жетон называет причину и ничего не открывает: вето, тихий час', () => {
+  const quiet = EVENTS.findIndex((card) => card.kind === 'calm' && card.event === 'quiet');
+  for (const [g, why] of [
+    [lay(4, (t) => { t.districts[ME]!.open = [paper(1, 1)]; t.districts[ME]!.veto = { force: 9 }; }), /вето/],
+    [lay(4, (t) => { t.districts[ME]!.open = [paper(1, 1)]; t.event = quiet; }, { events: EVENTS }), /ни выездов, ни сборов/],
+  ] as const) {
+    for (const id of ['go-force', 'place-z0']) {
+      const page = field(g);
+      page.press('piece-1');
+      page.press(id);
+      assert.ok(!page.has('window'), `${id}: открылось окно запрещённого хода`);
+      assert.match(page.text('panel'), why);
+    }
+  }
+});
+
+test('собрание: выбранное на карте второй раз не спрашивают; спрятанные за «ещё N» — на вкладках', () => {
+  const many = Array.from({ length: 8 }, (_, i) => paper(i + 1, 1));
+  const g = lay(4, (t) => { t.districts[ME]!.open = many; });
+  const page = field(g);
+  page.press('place-d0');
+  page.press('go-meeting');
+  assert.ok(!page.has('piece-8'));
+  page.press('tab-8');
+  page.press('piece-1');
+  assert.ok(page.asked() && page.can('gatherGo') && page.has('piece-8'), 'выбранный виден на карте');
+  page.press('gatherGo');
+  assert.ok(page.has('throw') && !page.has('pick-1') && !page.has('pick-3'));
+  assert.match(page.text('window'), new RegExp(caseText(many[7]!).name));
+});
+
+test('число на жетоне — ровно столько баллов и прибавится, с личным планом тоже', () => {
+  let seen = 0, planned = 0;
+  for (let seed = 1; seed <= 60; seed++) {
+    const { styles, ...rest } = createParty((2 + seed % 5) as Players, seed);
+    let g = playToTurn(rest.game, styles);
+    while (!g.result) {
+      for (const [spot, list] of workplaces(g, ME).entries()) for (const c of list) {
+        const now: Party = { game: g, styles, read: g.quarter }, does: AimDoes = {
+          sign: (id) => { after = act(g, { kind: 'sign', case: id }); }, deal: (kind, id, offer) => { after = playOn(act(g, { kind, case: id, to: offer.to }), styles); },
+          force() {}, meeting() {}, raid() {}, folder() {}, complaint() {},
+        };
+        let after = g;
+        const found = aims(now, { place: spot ? { zone: spot - 1 } : { seat: ME }, case: c.id }, null, does);
+        for (const aim of [found.sign, ...found.seats.values()]) {
+          if (!aim || aim.why) continue;
+          after = g;
+          aim.run();
+          const got = after.districts[ME]!.points - g.districts[ME]!.points, told = Number(/[+−]\d+/.exec(aim.words)?.[0].replace('−', '-') ?? 0);
+          assert.equal(told, got, `зерно ${seed}, квартал ${g.quarter}: «${aim.words}»`);
+          seen++;
+          if (after.log.slice(g.log.length).some((e) => e.kind === 'planDone' && e.seat === ME)) planned++;
+        }
+      }
+      g = playToTurn(act(g, legalMoves(g).find((m) => m.kind === 'sign') ?? END), styles);
+    }
+  }
+  assert.ok(seen > 1000 && planned > 30, `жетонов ${seen}, с планом ${planned}`);
 });
 
 test('что светится, то и можно: на каждом ходу партии — ровно ходы правил', () => {
@@ -212,6 +301,26 @@ test('рассказ сходится с картой: приехавшие и �
       g = next;
     }
   }
+});
+
+test('дела по карте квартала приходят без имён, а дела хода — с именем', () => {
+  let events = 0;
+  for (let seed = 1; seed <= 200 && events < 5; seed++) {
+    const { game, styles } = createParty(5, seed);
+    let g = game;
+    while (!g.result) {
+      const seat = g.ask!.seat, next = act(g, seat === ME ? reply(g) ?? END : botMove(g, styles[seat - 1]!));
+      const steps = story(g, next), at = steps.findIndex((s) => s.kind === 'quarter'), card = next.event === null ? null : next.rules.events[next.event];
+      if (at >= 0 && card?.kind === 'calm' && card.event === 'arrivals' && next.quarter > 1 && next.log.slice(g.log.length).some((e) => e.kind === 'turn')) {
+        events++;
+        const came = steps.slice(at).filter((s) => s.kind === 'arrive');
+        assert.equal(came.filter((s) => s.actor === null).length, 5);
+        assert.equal(came.filter((s) => s.actor === next.turn!.seat).length, next.rules.numbers.casesPerTurn);
+      }
+      g = next;
+    }
+  }
+  assert.ok(events >= 3, `карт ${events}`);
 });
 
 test('о том, что за дверью, движение не говорит: с папкой и без — один рассказ', () => {

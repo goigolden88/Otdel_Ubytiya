@@ -19,7 +19,7 @@ installDom();
 // ── «Правила» ──
 
 const all = (sections: ReturnType<typeof rulesText>): string =>
-  sections.flatMap((s) => [s.title, ...s.lines, ...(s.rows ?? []).flat()]).join('\n');
+  sections.flatMap((s) => [s.title, ...(s.items ?? []).flat(), ...s.lines, ...(s.rows ?? []).flat()]).join('\n');
 const text = (options: Partial<Options> = {}) => all(rulesText(NUMBERS, LADDERS, TABLES, { ...OPTIONS, ...options }));
 
 test('каждое число раздела «Правила» — из таблицы: своих чисел у текста нет', () => {
@@ -139,6 +139,7 @@ test('каждая подсказка поля — в свой момент и �
   // Что за дверью, подсказка не знает.
   assert.deepEqual(due(lay(3, (t) => { Object.assign(t.districts[2]!, { doors: 1, safe: 1 }); }), 'door'), due(door, 'door'));
 
+  assert.equal(due(lay(3, (t) => { t.districts[2]!.doors = 1; t.quarter = t.rules.quarters; }), 'door'), null, 'в последнем квартале кляуз нет');
   assert.equal(due(empty, 'pennant')!.target, 'endTurn');
 
   assert.equal(due(mine, 'special'), null, 'не с первого хода');

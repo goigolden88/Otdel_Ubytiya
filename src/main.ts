@@ -9,7 +9,7 @@ import { createParty, restoreParty, type Party } from './party.ts';
 import type { Game } from './rules/types.ts';
 import { erase, load, save } from './save.ts';
 import { fill } from './ui/dom.ts';
-import { gameScreen } from './ui/game.ts';
+import { gameScreen, newView } from './ui/game.ts';
 import { newGameScreen } from './ui/new-game.ts';
 import { protocolScreen } from './ui/protocol.ts';
 import { reportScreen } from './ui/report.ts';
@@ -25,6 +25,7 @@ let party: Party | null = restoreParty(load()); // начатая: до годо
 let report: Game | null = null;             // последняя сданная в этом запуске
 let drawn: Screen = 'title';                // что на экране: от истории отстаёт на миг
 let closeQuestion: (() => void) | null = null;
+const view = newView();                     // каким оставили поле
 
 // Прогон и разбор ошибок задают зерно в адресе: ?seed=7, следующая партия — 8.
 const givenSeed = new URLSearchParams(location.search).get('seed');
@@ -96,7 +97,7 @@ function build(screen: Screen): HTMLElement {
     protocol: () => open('protocol'),
     rules: () => open('rules'),
     report: finish,
-  }, hints);
+  }, hints, view);
 }
 
 function draw(screen: Screen): void {
