@@ -277,7 +277,7 @@ function insteadWords(g: Game, best: Choice, { move, parts, worth }: Choice): st
   const because = (): string => {
     if (move.kind !== 'sign' && loses > 0 && loses >= best.worth - worth) return 'тогда не будет вымпела — награды за ход из одних подписей.';
     switch (move.kind) {
-      case 'sign': return left > 0 ? `это успеется: после совета останется действий — ${left}.` : 'на одно действие это даст меньше.';
+      case 'sign': return left > 0 ? `ещё успеете, после совета останется действий — ${left}.` : 'на одно действие это даст меньше.';
       case 'force': case 'meeting': case 'raid': return `${luck(g, betOf(move))}, а провал обойдётся дороже.`;
       case 'door': return best.move.kind === 'folder' ? 'он стоит действия, а папка в отчёт — даром.' : `даст ${signed(nextFolder(g))}, но стоит действия, и сейф могут вскрыть.`;
       case 'folder': return best.move.kind === 'door' ? 'там папка на виду, и ловить её легче.' : `даст ${signed(nextFolder(g))} в конце года, но её могут найти.`;
@@ -306,7 +306,7 @@ function goalWords(g: Game, best: Move): string {
   const path = leads[best.kind] ?? (top.has ? top.id : null);
   switch (path) {
     case 'paper':
-      return `К чему идём: вымпелы за ходы из одних подписей. Подряд их ${me.streak}, следующий — ${points(pennantNow(g))}.`;
+      return `К чему идём: вымпелы за ходы из одних подписей. Таких ходов подряд — ${me.streak}, следующий даст ${points(pennantNow(g))}.`;
     case 'deals':
       return `К чему идём: договоры с соседями. ${me.contracts ? `Их у вас ${me.contracts}, следующий` : 'Первый'} в конце года даст ${signed(stepGain(ladders.contracts, me.contracts))}${grows(ladders.contracts, me.contracts)}.`;
     case 'folders':
