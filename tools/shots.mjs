@@ -2,6 +2,9 @@
 // 844 (телефон боком) и 1280. Заодно замер: прокрутка вбок или вылезшая надпись — код выхода 1.
 import fs from 'node:fs';
 import path from 'node:path';
+import { HABIT_IDS } from '../src/data/habits.ts';
+import { createParty, isMyTurn, ME } from '../src/party.ts';
+import { BEASTS, beastOf } from '../src/ui/beasts.ts';
 import { launch, sleep } from './browser.mjs';
 import {
   DEALS, PAPERS, QUARTERS, RISKS, ROOT, choose, endTurn, hurryOn, litPlaces, look, measure, motionOver, nowOn, openComplaint, openDeal,
@@ -304,6 +307,45 @@ async function moving(context, url) {
   await closePapers(game);
 }
 
+// Все звери на карте, и на самом узком телефоне: партия разложена руками и открыта из записи.
+const PER_MAP = 8;
+async function gallery(context, url) {
+  let seed = 1;
+  while (!isMyTurn(createParty(4, seed).game)) seed++;
+  const { game: g, styles } = createParty(4, seed);
+  const pairs = HABIT_IDS.flatMap((a, i) => HABIT_IDS.slice(i + 1).map((b) => [a, b]));
+  let id = 0;
+  const caseOf = (kind) => {
+    for (;;) {
+      id++;
+      for (const habits of pairs) {
+        const c = { id, habits, thickness: 1 + id % 3, signs: 0 };
+        if (beastOf(g, c) === kind) return c;
+      }
+    }
+  };
+  const game = await openGame(context, url);
+  for (let from = 0; from < BEASTS.length; from += PER_MAP) {
+    const name = `beasts-${from / PER_MAP + 1}`, cases = BEASTS.slice(from, from + PER_MAP).map(caseOf);
+    g.districts.forEach((d, seat) => { d.open = seat === ME ? cases.slice(0, 4) : []; });
+    g.zones = [cases.slice(4, 6), cases.slice(6, 8), []];
+    await game.page.evaluate((record) => localStorage.setItem('ou_game', record), JSON.stringify({ kind: 1, value: { game: g, styles, read: g.quarter } }));
+    await game.page.goto(withSeed(url, from + 1)); // адрес новый — иначе это «обновить», и титула не будет
+    await game.click('#resume');
+    await game.see('#yard-0');
+    const shown = await game.page.evaluate(() => document.querySelectorAll('.live .token').length);
+    if (shown !== cases.length) problems.push(`${name}: зверей на карте ${shown} из ${cases.length}`);
+    await shoot(game, name);
+    await resizeTo(game, 320, 640);
+    await game.page.screenshot(path.join(DIR, `${name}-320.png`));
+    await game.click(`#piece-${cases[0].id}`); // имя и строка дела — на листе
+    await game.page.screenshot(path.join(DIR, `${name}-sheet-320.png`));
+  }
+  await look(game, 'place-d1');
+  await shoot(game, 'rival');
+  await closePapers(game);
+}
+
 let server, browser;
 try {
   fs.rmSync(DIR, { recursive: true, force: true });
@@ -345,6 +387,7 @@ try {
 
   problems.push(...game.page.errors.map((e) => `консоль: ${e}`));
 
+  await gallery(await browser.newContext(), server.url);
   await firstParty(await browser.newContext(), server.url);
   await moving(await browser.newContext(), server.url);
   await adviser(await browser.newContext(), server.url);

@@ -4,6 +4,7 @@
 
 import { ME } from '../../party.ts';
 import type { Case } from '../../rules/types.ts';
+import type { Beast } from '../beasts.ts';
 import { chief, signed } from '../words.ts';
 import { flying, handcar, hut, luggage, safe, stamp, token } from './pictures.ts';
 import type { PlaceId, Step } from './story.ts';
@@ -30,6 +31,7 @@ export interface Stage {
   yards: readonly string[];
   road(a: number, b: number): readonly Point[] | null;
   rails: readonly Point[];
+  kind(c: Case): Beast;                     // чей рисунок на фишке
   says(actor: number | null): void;         // чей ход пошёл сейчас
   gate: Point;                              // откуда приезжают, когда колоды на карте нет
 }
@@ -86,7 +88,7 @@ export function play(stage: Stage, done: () => void): Motion {
   function ghost(c: Case, place: PlaceId): Ghost {
     const known = ghosts.get(c.id);
     if (known) return known;
-    const old = stood.get(c.id), node = group('ghost', token(c)), home = placeMark(place);
+    const old = stood.get(c.id), node = group('ghost', token(stage.kind(c), c)), home = placeMark(place);
     const made: Ghost = { node, here: old !== undefined, spot: old ?? { x: home.x, y: home.y, scale: 0.8 * home.scale } };
     put(node, made.spot, made.spot.scale);
     if (!made.here) show(node, 0);
@@ -97,7 +99,7 @@ export function play(stage: Stage, done: () => void): Motion {
   const strip = (g: Ghost, c: Case, more: SVGGElement[] = []): void => {
     // В дорогу — без папок: дело закрыто; чемодан при себе.
     g.node.textContent = '';
-    g.node.append(...more, token({ ...c, thickness: 0, signs: 0 }), at(21, 1, 1, luggage()));
+    g.node.append(...more, token(stage.kind(c), { ...c, thickness: 0, signs: 0 }), at(21, 1, 1, luggage()));
   };
 
   // Дорогой от места к месту: выходит из своей точки, дальше — по середине дороги.

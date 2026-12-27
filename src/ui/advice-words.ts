@@ -38,7 +38,9 @@ const more = (n: number): string => `${n} ${plural(n, 'подпись', 'под�
 
 const seatOf = (g: Game): number => g.ask!.seat;
 const caseOf = (g: Game, id: number): Case => findCase(g, seatOf(g), id)!.case;
-const nameOf = (g: Game, id: number): string => caseText(caseOf(g, id)).name;
+const nameOf = (g: Game, id: number): string => caseText(g, caseOf(g, id)).name;
+// «гр. Филин и Чиж»: «гр.» — один раз, иначе два длинных имени не влезут в строку.
+const both = (g: Game, ids: readonly number[]): string => ids.map((id, i) => (i ? nameOf(g, id).replace('гр. ', '') : nameOf(g, id))).join(' и ');
 const zoneName = (g: Game, z: number): string => `«${TABLES[g.players].zones[z]!}»`;
 const whereOf = (g: Game, id: number): string => {
   const { zone } = findCase(g, seatOf(g), id)!;
@@ -94,7 +96,7 @@ export function whatWords(g: Game, move: Move): string {
     case 'force':
       return `Рискните выездом: ${nameOf(g, move.case)}, ${whereOf(g, move.case)}`;
     case 'meeting':
-      return `Проведите собрание: ${move.cases.map((id) => nameOf(g, id)).join(' и ')}`;
+      return `Проведите собрание: ${both(g, move.cases)}`;
     case 'raid':
       return `Рискните самовывозом: ваш участок и ${zoneName(g, move.zone)}`;
     case 'move':
@@ -250,7 +252,7 @@ function trialWords(g: Game, move: Move): string {
   switch (move.kind) {
     case 'sign': return `подпись: ${nameOf(g, move.case)}. Соберёте все — зверь уедет.`;
     case 'force': return `выезд: ${nameOf(g, move.case)}. Бросок вместо подписей, ${luck(g, betOf(move), true)}.`;
-    case 'meeting': return `собрание: ${move.cases.map((id) => nameOf(g, id)).join(' и ')}. Один бросок, ${luck(g, betOf(move), true)}.`;
+    case 'meeting': return `собрание: ${both(g, move.cases)}. Бросок, ${luck(g, betOf(move), true)}.`;
     case 'raid': return `самовывоз: ${zoneName(g, move.zone)}. Один бросок на все дела, ${luck(g, betOf(move), true)}.`;
     case 'move': return `переселение: ${nameOf(g, move.case)} → ${chief(move.to, players)}. Это договор и баллы.`;
     case 'folder': return `приписку: папка в отчёт, даром, ${signed(nextFolder(g))} в конце года.`;

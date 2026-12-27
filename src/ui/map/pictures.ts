@@ -4,7 +4,7 @@
 import type { CalmEvent } from '../../data/events.ts';
 import { HABITS, type Habit } from '../../data/habits.ts';
 import type { Case } from '../../rules/types.ts';
-import { beast, beastOf } from '../beasts.ts';
+import { beast, type Beast } from '../beasts.ts';
 import { at, box, group, n, oval, strokes, svg, text, type Stroke } from './svg.ts';
 
 // ── Знаки участков: цвет и фигура ──
@@ -140,7 +140,7 @@ export const tokenHeight = (c: Case): number => CARD + c.thickness * LAYER;
 
 // Папок столько, сколько нужно подписей; подписанная — с печатью; звезда — в личный план.
 // twin — который такой же зверь на этом месте: у второго карточка другого цвета.
-export function token(c: Case, planned = false, twin = 0): SVGGElement {
+export function token(kind: Beast, c: Case, planned = false, twin = 0): SVGGElement {
   const top = -c.thickness * LAYER;
   const pile = Array.from({ length: c.thickness }, (_, i) => {
     const y = -(i + 1) * LAYER, x = [0, 1.4, -1][i % 3]!, signed = i < c.signs;
@@ -153,7 +153,7 @@ export function token(c: Case, planned = false, twin = 0): SVGGElement {
     ...pile,
     svg('path', { class: 'q shade', d: `M-13 ${top}V${top - 24}Q-13 ${top - CARD + 2} 4 ${top - CARD + 2}Q21 ${top - CARD + 2} 21 ${top - 24}V${top}Z` }),
     svg('path', { class: twin ? `card twin-${twin % 3}` : 'card', d: `M-18 ${top}V${top - 20}Q-18 ${top - CARD} 0 ${top - CARD}Q18 ${top - CARD} 18 ${top - 20}V${top}Z` }),
-    at(-16.6, top - 34.6, 0.83, beast(beastOf(c))),
+    at(-16.6, top - 34.6, 0.83, beast(kind)),
     svg('path', { class: 'l card-edge', d: `M-18 ${top}V${top - 20}Q-18 ${top - CARD} 0 ${top - CARD}Q18 ${top - CARD} 18 ${top - 20}V${top}Z` }),
     ...(planned ? [at(14, top - CARD + 6, 1, ...strokes([['star', 'M0 -6.4L1.9 -2L6.6 -1.7L3 1.3L4.2 5.9L0 3.4L-4.2 5.9L-3 1.3L-6.6 -1.7L-1.9 -2Z']]))] : []));
 }

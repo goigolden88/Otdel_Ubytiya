@@ -96,7 +96,7 @@ function stepWords(g: Game, move: Move, chosen: Chosen, at: string | null): stri
   const to = 'to' in move ? chief(move.to, g.players) : '';
   const rows: readonly [RegExp, string][] = [
     [/sign-/, SIGN_AGAIN],
-    [/^piece-|^tab-\d/, 'case' in move && move.case === chosen.case ? SIGN_AGAIN : `Коснитесь зверя в синей рамке${'case' in move ? `: ${caseText(findCase(g, ME, move.case)!.case).name}` : ''}.`],
+    [/^piece-|^tab-\d/, 'case' in move && move.case === chosen.case ? SIGN_AGAIN : `Коснитесь зверя в синей рамке${'case' in move ? `: ${caseText(g, findCase(g, ME, move.case)!.case).name}` : ''}.`],
     [/^place-|^tabPlace/, 'Коснитесь места в синей рамке.'],
     [/force/, 'Теперь — «выезд».'], [/meeting/, 'Теперь — «собрание».'], [/raid/, 'Теперь — «самовывоз».'],
     [/folder/, 'Теперь — «приписать».'], [/complaint/, 'Теперь — «кляуза».'],

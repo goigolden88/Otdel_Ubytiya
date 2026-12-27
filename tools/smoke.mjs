@@ -54,6 +54,7 @@ async function newGame() {
       same((await game.all('.choice[aria-pressed="true"]')).join(), String(bots), 'выбрано ботов');
       const rows = (await game.all('#districts li')).length;
       same(rows, bots === 1 ? 3 : bots + 1, `участков при ${bots} ботах (вдвоём — ещё «Смежник»)`);
+      same(await count('#districts .chief-picture'), bots, `лиц начальников при ${bots} ботах`);
       check(/квартал.*зон.*минут/.test(await game.text('#summary')), 'нет строки о партии');
       await fits(`«Новая партия», ботов ${bots}`);
       for (const [width, height] of [[844, 390], [740, 360], [640, 360], [360, 640]]) {
@@ -148,6 +149,10 @@ async function twoPlayers() {
     same(await count('[id^="zone-"]'), 2, 'зон');
     same(await count('[id^="yard-"]') - 1, 2, 'соседей: бот и «Смежник»');
     same(await game.text('#quarter'), 'Квартал 1 из 8', 'квартал');
+    await look(game, 'place-d1');
+    same(await count('#panel .chief-picture'), 1, 'лицо соседа на его листе');
+    await fits('лист соседа');
+    await unselect();
   });
   await step('остались действия — один вопрос; подпись тратит действие, закрытие даёт баллы', async () => {
     await askToEnd(game);
@@ -168,6 +173,7 @@ async function twoPlayers() {
       same(await actions(), left, 'осталось действий после подписи');
       if (await game.has('.gone')) {        // выбран убывший: лист говорит, что с ним стало
         closed++;
+        check(/^гр\. .+убыл .+\./s.test(await game.text('.gone')), 'на листе убывшего нет имени или рассказа об отъезде');
         check(await points() > before, 'дело закрыто, а баллов не прибавилось');
       }
       if (left === 1) {

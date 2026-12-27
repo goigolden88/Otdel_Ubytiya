@@ -65,7 +65,7 @@
 .red { fill: var(--m-red); }
 .leaf { fill: var(--m-leaf); }
 .card { fill: var(--m-paper); }
-/* Тёзки рядом: у второго и третьего карточка другого цвета. */
+/* Такие же звери рядом: у второго и третьего карточка другого цвета. */
 .card.twin-1 { fill: #cfe0ea; }
 .card.twin-2 { fill: #dfe7c2; }
 .card-back { fill: var(--m-card-back); }
@@ -283,6 +283,13 @@ button.advised, .choice.advised { outline: 3px solid var(--m-advice); outline-of
 .why::first-letter { text-transform: uppercase; }
 .crowd { display: flex; flex-wrap: wrap; gap: 0.25rem; }
 .crowd .beast-picture, .came .beast-picture { width: 2.25rem; height: 2.25rem; display: block; background: var(--m-paper); border: 1px solid var(--line); border-radius: 0.25rem; }
+/* Начальник: лицо, у вас и «Смежника» — знак участка. */
+.chief { display: flex; align-items: center; gap: 0.5rem; }
+.chief > svg { flex: none; width: 2.25rem; height: 2.25rem; }
+.panel .chief > svg { width: 2.75rem; height: 2.75rem; }
+.chief > span, .chief-words { min-width: 0; }
+.chief-words { display: grid; gap: 0.25rem; }
+.chief-picture { background: var(--m-paper); border: 1px solid var(--line); border-radius: 0.25rem; }
 .came { width: 100%; display: flex; align-items: center; gap: 0.5rem; min-height: 2.75rem; padding: 0.1875rem 0.375rem; font-size: 1rem; line-height: 1.15; text-align: left; border-color: var(--line); }
 .came > span:not(.habits) { flex: 1; display: grid; }
 .came .habits { display: flex; gap: 0.25rem; }

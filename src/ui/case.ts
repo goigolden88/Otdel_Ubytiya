@@ -4,7 +4,7 @@
 import { HABITS, type Habit } from '../data/habits.ts';
 import type { Case } from '../rules/types.ts';
 import { el } from './dom.ts';
-import { caseText, signed } from './words.ts';
+import { signed } from './words.ts';
 
 export const THICKNESS =['', 'тонкое', 'среднее', 'толстое'];
 
@@ -37,14 +37,15 @@ export function suitcase(): Element {
 
 // Дело, которого на месте больше нет. Не уезжает тот, кто выиграл дело в суде, и тот,
 // чьё дело переслали; to — участок, куда ушло дело или зверь.
-export interface Gone { how: 'left' | 'won' | 'sent'; points: number; height: number; to?: string }
+// words — как убыл, если есть что рассказать.
+export interface Gone { how: 'left' | 'won' | 'sent'; points: number; height: number; to?: string; words?: string }
 
 // Стоит на месте дела до конца хода: карты под пальцем не съезжают.
-export function goneCard(c: Case, { how, points, height, to }: Gone, leaving: boolean): HTMLElement {
+export function goneCard(name: string, { how, points, height, to, words: tale }: Gone, leaving: boolean): HTMLElement {
   const words = how === 'won' ? 'выиграл дело и остаётся' : how === 'sent' ? `дело переслано: ${to}`
-    : to ? `поселился: ${to}` : 'убыл с чемоданом и суточными';
+    : to ? `поселился: ${to}` : tale ?? 'убыл с чемоданом и суточными';
   const card = el('div', leaving ? 'gone leaving' : 'gone',
-    el('b', '', caseText(c).name),
+    el('b', '', name),
     ...(how === 'left' ? [el('span', 'road', el('b', 'gain', signed(points)), el('span', 'way'), suitcase())] : []),
     el('span', 'small', words));
   card.style.minHeight = `${height}px`;     // не ниже прежней карты
