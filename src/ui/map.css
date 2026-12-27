@@ -383,6 +383,7 @@ button.advised, .choice.advised { outline: 3px solid var(--m-advice); outline-of
 }
 @media (min-width: 33rem) and (max-width: 35.99rem) and (min-aspect-ratio: 11/10) {
   .field .turn-line { flex: 1 0 100%; }
+  .about-name b { white-space: normal; }    /* двойное имя с широким шрифтом в строку не встаёт */
   .field > .bar .bar-buttons { flex: 1 1 100%; }
   .field > .bar button, .asked .bar-buttons button { padding: 0.25rem 0.125rem; font-size: 0.8125rem; }
   .came { gap: 0.25rem; font-size: 0.875rem; }
