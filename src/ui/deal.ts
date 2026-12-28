@@ -131,10 +131,11 @@ export function dealWindow(party: Party, sheet: Sheet, does: DealDoes): DealWind
     sheet.show('consent', 'Просьба соседа', does.title,
       el('p', '', el('b', '', who), ` — ${place(from, g)} `, el('span', 'side', side(g, ME, from)),
         ` просит принять зверя ${whereFrom(g, from, c.id)}${noted ? ' — под расписку' : ''}`),
-      caseLine(c), el('p', '', 'У вас законен: поселится жильцом, без дела'),
+      caseLine(c),
+      // Верить ли — решают по этому: на низком экране оно выше сгиба.
       ...(noted ? [el('p', 'rule', `Расписка: в свой следующий ход ${who} должен подпись на вашем деле; не поставит — вам ${signed(suitGain)}`)] : []),
       ...(notes ? [el('p', '', neighbourWord(g, from))] : []),
-      terms,
+      el('p', '', 'У вас законен: поселится жильцом, без дела'), terms,
       el('p', '', `Сейчас у соседа: договоров — ${rival.contracts}, печатей — ${rival.seals}, баллов — ${count(rival.points)}`),
       el('p', 'small', !rival.seals ? 'Попросите печать — сделки не будет: у соседа её нет'
         : `${seal}${me.seals < maxSeals ? '' : `. Печатей у вас ${me.seals}, больше не хранят: ещё одна пропадёт`}`),

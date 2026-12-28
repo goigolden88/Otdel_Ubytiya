@@ -517,7 +517,12 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
   // Даром — сразу; отдаётся печать, рвётся серия вымпелов или возьмут и расписку — сперва вопрос
   // на листе: расписку дают только его кнопкой.
   function agree(kind: Deal, id: number, offer: Offer): void {
-    if (offer.fee || offer.note?.why === null || breaks(party.game)) return ask({ kind: 'deal', deal: kind, id, offer });
+    if (offer.fee || offer.note?.why === null || breaks(party.game)) {
+      ask({ kind: 'deal', deal: kind, id, offer });
+      // Низкий экран, карту пролистали к соседу: о ком вопрос, должно быть видно.
+      if (offer.note) document.getElementById(`piece-${id}`)?.scrollIntoView?.({ block: 'nearest' });
+      return;
+    }
     go(() => make(kind, id, offer.to))();
   }
   const breaks = (g: Game): boolean => g.turn!.clean && district(g, ME).streak > 0;
