@@ -251,6 +251,8 @@ export function scorer(g: Game, seat: number, bot: Bot): Scorer {
   };
   return (move) => {
     if (move.kind === 'end' || move.kind === 'seal' || move.kind === 'consent' || move.kind === 'risk') return null;
+    // Расписок боты пока не предлагают и не платят.
+    if (move.kind === 'repay' || (move.kind === 'move' && move.note)) return null;
     const kind = move.kind === 'door' ? 'folder' : move.kind; // приписчику всё равно, в отчёт или в сейф
     const parts = bot.does.includes(kind) ? score(move) : null;
     if (parts && bot.love[kind]) parts.push(part('taste', bot.love[kind]));

@@ -46,9 +46,9 @@ export const jubileeValue = (g: Game, c: Case): number =>
 export const raidValue = (g: Game, c: Case): number =>
   g.rules.numbers.raidCaseGain + (isThick(g, c) ? g.rules.numbers.raidThickGain : 0);
 
-// Переселённое — тоже дешевле: остальное за дело получает договор.
-export const moveValue = (g: Game, c: Case): number =>
-  Math.max(g.rules.numbers.moveMinimum, caseValue(g, c) - g.rules.numbers.moveCut);
+// Переселённое — тоже дешевле: остальное за дело получает договор. Под расписку — целиком.
+export const moveValue = (g: Game, c: Case, noted = false): number =>
+  Math.max(g.rules.numbers.moveMinimum, caseValue(g, c) - (noted ? g.rules.numbers.noteCut : g.rules.numbers.moveCut));
 
 // Места, где участок работает: свои открытые дела и все зоны.
 export function workplaces(g: Game, seat: number): Case[][] {
@@ -76,6 +76,7 @@ export function copyGame(g: Game): Game {
     random: { ...g.random },
     districts: g.districts.map((d) => ({
       ...d, bans: d.bans.slice(), open: d.open.slice(), residents: d.residents.slice(), veto: { ...d.veto },
+      owes: d.owes && { ...d.owes },
     })),
     zones: g.zones.map((z) => z.slice()),
     queue: g.queue.slice(),

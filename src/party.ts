@@ -60,7 +60,7 @@ export function decided({ decisions }: Party, by: 'own' | 'adviser'): Decisions 
 const counted = (value: Decisions | undefined): Decisions | null =>
   (value && typeof value === 'object' && [value.own, value.adviser].every((n) => Number.isInteger(n) && n >= 0) ? { own: value.own, adviser: value.adviser, ...(value.partial === true ? { partial: true } : {}) } : null);
 
-const MAY_BE_NULL = ['event', 'plan', 'turn', 'ask', 'result'];
+const MAY_BE_NULL = ['event', 'plan', 'turn', 'ask', 'result', 'owes'];
 
 // Те же поля того же рода, что у образца; содержимое списков не сверяется.
 function alike(value: object, pattern: object): boolean {
@@ -72,11 +72,28 @@ function alike(value: object, pattern: object): boolean {
   });
 }
 
+// Партия, начатая до расписок (У-21), доигрывается без них: дописать то, чего в ней не было, и
+// только это. Примета старой записи — нет самого ключа; в новой пропажа поля — уже поломка.
+function beforeNotes(game: Game, { rules: { numbers, penalty } }: Game): Game {
+  const { options } = game.rules;
+  if (options.notes !== undefined) return game;
+  const { noteCut, suitFee, suitGain, suitLastFee, penaltyFee, penaltyGain, penaltyVetoQuarters } = numbers;
+  return {
+    ...game,
+    rules: {
+      ...game.rules, penalty, options: { ...options, notes: false },
+      numbers: { ...game.rules.numbers, noteCut, suitFee, suitGain, suitLastFee, penaltyFee, penaltyGain, penaltyVetoQuarters },
+    },
+    districts: game.districts.map((d) => ({ ...d, owes: null, branded: false })),
+  };
+}
+
 // null — продолжить это нельзя: запись битая или от другой сборки правил.
 export function restoreParty(value: unknown): Party | null {
   try {
-    const { game: { faces, ...game }, styles, read, watch, decisions, watched } = value as Party & { watched?: unknown };
-    const { faces: _, ...sample } = createParty(game.players, 0).game;
+    const { game: { faces, ...saved }, styles, read, watch, decisions, watched } = value as Party & { watched?: unknown };
+    const { faces: _, ...sample } = createParty(saved.players, 0).game;
+    const game = beforeNotes(saved, sample);
     const good = styles.length === game.players - 1 && styles.every((style) => STYLES.includes(style))
       && alike(game, sample) && alike(game.random, sample.random)
       && alike(game.rules, sample.rules) && alike(game.rules.numbers, sample.rules.numbers)

@@ -9,6 +9,7 @@ import { EVENTS } from '../src/data/events.ts';
 import { HABIT_IDS } from '../src/data/habits.ts';
 import { LADDERS, NUMBERS as N } from '../src/data/numbers.ts';
 import { OPTIONS } from '../src/data/options.ts';
+import { PENALTIES } from '../src/data/penalty.ts';
 import { TABLES } from '../src/data/tables.ts';
 import { ladderTotal, stepGain } from '../src/rules/ladder.ts';
 
@@ -77,6 +78,16 @@ test('колоды: 14 спокойных и 10 рисковых событий,
   });
   assert.equal(COURT.length, etalon.court.length);
   assert.equal(HABIT_IDS.length, 6);
+});
+
+// Расчёт с расписками — отдельный эталон: в общий они войдут, когда включатся.
+test('расписка: семь чисел и колода «Взыскание» — как в расчёте этапа 2', () => {
+  const dogovor = JSON.parse(fs.readFileSync(new URL('../tools/etalon-dogovor.json', import.meta.url), 'utf8')), D = dogovor.rules;
+  assert.deepEqual(
+    [N.noteCut, N.suitFee, N.suitGain, N.suitLastFee, N.penaltyFee, N.penaltyGain, N.penaltyVetoQuarters],
+    [D.iou_cut, D.debt_fee, D.debt_gain, D.debt_last, D.card_fee, D.card_gain, D.card_veto]);
+  const names = { seal: 'seal', freeze: 'force', bonus: 'bonus' };
+  assert.deepEqual(PENALTIES.flatMap(({ kind, count }) => Array<string>(count).fill(names[kind])), dogovor.penalty);
 });
 
 test('лестница: с нуля по ступеням, дальше последней — столько же', () => {

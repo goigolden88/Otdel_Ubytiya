@@ -1,6 +1,7 @@
 // Партия переживает закрытие: запись, чтение и негодные записи.
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
+import { OPTIONS } from '../src/data/options.ts';
 import type { Players } from '../src/data/tables.ts';
 import { createParty, isMyTurn, myConsentAsk, myRiskAsk, playOn, restoreParty, type Party } from '../src/party.ts';
 import { act } from '../src/rules/game.ts';
@@ -8,7 +9,7 @@ import { legalMoves } from '../src/rules/moves.ts';
 import type { Game } from '../src/rules/types.ts';
 import { erase, load, save } from '../src/save.ts';
 import { startedNote } from '../src/ui/title.ts';
-import { END, playToTurn, reply } from './table.ts';
+import { END, lay, LOOSE, paper, playToTurn, reply } from './table.ts';
 
 const KEY = 'ou_game';
 const TABLES: Players[] = [2, 3, 4, 5, 6];
@@ -123,6 +124,77 @@ test('номер вида свой, а внутри не партия — про
     spoil(party);
     assert.equal(restoreParty(party), null, what);
   }
+});
+
+// ── Расписки (У-21) ──
+
+const NOTE_NUMBERS = ['noteCut', 'suitFee', 'suitGain', 'suitLastFee', 'penaltyFee', 'penaltyGain', 'penaltyVetoQuarters'];
+// Та же партия, какой её записала бы сборка до расписок.
+function beforeNotes(party: Party): any {
+  const old = JSON.parse(JSON.stringify(party)), { rules, districts } = old.game;
+  delete rules.options.notes;
+  delete rules.penalty;
+  for (const name of NOTE_NUMBERS) delete rules.numbers[name];
+  for (const d of districts) {
+    delete d.owes;
+    delete d.branded;
+  }
+  return old;
+}
+
+test('запись до расписок открывается и доигрывается по прежним правилам, что бы ни стояло в ключе', () => {
+  const now = OPTIONS.notes;
+  try {
+    for (const players of TABLES) {
+      OPTIONS.notes = false;
+      const party = midTurn(players), end = toEnd(party), old = beforeNotes(party), text = JSON.stringify(old);
+      for (const key of [false, true]) {
+        OPTIONS.notes = key;
+        const again = restoreParty(old);
+        assert.deepEqual(again, party, `участков ${players}, ключ ${key}`);
+        assert.deepEqual(toEnd(again!), end);
+        assert.ok(!end.log.some((e) => e.kind === 'repaid' || e.kind === 'sued' || e.kind === 'noteVoid'));
+        assert.equal(JSON.stringify(old), text, 'сама запись цела');
+      }
+      // Пропало прежнее число — дописывать его некому.
+      delete old.game.rules.numbers.planGain;
+      assert.equal(restoreParty(old), null);
+    }
+  } finally {
+    OPTIONS.notes = now;
+  }
+});
+
+test('в новой записи пропало поле расписок — это поломка, а не старая сборка', () => {
+  const spoiled: ((game: any) => void)[] = [
+    (g) => { delete g.rules.numbers.suitFee; }, (g) => { delete g.rules.penalty; },
+    (g) => { delete g.districts[1].owes; }, (g) => { delete g.districts[1].branded; },
+  ];
+  for (const spoil of spoiled) {
+    const party = JSON.parse(JSON.stringify(midTurn(4)));
+    spoil(party.game);
+    assert.equal(restoreParty(party), null, String(spoil));
+  }
+});
+
+test('долг и вопрос «примите под расписку» переживают закрытие', () => {
+  const styles: Party['styles'] = ['paper', 'paper'];
+  const g = lay(3, (t) => {
+    t.districts[0]!.open = [paper(1, 3)];
+    Object.assign(t.districts[1]!, { bans: [...LOOSE], open: [paper(10, 2, 0, ['whistle', 'stock'])] });
+  }, { options: { notes: true } });
+  const asked = reopen({ game: act(g, { kind: 'move', case: 1, to: 1, note: true }), styles }).game;
+  assert.deepEqual(asked.ask, { kind: 'consent', seat: 1, from: 0, case: 1, note: true });
+  const owing = reopen({ game: act(asked, { kind: 'consent', answer: 'accept' }), styles }).game;
+  assert.deepEqual([owing.rules.options.notes, owing.districts[0]!.owes], [true, { to: 1, quarter: 2 }]);
+  // Клеймо и иск — тоже: дальше партия та же, что без закрытия.
+  let [open, closed] = [owing, owing];
+  while (open.ask) {
+    open = act(open, END);
+    closed = reopen({ game: act(closed, END), styles }).game;
+  }
+  assert.deepEqual(closed, open);
+  assert.ok(open.districts[0]!.branded && open.log.some((e) => e.kind === 'sued'));
 });
 
 test('хранилище закрыто браузером — ни ошибки, ни записи', () => {
