@@ -16,7 +16,7 @@ import { adviceText } from '../src/ui/advice-words.ts';
 import { gameScreen, newView, type View } from '../src/ui/game.ts';
 import { reportScreen } from '../src/ui/report.ts';
 import { PACES, STEP_GUARD_MS } from '../src/ui/watch.ts';
-import { hide, installClock, installDom, show } from './dom.ts';
+import { hide, installClock, installDom, listeners, show } from './dom.ts';
 
 installDom();
 let clock: ReturnType<typeof installClock>;
@@ -261,6 +261,40 @@ test('с поля ушли — часы не идут; вернулись — т
   open(party, first.view);
   clock.pass(LONG);
   assert.notEqual(party.game, was);
+});
+
+test('документ держит только то поле, где смотрят: обычных полей за ним не копится', () => {
+  memoryStorage();
+  const before = listeners('visibilitychange'), { watch: _, ...plain } = atMyTurn();
+  for (let i = 0; i < 5; i++) open({ ...plain });
+  assert.ok(listeners('visibilitychange') <= before, 'обычное поле слушает документ');
+  const { page, view } = open(atMyTurn());
+  assert.equal(listeners('visibilitychange'), 1);
+  page.press('watchSelf');
+  assert.equal(listeners('visibilitychange'), 0, 'забрал ход — слушать незачем');
+  view.left!();
+});
+
+test('ушли, пока карта движется: ни часов, ни замка экрана, ни окна вдогонку', async () => {
+  clock.stop();
+  clock = installClock(true);
+  memoryStorage();
+  let held = 0;
+  const lock = { configurable: true, value: { request: async () => { held++; return { addEventListener() {}, release: async () => { held--; } }; } } };
+  Object.defineProperty(navigator, 'wakeLock', lock);
+  try {
+    const party = atMyTurn(), was = party.game, { view } = open(party);
+    while (party.game === was) clock.pass(100);
+    await null;
+    const now = party.game;
+    view.left!();
+    clock.pass(MINUTE);
+    for (let i = 0; i < 5; i++) await null;
+    assert.equal(held, 0, 'экран держат, хотя поля нет');
+    assert.equal(party.game, now);
+  } finally {
+    Reflect.deleteProperty(navigator, 'wakeLock');
+  }
 });
 
 test('перезагрузка посреди показа: тот же совет, на паузе, ход не потерян и не сделан дважды', () => {

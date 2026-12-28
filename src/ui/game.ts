@@ -83,7 +83,7 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
     el('div', 'bar', el('div', 'turn-row', line, buttons)));
   const watch = watchBar(screen, party, view, advice, { step: takeStep, self: playMyself, changed: () => bar(party.game), look: () => { if (chosen.place) pick(null, null); } });
   screen.append(watch.node);
-  view.left = watch.stop;
+  view.left = quit;
   let pressing = false;                     // кнопку окна нажимает советчик, а не человек
   // Подсказки слушают раньше: касание, доигравшее движение, не закроет ту, что ждала его конца.
   const guide = hintGuide(screen, hints);
@@ -112,6 +112,7 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
   let mover = '';                           // кто сходил последним и что это ему дало
   let stirred = false;                      // последний ход показали движением
   let still: (() => void)[] = [];           // ждёт конца движения
+  let away = false;                         // с поля ушли
   let cameAt = -Infinity, saidAt = -Infinity;
   let opener = '';                          // кнопка, открывшая окно
   let replied = '';                         // чем кончился ответ соседу
@@ -152,7 +153,17 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
     does.answered();
   }
 
+  // Экран убирают: ни часов, ни движения, ни того, что ждало его конца.
+  function quit(): void {
+    watch.stop();
+    window.clearTimeout(timer);
+    away = true;
+    still = [];
+    map.finish();
+  }
+
   function whenStill(run: () => void): void {
+    if (away) return;
     if (map.busy()) still.push(run);
     else run();
   }

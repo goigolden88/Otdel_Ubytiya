@@ -36,7 +36,7 @@ export interface Watch {
 
 export function watchBar(screen: HTMLElement, party: Party, view: { paused: boolean }, memory: AdviceMemory | null, does: WatchDoes): Watch {
   const awake = screenLock();
-  let timer = 0, shownAt = -Infinity, letters: number | null = null;
+  let timer = 0, shownAt = -Infinity, letters: number | null = null, listening = false, left = false;
   const on = (): boolean => party.watch === true && memory !== null && party.game.result === null;
   const running = (): boolean => on() && !view.paused && !document.hidden;
 
@@ -60,6 +60,7 @@ export function watchBar(screen: HTMLElement, party: Party, view: { paused: bool
 
   function draw(): void {
     node.hidden = !on();
+    listen(on());
     pause.textContent = view.paused ? 'Дальше' : 'Пауза';
     const at = (memory?.pace() ?? 0) + 1;
     pace.textContent = `Скорость ${at}`;
@@ -69,6 +70,7 @@ export function watchBar(screen: HTMLElement, party: Party, view: { paused: bool
 
   function follow(next: number | null): void {
     window.clearTimeout(timer);
+    if (left) return;                       // движение доиграло уже после ухода с поля
     letters = next;
     shownAt = Date.now();
     draw();
@@ -98,7 +100,13 @@ export function watchBar(screen: HTMLElement, party: Party, view: { paused: bool
       awake(false);
     } else follow(letters);
   };
-  document.addEventListener('visibilitychange', seen);
+  // Документ переживает поле: слушаем его, только пока смотрят, иначе он держал бы каждое.
+  function listen(wanted: boolean): void {
+    if (wanted === listening) return;
+    listening = wanted;
+    if (wanted) document.addEventListener('visibilitychange', seen);
+    else document.removeEventListener('visibilitychange', seen);
+  }
 
   return {
     node, on, follow, pause: rest,
@@ -108,9 +116,10 @@ export function watchBar(screen: HTMLElement, party: Party, view: { paused: bool
       view.paused = false;
     },
     stop() {
+      left = true;
       window.clearTimeout(timer);
       awake(false);
-      document.removeEventListener('visibilitychange', seen);
+      listen(false);
     },
   };
 }

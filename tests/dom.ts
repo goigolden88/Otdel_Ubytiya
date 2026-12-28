@@ -23,6 +23,7 @@ class Fake {
     add: (name: string) => { if (!this.className.split(' ').includes(name)) this.className = `${this.className} ${name}`.trim(); },
     remove: (name: string) => { this.className = this.className.split(' ').filter((one) => one !== name).join(' '); },
     replace() {},
+    toggle: (name: string, on: boolean) => { if (on) this.classList.add(name); else this.classList.remove(name); },
   };
   constructor(tag: string) { this.tag = tag; }
 
@@ -39,6 +40,13 @@ class Fake {
   }
   remove(): void {
     if (this.parentNode) this.parentNode.childNodes = this.parentNode.childNodes.filter((n) => n !== this);
+    this.parentNode = null;
+  }
+  replaceWith(node: Fake): void {
+    const parent = this.parentNode;
+    if (!parent) return;
+    parent.childNodes = parent.childNodes.map((n) => (n === this ? node : n));
+    node.parentNode = parent;
     this.parentNode = null;
   }
   setAttribute(name: string, value: string): void {
@@ -93,12 +101,15 @@ class Fake {
 let root: Fake | null = null;
 const watching: (() => void)[] = [];         // карта ждёт, когда встанет на страницу
 
-const onDocument = new Map<string, Set<() => void>>();
+// Кто слушает документ и при котором экране начал: прошлый экран документ держать не должен.
+const onDocument = new Map<string, Map<() => void, number>>();
+let screens = 0;
+export const listeners = (kind: string): number => onDocument.get(kind)?.size ?? 0;
 
 export function installDom(): void {
   const document = {
     hidden: false,
-    addEventListener: (kind: string, run: () => void) => { onDocument.set(kind, (onDocument.get(kind) ?? new Set()).add(run)); },
+    addEventListener: (kind: string, run: () => void) => { onDocument.set(kind, (onDocument.get(kind) ?? new Map()).set(run, screens)); },
     removeEventListener: (kind: string, run: () => void) => { onDocument.get(kind)?.delete(run); },
     createElement: (tag: string) => new Fake(tag),
     createElementNS: (_: string, tag: string) => new Fake(tag),
@@ -121,14 +132,17 @@ export function installDom(): void {
 // Страницу скрыли или вернулись на неё.
 export function hide(hidden: boolean): void {
   (document as unknown as { hidden: boolean }).hidden = hidden;
-  for (const run of onDocument.get('visibilitychange') ?? []) run();
+  for (const run of [...(onDocument.get('visibilitychange')?.keys() ?? [])]) run();
 }
 
-// Часы, которые идут по слову теста: и setTimeout, и Date.now.
-export function installClock(): { pass(ms: number): void; stop(): void } {
+// Часы, которые идут по слову теста: и setTimeout, и Date.now; moving — карта ещё и движется.
+export function installClock(moving = false): { pass(ms: number): void; stop(): void } {
   let now = 1_000_000, last = 0;
   const timers = new Map<number, { at: number; run: () => void }>(), real = Date.now, page = window as unknown as Record<string, unknown>;
-  const was = { setTimeout: page.setTimeout, clearTimeout: page.clearTimeout };
+  const was = { setTimeout: page.setTimeout, clearTimeout: page.clearTimeout, matchMedia: page.matchMedia };
+  if (moving) page.matchMedia = () => ({ matches: false });
+  page.requestAnimationFrame = (run: (time: number) => void) => (page.setTimeout as (run: () => void, ms: number) => number)(() => run(now), 16);
+  page.cancelAnimationFrame = (id: number) => { timers.delete(id); };
   Date.now = () => now;
   page.setTimeout = (run: () => void, ms = 0) => { timers.set(++last, { at: now + ms, run }); return last; };
   page.clearTimeout = (id: number) => { timers.delete(id); };
@@ -153,6 +167,8 @@ export function installClock(): { pass(ms: number): void; stop(): void } {
 
 // Экран на странице: дальше его ищет document.getElementById.
 export function show(screen: HTMLElement) {
+  for (const runs of onDocument.values()) for (const [run, at] of runs) if (at < screens) runs.delete(run);
+  screens++;
   root = screen as unknown as Fake;
   for (const seen of watching.splice(0)) seen();
   const find = (id: string) => root!.find(id);

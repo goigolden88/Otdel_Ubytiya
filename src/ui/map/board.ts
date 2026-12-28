@@ -475,6 +475,7 @@ export function board(does: BoardDoes): Board {
     if (!target || !scene) return;
     target.scrollIntoView({ block: 'nearest' }); // низкий экран: карта листается
     const sheet = scene.getBoundingClientRect(), area = target.getBoundingClientRect(), k = plan!.width / sheet.width;
+    if (!sheet.width) return;               // карты уже нет на странице
     const up = (area.top - sheet.top) * k, above = up > ARROW * k;
     arrow.append(svg('g', { transform: `translate(${n((area.left + area.width / 2 - sheet.left) * k)} ${n(above ? up + 3 * k : (area.bottom - sheet.top - 3) * k)}) scale(${n(k)} ${n(above ? k : -k)})` },
       svg('path', { class: 'arrow', d: 'M0 0L-13 -15H-5.5V-29H5.5V-15H13Z' })));
