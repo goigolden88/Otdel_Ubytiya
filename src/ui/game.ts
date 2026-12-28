@@ -20,14 +20,14 @@ import { adviser } from './adviser.ts';
 import { aims, STATION, type Aim, type Aims, type Chosen } from './aims.ts';
 import type { Gone } from './case.ts';
 import { checkWindow } from './check.ts';
-import { DEAL_TEXTS, dealWindow, type Deal, type Done } from './deal.ts';
+import { DEAL_TEXTS, dealMove, dealWindow, type Deal, type Done } from './deal.ts';
 import { button, el, fill, within } from './dom.ts';
 import { eventWindow } from './event.ts';
 import { hintGuide } from './hints.ts';
 import { artOf, board, casesAt, samePlace } from './map/board.ts';
 import { eventPicture, type ActIcon } from './map/pictures.ts';
 import { lastTurn, story, type PlaceId } from './map/story.ts';
-import { moveTerms, planBonus, type Offer } from './offers.ts';
+import { conditions, moveTerms, NOTE_MEANS, planBonus, type Offer } from './offers.ts';
 import { toMove, total, type Outcome } from './outcome.ts';
 import { news, panel, type Act, type Asked } from './panel.ts';
 import { papers } from './papers.ts';
@@ -183,6 +183,15 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
     render();
   }
 
+  // Обещанная подпись: дело — соседа, мне она ничего не даёт. Пока её ставит только советчик.
+  function repay(id: number): void {
+    const before = party.game;
+    become(act(before, { kind: 'repay', case: id }));
+    result(before, [], 'Подпись по расписке поставлена. ');
+    answered();
+    render();
+  }
+
   // Что дал мне ход без кубика — из журнала.
   function result(before: Game, cases: readonly number[], words = ''): { points: number; closed: boolean } {
     const added = party.game.log.slice(before.log.length);
@@ -233,6 +242,8 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
       const { contracts } = district(party.game, ME);
       const { points, closed } = result(done.before, [done.case], done.deal === 'move' ? `Договор № ${contracts} заключён. ` : 'Дело переслано. ');
       leave(done.before, done.case, closed ? 'left' : 'sent', points, place(done.to, party.game));
+      // Условий было два — сказано, сколько вышло: столько же, сколько стояло на кнопке.
+      if (closed && party.game.rules.options.notes) last = { ...last!, words: `Договор № ${contracts} заключён: ${signed(points)}${last!.plan ? ' вместе с личным планом' : ''}. ` };
     }
     windowClosed();
   }
@@ -316,7 +327,9 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
     refused = pointed = null;
     switch (move.kind) {
       case 'sign': return sign(move.case);
-      case 'move': case 'send': return make(move.kind, move.case, move.to);
+      case 'move': return make('move', move.case, move.to, move.note);
+      case 'send': return make('send', move.case, move.to);
+      case 'repay': return repay(move.case);
       case 'force': return risk.roll({ for: 'force', case: move.case });
       case 'meeting': return risk.roll({ for: 'meeting', cases: move.cases });
       case 'raid': return risk.roll({ for: 'raid', zone: move.zone });
@@ -501,16 +514,17 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
     run();
   };
 
-  // Даром — сразу; отдаётся печать или рвётся серия вымпелов — сперва вопрос на листе.
+  // Даром — сразу; отдаётся печать, рвётся серия вымпелов или возьмут и расписку — сперва вопрос
+  // на листе: расписку дают только его кнопкой.
   function agree(kind: Deal, id: number, offer: Offer): void {
-    if (offer.fee || breaks(party.game)) return ask({ kind: 'deal', deal: kind, id, offer });
+    if (offer.fee || offer.note?.why === null || breaks(party.game)) return ask({ kind: 'deal', deal: kind, id, offer });
     go(() => make(kind, id, offer.to))();
   }
   const breaks = (g: Game): boolean => g.turn!.clean && district(g, ME).streak > 0;
 
-  function make(kind: Deal, id: number, to: number): void {
+  function make(kind: Deal, id: number, to: number, noted = false): void {
     const before = party.game;
-    become(playOn(act(before, { kind, case: id, to }), party.styles));
+    become(playOn(act(before, dealMove(kind, id, to, noted)), party.styles));
     dealClosed({ deal: kind, case: id, to, before });
   }
 
@@ -546,6 +560,14 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
     if (question?.kind !== 'deal') return null;
     const { deal: kind, id, offer } = question, c = findCase(g, ME, id)!.case, { streak } = district(g, ME);
     const { now, contract, later } = moveTerms(g, ME, c), plan = planBonus(g, c);
+    const choices = conditions(offer).map((one) => ({ ...one, id: one.note ? 'noteGo' : 'dealGo', run: go(() => make(kind, id, offer.to, one.note)) }));
+    if (choices.length) {
+      return {
+        title: `${chief(offer.to, g)}: на каких условиях?`, no, yes: { choices, means: offer.note?.why === null ? NOTE_MEANS : null },
+        lines: [...offer.lines, `Договор № ${contract} — ещё ${signed(later)} в отчёте.${plan ? ' Личный план — уже в баллах на кнопках.' : ''}`,
+          ...(breaks(g) ? [`Серия вымпелов прервётся: подряд — ${streak}.`] : [])],
+      };
+    }
     return {
       title: `${caseText(g, c).name} → ${chief(offer.to, g)}`, no,
       lines: [...offer.lines, ...(kind === 'move' ? [`Вам: ${signed(now + plan)} сразу${plan ? ' — вместе с личным планом' : ''}, договор № ${contract} — ещё ${signed(later)} в отчёте.`] : []),
@@ -671,6 +693,7 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
     map.draw(g, chosen, targets);
     helper.frame(g, chosen, question && (question.kind === 'deal' ? { kind: 'deal', move: { kind: question.deal, case: question.id, to: question.offer.to } } : question));
     screen.className = `field${helper.on() ? ' advised-field' : ''}${watching ? ' watching' : ''}`;
+    sheetBox.className = question?.kind === 'deal' && question.offer.note ? 'panel bargaining' : 'panel';
     fill(sheetBox, ...panel(g, { chosen, advice: { card: cardWaits(party) || reading ? [] : helper.card(), line: reading ? [] : helper.line() }, reading, acts: actsNow(g), trace: traces(g), trail: papers(g), gone, asked: asked(g), planned: last?.plan ?? 0, refused: refused?.why ?? null, pick: question?.kind === 'gather' ? touch : pick,
       gather: targets.gather, pointed: hint ? `Ход — жетоном на карте. ${chief(pointed!, g)}: ${hint.words}${hint.note ? `. ${hint.note}` : ''}.` : null }));
     fill(journal, ...news(g));

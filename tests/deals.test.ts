@@ -1,17 +1,24 @@
 // Договоры человека с соседями: что обещает окно, просьбы ботов и ответы на них.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { BotStyle } from '../src/data/bots.ts';
+import type { BotStyle, Word } from '../src/data/bots.ts';
+import type { Habit } from '../src/data/habits.ts';
 import type { Players } from '../src/data/tables.ts';
-import { answerNeighbour, ME, myConsentAsk, playOn, playToMe, restoreParty, type Party } from '../src/party.ts';
+import {
+  answerNeighbour, createParty, isMyTurn, ME, myConsentAsk, playOn, playToMe, restoreParty, waitsForMe, type Party,
+} from '../src/party.ts';
 import { paysFee } from '../src/rules/bots.ts';
 import { act } from '../src/rules/game.ts';
 import { legalMoves } from '../src/rules/moves.ts';
-import type { Game } from '../src/rules/types.ts';
-import { moveOffers, moveTerms, sendOffers } from '../src/ui/offers.ts';
+import type { Game, LogEntry } from '../src/rules/types.ts';
+import { gameScreen, type FieldDoes } from '../src/ui/game.ts';
+import { conditions, moveOffers, moveTerms, neighbourWord, sendOffers, type Offer } from '../src/ui/offers.ts';
 import { outcome, toMove } from '../src/ui/outcome.ts';
 import { protocol } from '../src/ui/protocol.ts';
-import { END, lay, LOOSE, paper, playToTurn, STRICT, withDie } from './table.ts';
+import { installDom, show } from './dom.ts';
+import { END, lay, LOOSE, paper, playToTurn, reply, STRICT, withDie } from './table.ts';
+
+installDom();
 
 const words = (g: Game): string => protocol(g).flatMap((b) => b.lines).join('\n');
 
@@ -168,6 +175,255 @@ test('просьба в последнем квартале: любой отве
     assert.equal(g.districts[1]!.contracts, answer === 'refuse' ? 0 : 1);
     assert.equal(g.log.some((e) => e.kind === 'points' && e.seat === 1 && e.why === 'contracts'), answer !== 'refuse');
   }
+});
+
+// ── Под расписку: прошу я ──
+
+const NOISY: [Habit, Habit] = ['whistle', 'stock']; // «лишний» там, где запреты LOOSE
+const ON = { options: { notes: true } };
+// Тот же стол, но с расписками, и у соседа слева открыто дело: подписывать у него есть что.
+const noted = (change: (g: Game) => void = () => {}, players: Players = 4): Party => ({
+  styles: Array.from({ length: players - 1 }, (): BotStyle => 'paper'), read: 1,
+  game: lay(players, (g) => {
+    g.districts[ME]!.open = [paper(1, 2), paper(2, 3)];
+    Object.assign(g.districts[1]!, { bans: [...LOOSE], open: [paper(10, 2, 0, NOISY)] });
+    change(g);
+  }, ON),
+});
+const said = (o: Offer) => conditions(o).map(({ label, gain, why }) => [label, gain, why]);
+const does: FieldDoes = { moved() {}, title() {}, protocol() {}, rules() {}, report() {}, ask() {}, answered() {} };
+const field = (p: Party) => show(gameScreen(p, does));
+
+test('два условия: у каждого — свои баллы, вместе с личным планом', () => {
+  assert.deepEqual(said(offer(noted(), 1, 1)), [['Как обычно', 1, null], ['Под расписку', 3, null]]);
+  assert.deepEqual(said(offer(noted(), 2, 1)), [['За печать', 3, null], ['Под расписку', 5, null]]);
+  const planned = noted((g) => { Object.assign(g.districts[ME]!, { plan: 'tail', planDone: 1 }); });
+  assert.deepEqual(said(offer(planned, 2, 1)), [['За печать', 6, null], ['Под расписку', 8, null]]);
+});
+
+test('одного условия нет — у него причина, у каждой беды своя; другое остаётся', () => {
+  const mine = (change: (g: Game) => void) => said(offer(noted(change), 2, 1));
+  for (const [change, why] of [
+    [(g) => { g.districts[1]!.open = []; }, 'у соседа нет открытых дел'],
+    [(g) => { g.districts[ME]!.owes = { to: 2, quarter: 2 }; }, 'вы ещё должны: Сова'],
+    [(g) => { g.districts[ME]!.branded = true; }, 'вам не верят: клеймо'],
+    [(g) => { g.quarter = g.rules.quarters; }, 'последний квартал'],
+  ] as [(g: Game) => void, string][]) assert.deepEqual(mine(change), [['За печать', 3, null], ['Под расписку', 5, why]]);
+  const poor = noted((g) => { g.districts[ME]!.seals = 0; });
+  assert.deepEqual(said(offer(poor, 2, 1)), [['За печать', 3, 'нет печати'], ['Под расписку', 5, null]]);
+  assert.equal(offer(poor, 2, 1).why, null, 'сосед доступен');
+  assert.match(offer(poor, 2, 1).lines.join(), /^Возьмёт расписку вместо печати; участку \+1 балл$/);
+  // Нельзя ни то ни другое: общая помеха одна на оба, а без печати и с долгом у каждого своя.
+  for (const [, , why] of said(offer(noted(), 1, 3))) assert.equal(why, 'зверь и там «лишний»');
+  const stuck = offer(noted((g) => { Object.assign(g.districts[ME]!, { seals: 0, branded: true }); }), 2, 1);
+  assert.deepEqual([stuck.why, ...said(stuck).map(([, , why]) => why)], ['нужна печать, а её нет', 'нет печати', 'вам не верят: клеймо']);
+  // С клеймом печать просят и за тонкое дело — и сказано за что.
+  assert.match(offer(noted((g) => { g.districts[ME]!.branded = true; }), 1, 1).lines.join(), /^Примет за печать: на вас клеймо;/);
+});
+
+test('условие одно — как без расписок: «Смежник», партия без ключа; даром — сразу, без вопроса', () => {
+  const duel = noted((g) => { g.districts[2]!.bans = [...LOOSE]; }, 2);
+  assert.deepEqual(said(offer(duel, 1, 2)), []);
+  assert.deepEqual(said(offer(party(4), 1, 1)), []);
+  const { game } = noted((g) => { g.districts[1]!.open = []; }), p: Party = { game, styles: ['paper', 'paper', 'paper'], read: 1 }, page = field(p);
+  page.press('piece-1');
+  page.press('go-move-1');
+  assert.ok(!page.has('asked'));
+  assert.equal(p.game.districts[1]!.residents[0]!.id, 1);
+});
+
+test('расписку дают только её кнопкой: жетон спрашивает, на листе и в окне — оба условия и причины', () => {
+  const p = noted(), before = p.game, page = field(p);
+  page.press('piece-1');
+  page.press('go-move-1');
+  assert.equal(p.game, before, 'касание жетона ничего не отдаёт');
+  assert.match(page.text('asked'), /^Крот: на каких условиях\?Как обычно · \+1Под расписку · \+3Расписка: в следующий ход — ваша подпись на его деле/);
+  page.press('mapNo');
+  assert.ok(!page.has('asked') && p.game === before);
+  page.press('go-move-1');
+  page.press('noteGo');
+  assert.deepEqual([p.game.districts[ME]!.points, p.game.districts[ME]!.owes], [3, { to: 1, quarter: 2 }]);
+  assert.match(page.text('turnLine'), /^Договор № 1 заключён: \+3\. /);
+
+  const sheet = noted(), shown = field(sheet);
+  shown.press('piece-2');
+  shown.press('move-2');
+  assert.match(shown.text('offers'), /За печать · \+3Под расписку · \+5Расписка: в следующий ход.*За печать · \+3Под расписку · \+5зверь и там «лишний»$/s);
+  assert.ok(!shown.can('note-3') && !shown.can('to-3'));
+  shown.press('note-1');
+  assert.deepEqual([sheet.game.districts[ME]!.points, sheet.game.districts[ME]!.seals], [5, 2]);
+
+  const owing = noted((g) => { g.districts[ME]!.owes = { to: 2, quarter: 2 }; }), pale = field(owing);
+  pale.press('piece-2');
+  pale.press('go-move-1');
+  assert.ok(pale.can('dealGo') && !pale.can('noteGo'));
+  assert.match(pale.text('asked'), /Под расписку · \+5вы ещё должны: Сова/);
+  assert.doesNotMatch(pale.text('asked'), /Расписка: в следующий/);
+});
+
+test('печати нет, а расписку возьмут: жетон не серый и говорит о ней, но спрашивает и он', () => {
+  const p = noted((g) => { g.districts[ME]!.seals = 0; }), before = p.game, page = field(p);
+  page.press('piece-2');
+  assert.match(page.html(), /под расписку \+5/);
+  assert.doesNotMatch(page.html(), /нет печати/);
+  page.press('go-move-1');
+  assert.equal(p.game, before);
+  assert.ok(!page.can('dealGo') && page.can('noteGo'));
+  assert.match(page.text('asked'), /За печать · \+3Под расписку · \+5нет печати/);
+  page.press('noteGo');
+  assert.equal(p.game.districts[ME]!.points, 5);
+});
+
+test('300 партий с расписками: сколько на кнопке, столько и прибавилось, — и на листе, и в окне', () => {
+  const seen = { usual: 0, note: 0, planned: 0, sheet: 0, window: 0 }, whys = new Set<string>();
+  const sumOn = (words: string): number => Number(/· ([+−]\d+)/.exec(words)![1]!.replace('−', '-'));
+  for (let seed = 1; seed <= 300; seed++) {
+    const { styles, game } = createParty((2 + seed % 5) as Players, seed, null, ON.options);
+    let g = playToTurn(game, styles), given = false;
+    while (!g.result) {
+      let next: Game | null = null;
+      for (const c of [...g.districts[ME]!.open, ...g.zones.flat()]) {
+        const now: Party = { game: g, styles, read: g.quarter };
+        for (const one of moveOffers(now, c)) {
+          for (const { note, gain, why } of conditions(one)) {
+            if (why !== null) { whys.add(why.replace(/:.*/, '')); continue; }
+            const after = playOn(act(g, { kind: 'move', case: c.id, to: one.to, ...(note ? { note } : {}) }), styles);
+            assert.equal(after.districts[ME]!.points - g.districts[ME]!.points, gain, `зерно ${seed}, квартал ${g.quarter}`);
+            assert.deepEqual(after.districts[ME]!.owes, note ? { to: one.to, quarter: g.quarter + 1 } : g.districts[ME]!.owes);
+            seen[note ? 'note' : 'usual']++;
+            if (after.log.slice(g.log.length).some((e) => e.kind === 'planDone' && e.seat === ME)) seen.planned++;
+            if (!note || given) continue;
+            // Тот же ход кнопками: в чётных партиях — с карты, в нечётных — из окна «Кому».
+            const p: Party = { ...now }, page = field(p), way = seed % 2 ? 'window' : 'sheet', id = way === 'window' ? `note-${one.to}` : 'noteGo';
+            if (!page.has(`piece-${c.id}`)) continue; // тесная зона: зверя сперва открывают
+            page.press(`piece-${c.id}`);
+            page.press(way === 'window' ? `move-${c.id}` : `go-move-${one.to}`);
+            assert.equal(sumOn(page.text(id)), gain);
+            page.press(id);
+            assert.deepEqual(p.game, after);
+            assert.match(page.text('turnLine'), new RegExp(`заключён: \\+${gain}[ .]`));
+            seen[way]++;
+            [next, given] = [after, true];
+          }
+        }
+      }
+      // Расписку дают в каждой третьей партии и не платят: дальше — долг, иск и клеймо.
+      if (next && seed % 3 === 0) g = next;
+      g = playToTurn(act(g, legalMoves(g).find((m) => m.kind === 'sign') ?? END), styles);
+    }
+  }
+  assert.ok(seen.usual > 1000 && seen.note > 1000 && seen.planned > 30 && seen.sheet > 50 && seen.window > 50, JSON.stringify(seen));
+  for (const why of ['вам не верят', 'вы ещё должны', 'последний квартал', 'у соседа нет открытых дел']) assert.ok(whys.has(why), `ни разу: ${why}`);
+});
+
+// ── Под расписку: просят меня ──
+
+function askedNoted(change: (g: Game) => void = () => {}): Party {
+  const g = lay(3, (t) => {
+    Object.assign(t.districts[ME]!, { bans: [...LOOSE], open: [paper(20, 2, 0, NOISY)] });
+    t.districts[2]!.bans = [...STRICT];
+  }, ON);
+  const his = structuredClone(act(g, END));
+  Object.assign(his.districts[1]!, { open: [paper(1, 3)], bans: [...STRICT] });
+  his.zones = his.zones.map(() => []);
+  his.words = ['honest', 'honest', 'never'];
+  change(his);
+  return { game: act(his, { kind: 'move', case: 1, to: ME, note: true }), styles: ['trade', 'paper'], read: 1 };
+}
+
+test('окно просьбы под расписку: три кнопки, баллы соседу — по его условию, что должен мне — сказано', () => {
+  const p = askedNoted(), page = field(p);
+  assert.deepEqual(myConsentAsk(p.game), { from: 1, case: 1, note: true });
+  assert.deepEqual(['refuseIt', 'feeIt', 'acceptIt'].map((id) => page.text(id)), ['Отказать', 'За печать', 'Под расписку']);
+  assert.match(page.text('window'), /в свой следующий ход Крот должен подпись на вашем деле; не поставит — вам \+1/);
+  assert.match(page.text('window'), /Расписок не давал: слово не проверено/);
+  assert.match(page.text('dealTerms'), /Вам\+1Крот, сразу\+5/);
+  assert.match(page.text('window'), /За печать — она вместо подписи, а соседу сразу \+3/);
+
+  // Обычная просьба в такой партии — «Принять»; без расписок окно прежнее, о слове — ни слова.
+  const usual = askedNoted(), game = structuredClone(usual.game);
+  delete (game.ask as { note?: true }).note;
+  const plain = field({ ...usual, game });
+  assert.deepEqual(['feeIt', 'acceptIt'].map((id) => plain.text(id)), ['За печать', 'Принять']);
+  assert.match(plain.text('dealTerms'), /Крот, сразу\+3/);
+  assert.doesNotMatch(plain.text('window'), /[Рр]асписка:/);
+  const before = field({ ...asked(), read: 1 });
+  assert.equal(before.text('feeIt'), 'Принять за печать');
+  assert.doesNotMatch(before.text('window'), /[Рр]асписк/);
+});
+
+test('ответы на просьбу под расписку: принять, за печать, отказать — и печати не дали; после записи вопрос тот же', () => {
+  const press = (p: Party, id: string) => {
+    const page = field(p);
+    page.press(id);
+    return { page, me: p.game.districts[ME]!, his: p.game.districts[1]! };
+  };
+  const taken = press(askedNoted(), 'acceptIt');
+  assert.deepEqual([taken.me.points, taken.me.seals, taken.his.points, taken.his.owes], [1, 2, 5, { to: ME, quarter: 2 }]);
+  assert.match(taken.page.text('turnLine'), /Зверь поселился у вас/);
+  const paid = press(askedNoted(), 'feeIt');
+  assert.deepEqual([paid.me.points, paid.me.seals, paid.his.points, paid.his.seals, paid.his.owes], [1, 3, 3, 1, null]);
+  for (const [id, change, words] of [['refuseIt', () => {}, /Вы отказали/], ['feeIt', (g: Game) => { g.districts[1]!.seals = 0; }, /печати не будет, сделки нет/]] as const) {
+    const p = askedNoted(change), was = p.game, { page } = press(p, id);
+    assert.deepEqual(p.game.districts, was.districts);
+    assert.equal(p.game.turn!.refused, true);
+    assert.match(page.text('turnLine'), words);
+    assert.ok(p.game.log.some((e) => e.kind === 'consent' && e.answer === (id === 'refuseIt' ? 'refuse' : 'noDeal')));
+  }
+  const p = askedNoted(), again = restoreParty(JSON.parse(JSON.stringify(p)))!;
+  assert.deepEqual(again, p);
+  assert.equal(field(again).text('window'), field(p).text('window'));
+});
+
+test('слово соседа — четыре вида; погасшая сама расписка в счёт не идёт', () => {
+  const g = noted().game, log = (...more: LogEntry[]): Game => ({ ...g, log: [...g.log, ...more] });
+  const kept = (seat: number): LogEntry => ({ kind: 'repaid', seat, to: ME, case: 10, signs: 1 });
+  const with1 = (game: Game, change: object): Game => ({ ...game, districts: game.districts.map((d, seat) => (seat === 1 ? { ...d, ...change } : d)) });
+  assert.equal(neighbourWord(g, 1), 'Расписок не давал: слово не проверено');
+  assert.equal(neighbourWord(log({ kind: 'noteVoid', seat: 1, to: ME }, kept(2)), 1), 'Расписок не давал: слово не проверено');
+  assert.equal(neighbourWord(log(kept(1), kept(1), { kind: 'noteVoid', seat: 1, to: ME }), 1), 'Держал слово: 2 из 2');
+  assert.equal(neighbourWord(with1(g, { owes: { to: 3, quarter: 2 } }), 1), 'Ещё должен: Выдра');
+  assert.equal(neighbourWord(with1(g, { owes: { to: ME, quarter: 2 } }), 1), 'Ещё должен: вам');
+  assert.equal(neighbourWord(with1(log(kept(1)), { owes: { to: 3, quarter: 2 } }), 1), 'Держал слово: 1 из 1. Ещё должен: Выдра');
+  assert.equal(neighbourWord(with1(log(kept(1)), { branded: true }), 1), 'Клеймо: не держит');
+  // На листе участка — то же; без расписок о слове не говорят.
+  const page = field({ ...noted(), game: with1(g, { branded: true }) });
+  page.press('place-d1');
+  assert.match(page.text('panel'), /Клеймо: не держит/);
+  const plain = field({ ...party(4), read: 1 });
+  plain.press('place-d1');
+  assert.doesNotMatch(plain.text('panel'), /слово|[Рр]асписк/);
+});
+
+test('нрав соседей подменили — окно просьбы и лист участка те же до буквы', () => {
+  let windows = 0, sheets = 0;
+  for (let seed = 1; seed <= 20; seed++) {
+    const { styles, game } = createParty((3 + seed % 4) as Players, seed, null, ON.options);
+    let g = game;
+    while (!g.result) {
+      if (isMyTurn(g) && !g.turn!.signed || myConsentAsk(g)) { // листы — раз за ход
+        const looks = [g, { ...g, words: g.words!.map((word, seat): Word => (seat === ME || word === 'never' ? 'honest' : 'never')) }].map((one) => {
+          const page = field({ game: one, styles, read: one.quarter });
+          if (myConsentAsk(one)) return page.text('window');
+          return one.districts.map((_, seat) => { page.press(`place-d${seat}`); return page.text('panel'); }).join('\n') + page.html();
+        });
+        assert.equal(looks[1], looks[0], `зерно ${seed}, квартал ${g.quarter}`);
+        if (myConsentAsk(g)) windows++;
+        else sheets++;
+      }
+      g = isMyTurn(g) ? act(g, legalMoves(g).find((m) => m.kind === 'sign') ?? END) : waitsForMe(g) ? act(g, reply(g) ?? { kind: 'seal', use: true }) : playToMe(g, styles);
+    }
+  }
+  assert.ok(windows > 10 && sheets > 100, `${windows}, ${sheets}`);
+});
+
+test('начатая партия доигрывается по своим правилам: запись помнит, были ли в ней расписки', () => {
+  for (const notes of [true, false]) {
+    const p = createParty(4, 5, null, { notes });
+    assert.equal(p.game.rules.options.notes, notes);
+    assert.deepEqual(restoreParty(JSON.parse(JSON.stringify(p))), p);
+  }
+  assert.deepEqual(createParty(4, 5, null, {}), createParty(4, 5));
 });
 
 // ── Самовывоз ──

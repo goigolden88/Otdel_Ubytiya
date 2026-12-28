@@ -2,6 +2,7 @@
 // кто за кого отвечает; сами ходы делают правила (act), экран только показывает.
 
 import { BOTS, LIARS, type BotStyle, type Word } from './data/bots.ts';
+import type { Options } from './data/options.ts';
 import { DISTRICTS, type Players } from './data/tables.ts';
 import { botMove, paysFee } from './rules/bots.ts';
 import { act, newGame } from './rules/game.ts';
@@ -30,11 +31,12 @@ export interface Decisions {
 // Половина ходов наугад — мерка для расчёта, а не сосед по столу.
 const STYLES: readonly BotStyle[] = (Object.keys(BOTS) as BotStyle[]).filter((style) => style !== 'novice');
 
-// own — участок, который человек выбрал сам; null — какой выпадет.
-export function createParty(players: Players, seed: number, own: number | null = null): Party {
+// own — участок, который человек выбрал сам; null — какой выпадет. options — другие ответы
+// развилок на эту партию: расписки, пока их ключ выключен, включает адрес (main.ts).
+export function createParty(players: Players, seed: number, own: number | null = null, options: Partial<Options> = {}): Party {
   // Свой случай, не партийный: стили не сдвигают кубика. Первый квартал начинает человек.
   const styles = sample(createRandom(~seed), STYLES, players - 1);
-  const game: Game = { ...newGame({ players, seed }), faces: seating(players, seed, own), words: givenWords(players, seed) };
+  const game: Game = { ...newGame({ players, seed, options }), faces: seating(players, seed, own), words: givenWords(players, seed) };
   return { styles, decisions: { own: 0, adviser: 0 }, game: openQuarter(game, styles) };
 }
 
@@ -145,10 +147,10 @@ export const myRiskAsk = (g: Game): boolean => g.ask?.kind === 'risk' && g.ask.s
 export const cardWaits = ({ game, read }: Party): boolean =>
   !game.result && game.quarter !== read && (game.event !== null || isLast(game));
 
-// Сосед просит принять зверя.
-export function myConsentAsk(g: Game): { from: number; case: number } | null {
+// Сосед просит принять зверя; note — под расписку.
+export function myConsentAsk(g: Game): { from: number; case: number; note?: true } | null {
   const { ask } = g;
-  return ask?.kind === 'consent' && ask.seat === ME ? { from: ask.from, case: ask.case } : null;
+  return ask?.kind === 'consent' && ask.seat === ME ? { from: ask.from, case: ask.case, ...(ask.note ? { note: true } : {}) } : null;
 }
 
 // Я пожаловался на сейф, и не хватило одного.

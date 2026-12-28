@@ -7,12 +7,13 @@ import { answerNeighbour, ME, myConsentAsk, playOn, type Party } from '../party.
 import { act } from '../rules/game.ts';
 import { specialCost } from '../rules/moves.ts';
 import { district, findCase, isSmezhnik } from '../rules/state.ts';
-import type { Case, Game } from '../rules/types.ts';
+import type { Case, Game, Move } from '../rules/types.ts';
+import { bargain } from './bargain.ts';
 import { habitChips } from './case.ts';
 import { button, el } from './dom.ts';
-import { moveOffers, moveTerms, planBonus, sendOffers, type Offer } from './offers.ts';
+import { conditions, moveOffers, moveTerms, neighbourWord, NOTE_MEANS, planBonus, sendOffers, type Offer } from './offers.ts';
 import { caseFacts, late, term, type Sheet } from './sheet.ts';
-import { chief, count, place, side } from './words.ts';
+import { chief, count, place, side, signed } from './words.ts';
 
 export type Deal = 'move' | 'send';
 
@@ -20,6 +21,9 @@ export const DEAL_TEXTS: Readonly<Record<Deal, { title: string; button: string }
   move: { title: 'Переселение', button: 'Переселить' },
   send: { title: 'Переслать по принадлежности', button: 'Переслать' },
 };
+
+export const dealMove = (deal: Deal, id: number, to: number, noted: boolean): Move =>
+  (deal === 'move' && noted ? { kind: deal, case: id, to, note: true } : { kind: deal, case: id, to });
 
 // Дело ушло к соседу; before — партия до просьбы.
 export interface Done { deal: Deal; case: number; to: number; before: Game }
@@ -52,21 +56,26 @@ export function dealWindow(party: Party, sheet: Sheet, does: DealDoes): DealWind
     does.closed(done);
   }
 
-  function offerRow(deal: Deal, c: Case, { to, here, lines, fee, why }: Offer): HTMLElement {
-    const g = party.game, at = side(g, ME, to), automat = isSmezhnik(g, to);
-    const node = button(`to-${to}`, `${DEAL_TEXTS[deal].button}${fee && !why ? ' · −1 печать' : ''}`, 'main', () => {
+  function offerRow(deal: Deal, c: Case, offer: Offer): HTMLElement {
+    const { to, here, lines, fee, why, note } = offer, g = party.game, at = side(g, ME, to), automat = isSmezhnik(g, to);
+    const give = (noted: boolean) => () => {
       // Сосед-бот отвечает сразу: цена уже названа на кнопке.
-      does.become(playOn(act(g, { kind: deal, case: c.id, to }), party.styles));
+      does.become(playOn(act(g, dealMove(deal, c.id, to, noted)), party.styles));
       close({ deal, case: c.id, to, before: g });
-    });
+    };
+    const about = [el('p', '', el('b', '', chief(to, g)), ...(automat ? [] : [` — ${place(to, g)}`]), ' ', el('span', 'side', at)),
+      ...[here, ...lines].map((line) => el('p', '', line))];
+    if (note) {
+      return el('li', 'offer', ...about, bargain(conditions(offer).map((one) => ({ ...one, id: `${one.note ? 'note' : 'to'}-${to}`, run: give(one.note) })), late),
+        ...(note.why === null ? [el('p', 'small', NOTE_MEANS)] : []));
+    }
+    const node = button(`to-${to}`, `${DEAL_TEXTS[deal].button}${fee && !why ? ' · −1 печать' : ''}`, 'main', give(false));
     if (why) {
       node.className = 'plain';
       node.disabled = true;
       node.append(' ', el('span', 'button-note', why));
     } else late(node);
-    return el('li', 'offer',
-      el('p', '', el('b', '', chief(to, g)), ...(automat ? [] : [` — ${place(to, g)}`]), ' ', el('span', 'side', at)),
-      ...[here, ...lines].map((line) => el('p', '', line)), node);
+    return el('li', 'offer', ...about, node);
   }
 
   function open(deal: Deal, id: number): void {
@@ -77,7 +86,7 @@ export function dealWindow(party: Party, sheet: Sheet, does: DealDoes): DealWind
     list.id = 'offers';
     sheet.show(deal, DEAL_TEXTS[deal].title, () => close(null),
       // Переселённый план выполняет, пересланный — нет.
-      caseLine(c, deal === 'move' ? district(g, ME).plan : null), ...(deal === 'move' ? moveGain(g, c) : [el('p', '', 'Баллов вам не даст: дело уйдёт на участок, где зверь «лишний»')]),
+      caseLine(c, deal === 'move' ? district(g, ME).plan : null), ...(deal === 'move' ? moveGain(g, c, offers.some(({ note }) => note?.why === null)) :[el('p', '', 'Баллов вам не даст: дело уйдёт на участок, где зверь «лишний»')]),
       list,
       el('div', 'bar',
         el('p', 'small', `Стоит действий — ${specialCost(g, deal)}, осталось — ${actions}. Особое действие — одно за ход.`
@@ -86,10 +95,10 @@ export function dealWindow(party: Party, sheet: Sheet, does: DealDoes): DealWind
     sheet.hold();
   }
 
-  function moveGain(g: Game, c: Case): HTMLElement[] {
+  function moveGain(g: Game, c: Case, noted: boolean): HTMLElement[] {
     const { now, contract, later } = moveTerms(g, ME, c);
     const plan = planBonus(g, c);
-    const terms = el('ul', 'terms', term('Вам за дело, сразу', now), ...(plan ? [term('Личный план выполнен', plan)] : []), term(`Договор № ${contract}, в годовом отчёте ещё`, later));
+    const terms = el('ul', 'terms', term('Вам за дело, сразу', now), ...(noted ? [term('…а под расписку', moveTerms(g, ME, c, true).now)] : []), ...(plan ? [term('Личный план выполнен', plan)] : []), term(`Договор № ${contract}, в годовом отчёте ещё`, later));
     terms.id = 'dealTerms';
     return [terms];
   }
@@ -101,8 +110,8 @@ export function dealWindow(party: Party, sheet: Sheet, does: DealDoes): DealWind
     if (!ask) return;
     const { from } = ask, c = findCase(g, from, ask.case)!.case;
     const who = chief(from, g), rival = district(g, from), me = district(g, ME);
-    const { hostGain, maxSeals } = g.rules.numbers;
-    const { now, contract, later } = moveTerms(g, from, c);
+    const { hostGain, maxSeals, suitGain } = g.rules.numbers, { notes } = g.rules.options, noted = ask.note === true;
+    const { now, contract, later } = moveTerms(g, from, c, noted);
     const reply = (id: string, label: string, answer: 'accept' | 'fee' | 'refuse', className: string) =>
       late(button(id, label, className, () => {
         const next = answerNeighbour(party, answer);
@@ -115,16 +124,20 @@ export function dealWindow(party: Party, sheet: Sheet, does: DealDoes): DealWind
       term('Вам', hostGain), term(`${who}, сразу`, now), term(`${who}, договор № ${contract}, в годовом отчёте ещё`, later));
     terms.id = 'dealTerms';
     const answers = el('div', 'answers',
-      reply('refuseIt', 'Отказать', 'refuse', 'plain'), reply('feeIt', 'Принять за печать', 'fee', 'plain'),
-      reply('acceptIt', 'Принять', 'accept', 'main'));
+      reply('refuseIt', 'Отказать', 'refuse', 'plain'), reply('feeIt', notes ? 'За печать' : 'Принять за печать', 'fee', 'plain'),
+      reply('acceptIt', noted ? 'Под расписку' : 'Принять', 'accept', 'main'));
+    const seal = noted ? `За печать — она вместо подписи, а соседу сразу ${signed(moveTerms(g, from, c).now)}. Сосед вправе не дать: тогда сделки нет`
+      : 'За печать — вам ещё и она, но сосед вправе не дать: тогда сделки нет';
     sheet.show('consent', 'Просьба соседа', does.title,
       el('p', '', el('b', '', who), ` — ${place(from, g)} `, el('span', 'side', side(g, ME, from)),
-        ` просит принять зверя ${whereFrom(g, from, c.id)}`),
+        ` просит принять зверя ${whereFrom(g, from, c.id)}${noted ? ' — под расписку' : ''}`),
       caseLine(c), el('p', '', 'У вас законен: поселится жильцом, без дела'),
+      ...(noted ? [el('p', 'rule', `Расписка: в свой следующий ход ${who} должен подпись на вашем деле; не поставит — вам ${signed(suitGain)}`)] : []),
+      ...(notes ? [el('p', '', neighbourWord(g, from))] : []),
       terms,
       el('p', '', `Сейчас у соседа: договоров — ${rival.contracts}, печатей — ${rival.seals}, баллов — ${count(rival.points)}`),
       el('p', 'small', !rival.seals ? 'Попросите печать — сделки не будет: у соседа её нет'
-        : `За печать — вам ещё и она, но сосед вправе не дать: тогда сделки нет${me.seals < maxSeals ? '' : `. Печатей у вас ${me.seals}, больше не хранят: ещё одна пропадёт`}`),
+        : `${seal}${me.seals < maxSeals ? '' : `. Печатей у вас ${me.seals}, больше не хранят: ещё одна пропадёт`}`),
       el('div', 'bar', ...sheet.hint('consent'), answers));
   }
 

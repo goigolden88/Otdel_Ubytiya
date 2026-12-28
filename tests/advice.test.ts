@@ -443,9 +443,9 @@ function field(game: Game, on = true, rules: (section?: string) => void = () => 
 }
 // На чём сейчас знак советчика.
 const marked = (page: ReturnType<typeof show>): string | null =>
-  /<(?:\w+) [^>]*?\badvised\b(?!-)[^>]*>/.exec(page.html())?.[0].match(/(?:place|piece|go|tab|sign|force|move|send|meeting|raid)-[\w-]+|dealGo|gatherGo|mapNo|takeRisk|refuseRisk|paySeal|skipSeal|payAudit|takeAudit|acceptIt|feeIt|refuseIt|endTurn|endAnyway|keepWorking|tabPlace|adviceLine|folder|complaint|throw|toReport|toSafe|onReport-\d|onSafe-\d/)?.[0] ?? null;
+  /<(?:\w+) [^>]*?\badvised\b(?!-)[^>]*>/.exec(page.html())?.[0].match(/(?:place|piece|go|tab|sign|force|move|send|meeting|raid)-[\w-]+|note-\d|noteGo|dealGo|gatherGo|mapNo|takeRisk|refuseRisk|paySeal|skipSeal|payAudit|takeAudit|acceptIt|feeIt|refuseIt|endTurn|endAnyway|keepWorking|tabPlace|adviceLine|folder|complaint|throw|toReport|toSafe|onReport-\d|onSafe-\d/)?.[0] ?? null;
 
-test('знак ведёт к ходу: касаясь только его, доходишь до окна или до самого хода', () => {
+both('знак ведёт к ходу: касаясь только его, доходишь до окна или до самого хода', (notes) => {
   const reached = new Set<string>();
   for (let seed = 0; seed < 60; seed++) {
     const players = TABLE_SIZES[seed % 5]!, party = createParty(players, seed);
@@ -457,6 +457,12 @@ test('знак ведёт к ходу: касаясь только его, до�
       }
       const advice = advise(g, NOTHING)!, { page, party: mine } = field(g);
       assert.match(page.text('advice'), /Советчик/);
+      // Поставить обещанную подпись рукой пока нечем: знак — у участка того, кому должен.
+      if (advice.move.kind === 'repay') {
+        assert.equal(marked(page), `place-d${district(g, ME).owes!.to}`);
+        g = playOn(act(g, advice.move), party.styles);
+        continue;
+      }
       for (let taps = 0; mine.game === g && !page.has('window'); taps++) {
         const at = marked(page);
         assert.ok(at && taps < 7, `тупик: ${JSON.stringify(advice.move)}, знак ${at}, зерно ${seed}`);
@@ -465,11 +471,11 @@ test('знак ведёт к ходу: касаясь только его, до�
       }
       if (page.has('window')) assert.ok(marked(page) && page.has('windowAdvice'), `окно без совета: ${JSON.stringify(advice.move)}`);
       else if (mine.game !== g) assert.deepEqual(mine.game, playOn(act(g, advice.move), mine.styles), `сделан не тот ход: ${JSON.stringify(advice.move)}`);
-      reached.add(advice.move.kind);
+      reached.add(advice.move.kind === 'move' && advice.move.note ? 'note' : advice.move.kind);
       g = playOn(act(g, advice.move), party.styles);
     }
   }
-  for (const kind of ['sign', 'force', 'meeting', 'raid', 'move', 'folder', 'end']) assert.ok(reached.has(kind), kind);
+  for (const kind of ['sign', 'force', 'meeting', 'raid', 'move', 'folder', 'end', ...(notes ? ['note'] : [])]) assert.ok(reached.has(kind), kind);
 });
 
 const table = (): Game => lay(4, (g) => {

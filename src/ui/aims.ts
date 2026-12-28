@@ -7,7 +7,7 @@ import { caseValue, isLawful, district, findCase, jubileeValue, neighbours, work
 import type { Case, Game } from '../rules/types.ts';
 import type { ActIcon } from './map/pictures.ts';
 import type { PlaceId } from './map/story.ts';
-import { ALREADY_HOSTED, moveOffers, moveTerms, NO_SEAL, planBonus, sendOffers, UNLAWFUL_THERE, type Offer } from './offers.ts';
+import { ALREADY_HOSTED, moveOffers, NO_SEAL, planBonus, sendOffers, UNLAWFUL_THERE, type Offer } from './offers.ts';
 import { stakes, toMove } from './outcome.ts';
 import { isAutomat, percent, signed } from './words.ts';
 
@@ -75,10 +75,13 @@ function forCase(party: Party, c: Case, here: PlaceId, inZone: boolean, does: Ai
     const kind = !isLawful(district(g, to), c) && inZone ? 'send' : 'move';
     const offer = (kind === 'move' ? moves : sends).find((one) => one.to === to);
     if (!offer) continue;
-    const gain = signed(moveTerms(g, ME, c).now + plan);
+    // Печати нет, а расписку возьмут — жетон о ней; можно и так и так — о ней скажет лист.
+    const { usual, note } = offer, noted = note?.why === null ? `под расписку ${signed(note.gain)}` : null, only = usual.why !== null && noted;
+    const gain = signed(usual.gain);
     seats.set(to, {
-      id: `go-${kind}-${to}`, at: { seat: to }, icon: kind, why: offer.why, note: offer.lines.join('. '), run: () => does.deal(kind, c.id, offer),
-      words: offer.why ? short(offer.why) : kind === 'send' ? 'переслать' : offer.fee ? `за печать ${gain}` : `поселить ${gain}`,
+      id: `go-${kind}-${to}`, at: { seat: to }, icon: kind, why: offer.why, run: () => does.deal(kind, c.id, offer),
+      note: [...offer.lines, ...(noted && !only ? [`Или ${noted}`] : [])].join('. '),
+      words: offer.why ? short(offer.why) : kind === 'send' ? 'переслать' : only ? only : offer.fee ? `за печать ${gain}` : `поселить ${gain}`,
     });
   }
   const noForce = whyNot(g, { kind: 'force', case: c.id });

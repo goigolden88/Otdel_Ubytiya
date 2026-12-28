@@ -96,6 +96,29 @@ test('партия сама доходит до отчёта, и она — та
   }
 });
 
+test('с расписками — тоже до отчёта и тем же счётом: советчик предлагает расписку, отвечает на неё и платит', () => {
+  const met = new Set<string>();
+  withNotes(() => {
+    for (const players of TABLE_SIZES) {
+      for (const seed of [1, 2, 3]) {
+        memoryStorage();
+        const party = watching(players, seed), expected = toEnd(party);
+        open(party, { pace: 1 });
+        for (let steps = 0; !party.game.result; steps++) {
+          clock.pass(400);
+          assert.ok(steps < 50_000, `партия стоит: ${JSON.stringify(party.game.ask)}`);
+        }
+        assert.deepEqual(party.game, expected, `за столом ${players}, зерно ${seed}`);
+        for (const e of expected.log) {
+          if (e.kind === 'moved' && e.note) met.add(e.seat === ME ? 'дал' : e.to === ME ? 'взял' : '');
+          else if (e.kind === 'repaid' && e.seat === ME) met.add('заплатил');
+        }
+      }
+    }
+  });
+  for (const what of ['дал', 'взял', 'заплатил']) assert.ok(met.has(what), what);
+});
+
 // ── «Играть самому» на каждом вопросе ──
 
 const asks: Readonly<Record<string, { at(p: Party): boolean; other: string; after(was: Game, now: Game): boolean }>> = {

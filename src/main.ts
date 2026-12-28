@@ -7,6 +7,7 @@ import { adviceMemory } from './advice.ts';
 import { hintMemory, type Hints } from './hints.ts';
 import { markNews, seenNews, unseen } from './news.ts';
 import { NEWS } from './data/news.ts';
+import type { Options } from './data/options.ts';
 import { createParty, restoreParty, type Party } from './party.ts';
 import { erase, load, save } from './save.ts';
 import { fill } from './ui/dom.ts';
@@ -34,8 +35,11 @@ const view = newView();                     // каким оставили по�
 let section: string | null = null;          // раздел «Правил», который открыл советчик
 
 // Прогон и разбор ошибок задают зерно в адресе: ?seed=7, следующая партия — 8.
-const givenSeed = new URLSearchParams(location.search).get('seed');
+const address = new URLSearchParams(location.search), givenSeed = address.get('seed');
 let nextSeed = givenSeed && /^\d+$/.test(givenSeed) ? Number(givenSeed) >>> 0 : null;
+// ?dogovor=1 — новые партии с расписками, пока ключ OPTIONS.notes выключен. Начатая
+// доигрывается по своим правилам: они лежат в самой партии.
+const rules: Partial<Options> = address.get('dogovor') === '1' ? { notes: true } : {};
 
 function takeSeed(): number {
   return nextSeed === null ? Math.floor(Math.random() * 2 ** 32) : nextSeed++;
@@ -47,7 +51,7 @@ function takeSeed(): number {
 function start({ players, own, adviser, watch }: Start): void {
   advice.choose(adviser);
   hints.newParty();
-  party = { ...createParty(players, takeSeed(), own), ...(watch ? { watch } : {}) };
+  party = { ...createParty(players, takeSeed(), own, rules), ...(watch ? { watch } : {}) };
   Object.assign(view, { paused: false, pace: 0, fresh: true });
   save(party);
   open('game', true);

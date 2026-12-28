@@ -89,7 +89,7 @@ export function targets(g: Game, move: Move, chosen: Chosen, asking: Asking | nu
     if (move.kind === 'sign') return [`go-sign-${move.case}`, `piece-${move.case}`, `sign-${move.case}`];
     if (move.kind === 'force') return ['go-force', `force-${move.case}`];
     const { kind, to } = move;
-    if (asking?.move && asking.move.kind === kind && asking.move.case === move.case && asking.move.to === to) return ['dealGo'];
+    if (asking?.move && asking.move.kind === kind && asking.move.case === move.case && asking.move.to === to) return [move.kind === 'move' && move.note ? 'noteGo' : 'dealGo'];
     return [`go-${kind}-${to}`, `${kind}-${move.case}`];
   }
   // Зверь выбран: касание места — уже ход им, а не выбор места.
@@ -116,7 +116,7 @@ function stepWords(g: Game, move: Move, chosen: Chosen, at: string | null): stri
     [/force/, 'Теперь — «выезд».'], [/meeting/, 'Теперь — «собрание».'], [/raid/, 'Теперь — «самовывоз».'],
     [/folder/, 'Теперь — «приписать».'], [/complaint/, 'Теперь — «кляуза».'],
     [/^(go-)?(move|send)-/, `Теперь — надпись в синей рамке, сосед ${to}.`],
-    [/^dealGo/, 'Осталось согласиться — кнопка ниже.'], [/^gatherGo/, 'Все выбраны — кнопка «Собрать» ниже.'],
+    [/^dealGo/, 'Осталось согласиться — кнопка ниже.'], [/^noteGo/, 'Осталось согласиться — кнопка «Под расписку».'], [/^gatherGo/, 'Все выбраны — кнопка «Собрать» ниже.'],
   ];
   return (at && rows.find(([id]) => id.test(at))?.[1]) ?? `${whatWords(g, move)}. Показать совет`;
 }
@@ -140,7 +140,8 @@ const answerButton = (g: Game, move: Move): string[] => {
     case 'folder': return ['toReport'];
     case 'door': return [move.folder ? 'toSafe' : 'toNothing'];
     case 'complaint': return [`${move.safe ? 'onSafe' : 'onReport'}-${move.target}`];
-    case 'move': case 'send': return [`to-${move.to}`];
+    case 'move': return [`${move.note ? 'note' : 'to'}-${move.to}`];
+    case 'send': return [`to-${move.to}`];
     default: return [];
   }
 };

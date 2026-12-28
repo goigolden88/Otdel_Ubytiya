@@ -65,15 +65,25 @@ function whyNotHost(g: Game, seat: number, to: number): string | null {
   return null;
 }
 
+// Почему расписки нет; экран говорит о том же короче (src/ui/offers.ts).
+export const NO_NOTE = {
+  off: 'в этой партии расписок нет',
+  last: 'в последнем квартале расписок не берут',
+  branded: 'клеймо: расписок с вас не берут до конца года',
+  owes: 'прежняя расписка не погашена',
+  automat: '«Смежник» расписок не берёт',
+  idle: 'у соседа нет открытых дел: подписывать нечего',
+} as const;
+
 // Почему нельзя под расписку там, где обычное переселение возможно (У-21).
 function whyNotNote(g: Game, seat: number, to: number): string | null {
   const { owes, branded } = district(g, seat);
-  if (!g.rules.options.notes) return 'в этой партии расписок нет';
-  if (isLast(g)) return 'в последнем квартале расписок не берут';
-  if (branded) return 'клеймо: расписок с вас не берут до конца года';
-  if (owes) return 'прежняя расписка не погашена';
-  if (isSmezhnik(g, to)) return '«Смежник» расписок не берёт';
-  return district(g, to).open.length ? null : 'у соседа нет открытых дел: подписывать нечего';
+  if (!g.rules.options.notes) return NO_NOTE.off;
+  if (isLast(g)) return NO_NOTE.last;
+  if (branded) return NO_NOTE.branded;
+  if (owes) return NO_NOTE.owes;
+  if (isSmezhnik(g, to)) return NO_NOTE.automat;
+  return district(g, to).open.length ? null : NO_NOTE.idle;
 }
 
 // Подпись по расписке: ни вето, ни особые действия её не касаются.
