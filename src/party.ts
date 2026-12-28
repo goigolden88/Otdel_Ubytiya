@@ -17,7 +17,14 @@ export interface Party {
   styles: readonly BotStyle[];              // боты по местам, начиная с первого после человека
   read?: number;                            // квартал, карту которого человек уже закрыл
   watch?: boolean;                          // наблюдение: за человека ходит советчик
-  watched?: readonly number[];              // кварталы, где он за него ходил
+  decisions?: Decisions;                    // нет — партию начали в прошлой сборке
+}
+
+// Кто отвечал на вопросы человеку: он сам или, пока он смотрел, советчик.
+export interface Decisions {
+  own: number;
+  adviser: number;
+  partial?: boolean;                        // начало партии не сосчитано
 }
 
 // Половина ходов наугад — мерка для расчёта, а не сосед по столу.
@@ -27,7 +34,7 @@ const STYLES: readonly BotStyle[] = (Object.keys(BOTS) as BotStyle[]).filter((st
 export function createParty(players: Players, seed: number, own: number | null = null): Party {
   // Свой случай, не партийный: стили не сдвигают кубика. Первый квартал начинает человек.
   const styles = sample(createRandom(~seed), STYLES, players - 1);
-  return { styles, game: { ...openQuarter(newGame({ players, seed }), styles), faces: seating(players, seed, own) } };
+  return { styles, decisions: { own: 0, adviser: 0 }, game: { ...openQuarter(newGame({ players, seed }), styles), faces: seating(players, seed, own) } };
 }
 
 // Кто за каким местом (У-18): правила знают только номера мест, а имя, начальник, цвет и
@@ -42,7 +49,16 @@ function seating(players: Players, seed: number, own: number | null): number[] {
 const seated = (faces: unknown, players: number): faces is number[] =>
   Array.isArray(faces) && faces.length === players && new Set(faces).size === players && faces.every((face) => Number.isInteger(face) && face in DISTRICTS);
 
+// Ответили ещё раз. Начало не сосчитано — счёт так и остаётся неполным.
+export function decided({ decisions }: Party, by: 'own' | 'adviser'): Decisions {
+  const was = decisions ?? { own: 0, adviser: 0, partial: true };
+  return { ...was, [by]: was[by] + 1 };
+}
+
 // ── Партия из записи ──
+
+const counted = (value: Decisions | undefined): Decisions | null =>
+  (value && typeof value === 'object' && [value.own, value.adviser].every((n) => Number.isInteger(n) && n >= 0) ? { own: value.own, adviser: value.adviser, ...(value.partial === true ? { partial: true } : {}) } : null);
 
 const MAY_BE_NULL = ['event', 'plan', 'turn', 'ask', 'result'];
 
@@ -59,7 +75,7 @@ function alike(value: object, pattern: object): boolean {
 // null — продолжить это нельзя: запись битая или от другой сборки правил.
 export function restoreParty(value: unknown): Party | null {
   try {
-    const { game: { faces, ...game }, styles, read, watch, watched } = value as Party;
+    const { game: { faces, ...game }, styles, read, watch, decisions, watched } = value as Party & { watched?: unknown };
     const { faces: _, ...sample } = createParty(game.players, 0).game;
     const good = styles.length === game.players - 1 && styles.every((style) => STYLES.includes(style))
       && alike(game, sample) && alike(game.random, sample.random)
@@ -69,10 +85,12 @@ export function restoreParty(value: unknown): Party | null {
       && game.districts.every((d) => alike(d, sample.districts[0]!))
       && (game.result !== null || legalMoves(game).length > 0);
     if (!good) return null;
+    const known = counted(decisions);
     return {
       game: seated(faces, game.players) ? { ...game, faces } : game, styles,
       ...(typeof read === 'number' ? { read } : {}), ...(watch === true ? { watch } : {}),
-      ...(Array.isArray(watched) && watched.every((quarter) => Number.isInteger(quarter)) ? { watched } : {}),
+      // Проба наблюдения писала кварталы, где ходил советчик: хоть столько решений — его.
+      ...(known ? { decisions: known } : Array.isArray(watched) && watched.length ? { decisions: { own: 0, adviser: watched.length, partial: true } } : {}),
     };
   } catch {
     return null;

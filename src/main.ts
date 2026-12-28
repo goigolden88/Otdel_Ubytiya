@@ -45,7 +45,7 @@ function start({ players, own, adviser, watch }: Start): void {
   advice.choose(adviser);
   hints.newParty();
   party = { ...createParty(players, takeSeed(), own), ...(watch ? { watch } : {}) };
-  view.paused = false;
+  Object.assign(view, { paused: false, pace: 0, fresh: true });
   save(party);
   open('game', true);
 }
@@ -82,8 +82,8 @@ const question = {
 function build(screen: Screen): HTMLElement {
   if (screen === 'new-game') return newGameScreen(start, back, advice.chosen() ? advice.on() : !hints.restorable() && !party);
   if (screen === 'report' && report) {
-    const { game, watch = false, watched } = report;
-    return reportScreen(game, () => start({ players: game.players, own: null, adviser: advice.on(), watch }), toTitle, watched);
+    const { game, watch = false, decisions } = report;
+    return reportScreen(game, () => start({ players: game.players, own: null, adviser: advice.on(), watch }), toTitle, decisions);
   }
   if (screen === 'rules') return rulesScreen(hints, back, advice, section);
   if (screen === 'title' || !party) {

@@ -7,8 +7,9 @@ import type { AdviceMemory } from '../advice.ts';
 import { isMyTurn, ME } from '../party.ts';
 import { advise, deedsIn, type Advice, type Choice } from '../rules/advice.ts';
 import { findCase } from '../rules/state.ts';
+import { legalMoves } from '../rules/moves.ts';
 import type { Game, LogEntry, Move } from '../rules/types.ts';
-import { adviceText, rollReason, whatWords, whyWords } from './advice-words.ts';
+import { adviceText, hisWords, rollReason, whatWords, whyWords } from './advice-words.ts';
 import type { Chosen } from './aims.ts';
 import { button, el, within } from './dom.ts';
 import { samePlace } from './map/board.ts';
@@ -159,7 +160,7 @@ const MOVES: readonly string[] = ['stakes', 'folder', 'complaint', 'move', 'send
 
 const onScreen = (ids: readonly string[]): string | null => ids.find((id) => document.getElementById(id) !== null) ?? null;
 const small = (words: string | null): HTMLElement[] => (words ? [el('p', 'small', words)] : []);
-const titled = (what: string): HTMLElement => el('p', 'advice-what', el('span', 'advice-who', 'Советчик'), ' ', el('b', '', what));
+const titled = (what: string, ...aside: HTMLElement[]): HTMLElement => el('p', 'advice-what', ...aside, el('span', 'advice-who', 'Советчик'), ' ', el('b', '', what));
 
 interface Known { g: Game; is: Advice }
 
@@ -189,7 +190,7 @@ export function adviser(memory: AdviceMemory | null, game: () => Game, does: Adv
 
   // Смотрят — без кнопок и «попробуйте»: что он сделает, почему и к чему ведёт.
   function plan(g: Game, is: Advice): HTMLElement {
-    const text = adviceText(g, is), node = el('div', 'advice', titled(text.what), el('p', '', text.why), ...(text.goal ? [el('p', '', text.goal)] : []));
+    const text = adviceText(g, is), node = el('div', 'advice', titled(hisWords(text.what)), el('p', '', hisWords(text.why)), ...(text.goal ? [el('p', '', text.goal)] : []));
     node.id = 'advice';
     return node;
   }
@@ -200,17 +201,16 @@ export function adviser(memory: AdviceMemory | null, game: () => Game, does: Adv
     const swap = (id: string, label: string, next: Choice | null) =>
       button(id, label, 'plain advice-swap', () => { trial = next && { g, choice: next }; does.redraw(); });
     const node = el('div', 'advice',
-      titled(trying ? `Проба: ${whatWords(g, choice.move)}` : text.what),
+      titled(trying ? `Проба: ${whatWords(g, choice.move)}` : text.what, watchOn()), // на телефоне низ листа не виден
       el('p', '', trying ? whyWords(g, choice) : text.why),
       ...small(HOW[choice.move.kind] ?? null),
       ...(trying ? [swap('adviceBack', `Вернуться к совету. ${text.what}`, null)]
         : [...(text.goal ? [el('p', '', text.goal)] : []),
           ...(is.untried ? [swap('untried', text.untried!, is.untried)] : []),
           ...small(text.instead)]),
-      el('p', 'small', 'Это хороший ход, но не единственный: решаете вы.'),
+      ...(legalMoves(g).length > 1 ? [el('p', 'small', 'Это хороший ход, но не единственный: решаете вы.')] : []),
       el('div', 'advice-foot',
         button('adviceMore', 'Подробнее', 'plain', () => does.rules(trying ? 'actions' : text.rules)),
-        watchOn(),
         button('adviserOff', 'Без советчика', 'plain', () => { memory!.choose(false); trial = null; does.redraw(); })));
     node.id = 'advice';
     return node;
@@ -241,7 +241,7 @@ export function adviser(memory: AdviceMemory | null, game: () => Game, does: Adv
     settle() {
       if (!step || !advice) return;
       const { g, is } = advice;
-      step.textContent = does.watching() ? `${whatWords(g, is.move)}. Вернуться к совету` : stepWords(g, active(is).move, chosen, target(g, is));
+      step.textContent = does.watching() ? `${hisWords(whatWords(g, is.move))}. Вернуться к ходу` : stepWords(g, active(is).move, chosen, target(g, is));
     },
     point: () => {
       const ids = !advice ? [] : does.watching() ? (chosen.place ? [] : goals(advice.g, advice.is.move)) : [target(advice.g, advice.is)];
@@ -264,7 +264,8 @@ export function adviser(memory: AdviceMemory | null, game: () => Game, does: Adv
       if (ANSWERS.includes(name)) {
         const is = answer(g), text = adviceText(g, is);
         buttons = answerButton(g, is.move);
-        return put(titled(text.what), el('p', '', text.why));
+        const say = does.watching() ? hisWords : String;
+        return put(titled(say(text.what)), el('p', '', say(text.why)));
       }
       if (!MOVES.includes(name) || !advice || !opened) return [];
       const { is } = advice, same = [active(is), is, ...(is.untried ? [is.untried] : [])].find(({ move }) => fits(move, opened!));

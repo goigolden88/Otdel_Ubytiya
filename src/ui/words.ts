@@ -38,6 +38,9 @@ export const chief = (seat: number, g: Seating): string =>
 export const place = (seat: number, g: Seating): string =>
   `«${isAutomat(seat, g.players) ? SMEZHNIK : DISTRICTS[faceOf(g, seat)]!}»`;
 
+// Кем играет человек: участок каждый раз другой, и в начале партии его называют.
+export const youAre = (g: Seating): string => `Вы — ${place(ME, g)}, начальник — ${CHIEFS[faceOf(g, ME)]!}. Ваш двор — внизу карты.`;
+
 // С какой стороны граничит; не граничит — пусто.
 export function side(g: Game, me: number, seat: number): string {
   const [left, right] = neighbours(g, me);

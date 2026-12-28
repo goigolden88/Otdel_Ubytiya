@@ -14,7 +14,7 @@ import { button, el, fill } from './dom.ts';
 import { betTitle, outcome, rollWords, stakes, toMove, total, type Outcome, type Stakes } from './outcome.ts';
 import { quarterCard } from './quarter.ts';
 import { caseFacts, GUARD_MS, late, term, type Sheet } from './sheet.ts';
-import { count, percent, place, signed } from './words.ts';
+import { count, percent, place, signed, youAre } from './words.ts';
 
 const LEAVE_MS = 350;                       // между делами самовывоза…
 const LEAVE_ALL_MS = 1800;                  // …но все вместе — не дольше
@@ -156,7 +156,8 @@ export function riskWindow(screen: HTMLElement, party: Party, sheet: Sheet, does
     show('gamble', card.title, does.title,
       el('p', 'small', `Квартал ${g.quarter} из ${g.rules.quarters}. Каждый участок решает за себя`),
       el('p', 'card-text', card.text),
-      el('h3', '', 'Рискнёте?'), rule, chances(now),
+      ...(g.quarter === 1 ? [el('p', 'you-are', youAre(g))] : []),
+      el('h3', '', 'Рискнуть?'), rule, chances(now),
       el('p', 'small', `Успех с ${now.from}. Чистая 1 — всегда провал.`),
       ...(card.details.length ? [list('cardDetails', card.details)] : []),
       el('div', 'bar',

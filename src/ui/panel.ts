@@ -39,6 +39,7 @@ export interface Look {
   pointed: string | null;                   // что предложит сосед, на которого навели
   refused: string | null;                   // почему туда нельзя: места только что коснулись
   advice: { card: readonly HTMLElement[]; line: readonly HTMLElement[] }; // советчик: целиком и одной строкой
+  reading: boolean;                         // сперва — что сделал сосед
   pick(place: PlaceId | null, caseId: number | null): void;
 }
 
@@ -78,7 +79,7 @@ export function news(g: Game, main = true): HTMLElement[] {
 }
 
 function latest(g: Game, look: Look): HTMLElement[] {
-  const came = g.ask?.kind === 'turn' && g.ask.seat === ME ? arrivals(g) : [];
+  const came = !look.reading && g.ask?.kind === 'turn' && g.ask.seat === ME ? arrivals(g) : [];
   const { bans } = district(g, ME);
   const rows = came.map(({ case: c, zone, crowded, settled }) => {
     const name = (z: number) => TABLES[g.players].zones[z]!;

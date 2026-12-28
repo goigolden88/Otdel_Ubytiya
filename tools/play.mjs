@@ -202,7 +202,7 @@ function watchedNow() {
   const has = (id) => document.getElementById(id) !== null, bar = document.getElementById('watchBar');
   return {
     window: document.getElementById('window')?.dataset.step ?? null, finished: has('report'), plan: document.getElementById('advice')?.innerText ?? null,
-    paused: document.getElementById('watchPause').innerText === 'Дальше', on: !bar.hidden, moving: document.querySelector('.fx').childNodes.length > 0,
+    paused: document.getElementById('watchPause').innerText === 'Продолжить', on: !bar.hidden, moving: document.querySelector('.fx').childNodes.length > 0,
     quarter: document.getElementById('quarter').innerText,
   };
 }
@@ -566,7 +566,8 @@ export async function startParty(game, bots, { unread = false, adviser = false, 
   if (own !== null) await game.click(`#own${own}`);
   await game.click('#start');
   await game.see('#yard-0');
-  if (!unread && !watch) await readCard(game);
+  if (watch) await sleep(520);              // полоса встала под палец и ещё не слушает
+  else if (!unread) await readCard(game);
 }
 
 // С карты — до окна «что на кону»; дела собрания выбраны.

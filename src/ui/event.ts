@@ -8,6 +8,7 @@ import { button, el } from './dom.ts';
 import { opening } from './log.ts';
 import { quarterCard } from './quarter.ts';
 import { late, type Sheet } from './sheet.ts';
+import { youAre } from './words.ts';
 
 export interface EventWindow {
   open(): void;                             // карта нового квартала
@@ -24,6 +25,7 @@ export function eventWindow(party: Party, sheet: Sheet, does: { closed(): void; 
     details.id = 'cardDetails';
     sheet.show('card', card.title, back,
       el('p', 'small', `Квартал ${g.quarter} из ${g.rules.quarters}`),
+      ...(first && g.quarter === 1 ? [el('p', 'you-are', youAre(g))] : []),
       el('p', 'card-text', card.text),
       el('h3', '', 'Что меняется'), rule,
       ...(checked.length ? [el('h3', '', 'Проверка — по участкам'), checkList(checked, g, first)] : card.details.length ? [details] : []),

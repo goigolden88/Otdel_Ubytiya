@@ -11,7 +11,7 @@ import { gameScreen } from '../src/ui/game.ts';
 import { newGameScreen, type Start } from '../src/ui/new-game.ts';
 import { protocolScreen } from '../src/ui/protocol.ts';
 import { reportScreen } from '../src/ui/report.ts';
-import { chief, faceOf, place } from '../src/ui/words.ts';
+import { chief, faceOf, place, youAre } from '../src/ui/words.ts';
 import { installDom, show } from './dom.ts';
 
 installDom();
@@ -98,7 +98,7 @@ test('поле, протокол и отчёт зовут всех своими 
       ];
       for (const [what, page] of pages) {
         // Класс цвета — тоже лицо: он обязан быть тем же, что имя.
-        const html = show(page).html();
+        const html = show(page).html().replace(youAre(party.game), ''); // своего начальника называют один раз — здесь
         for (const seat of seats) assert.ok(what !== 'отчёт' || html.includes(chief(seat, end)) && html.includes(place(seat, end)), `${what}: нет места ${seat}`);
         for (const name of strangers) assert.ok(!html.includes(`«${name}»`), `${what}, за столом ${players}: чужой участок «${name}»`);
         for (const name of absent) assert.ok(!new RegExp(`(^|[^а-яё])${name}([^а-яё]|$)`, 'i').test(html.replace(/«[^»]*»/g, '')), `${what}: чужой начальник ${name}`);

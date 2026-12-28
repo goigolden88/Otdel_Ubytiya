@@ -2,24 +2,32 @@
 // кнопками и часы: когда пора делать следующий шаг. Какой это шаг, знает поле (game.ts), и
 // берёт его из того же совета, что на экране. Счётчик один: пока он стоит, стоит и партия.
 
-import type { AdviceMemory } from '../advice.ts';
 import type { Party } from '../party.ts';
 import { screenLock } from './awake.ts';
 import { button, el } from './dom.ts';
 
-// Сколько ждать перед шагом: на взгляд, на каждый знак текста и самое большее. На первой
-// скорости фраза успевает прочитаться, на третьей — видно только карту.
+// Сколько ждать перед шагом: на взгляд и на каждый знак текста, сколько бы его ни было. На
+// первой скорости всё показанное успевают прочесть, на третьей — видно только карту.
 export const PACES = [
-  { look: 1200, letter: 45, most: 12_000, haste: 1 },
-  { look: 900, letter: 14, most: 4500, haste: 1.7 },
-  { look: 700, letter: 0, most: 700, haste: 3 },
+  { look: 1200, letter: 45, haste: 1 },
+  { look: 900, letter: 14, haste: 1.7 },
+  { look: 700, letter: 0, haste: 3 },
 ] as const;
-// Раньше этого «Один ход» не слушает: второе нажатие подряд — о ходе, которого ещё не видели.
+export const FRESH_MS = 4000;               // стали смотреть — сперва осмотреться
+// Второе нажатие подряд — не о том, что появилось под пальцем только что.
 export const STEP_GUARD_MS = 500;
+const SAY_MS = 100;                         // читалка замечает перемену, а не то, что уже стояло
+
+// Живёт дольше поля: ушли в «Правила» и вернулись — та же пауза и та же скорость.
+export interface WatchView {
+  paused: boolean;
+  pace: number;                             // скорость, с нуля
+  fresh: boolean;                           // советчик ещё не ходил
+}
 
 export interface WatchDoes {
   step(): void;                             // сделать следующий шаг
-  look(): void;                             // «Дальше»: вернуть на лист совет, если смотрели другое
+  look(): void;                             // «Продолжить»: вернуть на лист совет, если смотрели другое
   changed(): void;                          // пауза или продолжение: строка о них говорит
   self(): void;                             // играть самому
 }
@@ -30,53 +38,73 @@ export interface Watch {
   haste(): number;                          // во сколько раз быстрее ехать по карте
   pause(): void;
   start(): void;
-  follow(letters: number | null): void;     // показали новое, и столько в нём знаков; null — следующее покажут без нас
+  end(): void;                              // дальше — сам игрок
+  // Показали новое: сколько в нём знаков (null — следующее покажут без нас), что сказать
+  // читалке и показали ли на самом поле.
+  follow(letters: number | null, speech: string, onField: boolean): void;
   stop(): void;                             // с поля ушли
 }
 
-export function watchBar(screen: HTMLElement, party: Party, view: { paused: boolean }, memory: AdviceMemory | null, does: WatchDoes): Watch {
+// can — есть ли кому ходить: без памяти о советчике поле обычное.
+export function watchBar(screen: HTMLElement, party: Party, view: WatchView, can: boolean, does: WatchDoes): Watch {
   const awake = screenLock();
-  let timer = 0, shownAt = -Infinity, letters: number | null = null, listening = false, left = false;
-  const on = (): boolean => party.watch === true && memory !== null && party.game.result === null;
+  let timer = 0, saying = 0, shownAt = -Infinity, bornAt = -Infinity, toggledAt = -Infinity, listening = false, left = false;
+  let letters: number | null = null, extra = 0, said = '';
+  const on = (): boolean => party.watch === true && can && party.game.result === null;
   const running = (): boolean => on() && !view.paused && !document.hidden;
+  const since = (at: number): number => Date.now() - at;
 
-  const pause = button('watchPause', '', 'main', () => {
+  // Полоса встала под палец, который нажимал «Принять участок», — это нажатие не ей.
+  const press = (id: string, label: string, name: string, run: () => void): HTMLButtonElement =>
+    button(id, label, name, () => { if (since(bornAt) >= STEP_GUARD_MS) run(); });
+  const pause = press('watchPause', '', 'main', () => {
+    if (since(toggledAt) < STEP_GUARD_MS) return;
+    toggledAt = Date.now();
     if (view.paused) go();
     else rest();
   });
-  const step = button('watchStep', 'Один ход', 'plain', () => {
+  const step = press('watchStep', 'Один ход', 'plain', () => {
     if (!view.paused) rest();
-    if (Date.now() - shownAt >= STEP_GUARD_MS) does.step();
+    if (since(shownAt) >= STEP_GUARD_MS) does.step();
   });
-  const pace = button('watchPace', '', 'plain', () => {
-    memory!.hurry((memory!.pace() + 1) % PACES.length);
-    follow(letters);
+  const pace = press('watchPace', '', 'plain', () => {
+    view.pace = (view.pace + 1) % PACES.length;
+    count();
   });
-  const self = button('watchSelf', 'Играть самому', 'plain', does.self);
-  const node = el('div', 'watch-bar', pause, step, pace, self);
+  const self = press('watchSelf', 'Играть самому', 'plain', does.self);
+  const speech = el('p', 'heard');
+  speech.id = 'watchSaid';
+  speech.setAttribute('role', 'status');
+  // Крупный шрифт — пары встают одна под другой.
+  const node = el('div', 'watch-bar', el('div', 'watch-pair', pause, step), el('div', 'watch-pair', pace, self), speech);
   node.id = 'watchBar';
+  node.hidden = true;
   node.setAttribute('role', 'group');
   node.setAttribute('aria-label', 'Наблюдение');
 
   function draw(): void {
+    if (node.hidden && on()) bornAt = Date.now();
     node.hidden = !on();
     listen(on());
-    pause.textContent = view.paused ? 'Дальше' : 'Пауза';
-    const at = (memory?.pace() ?? 0) + 1;
-    pace.textContent = `Скорость ${at}`;
-    pace.setAttribute('aria-label', `Скорость ${at} из ${PACES.length}, сменить`);
+    pause.textContent = view.paused ? 'Продолжить' : 'Пауза';
+    pace.textContent = `Скорость ${view.pace + 1} из ${PACES.length}`;
     awake(running());
   }
 
-  function follow(next: number | null): void {
+  // Совет вслух — один раз: пауза и касания карты его не повторяют.
+  function say(words: string): void {
+    if (!words || words === said || !on()) return;
+    said = words;
+    window.clearTimeout(saying);
+    saying = window.setTimeout(() => { speech.textContent = words; }, SAY_MS);
+  }
+
+  function count(): void {
     window.clearTimeout(timer);
-    if (left) return;                       // движение доиграло уже после ухода с поля
-    letters = next;
-    shownAt = Date.now();
     draw();
-    if (next === null || !running()) return;
-    const { look, letter, most } = PACES[memory!.pace()]!;
-    timer = window.setTimeout(() => { if (screen.isConnected && running()) does.step(); }, Math.min(most, look + letter * next));
+    if (letters === null || !running()) return;
+    const { look, letter } = PACES[view.pace]!;
+    timer = window.setTimeout(() => { if (screen.isConnected && running()) does.step(); }, look + letter * letters + extra);
   }
 
   function rest(): void {
@@ -88,7 +116,7 @@ export function watchBar(screen: HTMLElement, party: Party, view: { paused: bool
   }
   function go(): void {
     view.paused = false;
-    follow(letters);
+    count();
     does.changed();
     does.look();
   }
@@ -98,7 +126,7 @@ export function watchBar(screen: HTMLElement, party: Party, view: { paused: bool
     if (document.hidden) {
       window.clearTimeout(timer);
       awake(false);
-    } else follow(letters);
+    } else count();
   };
   // Документ переживает поле: слушаем его, только пока смотрят, иначе он держал бы каждое.
   function listen(wanted: boolean): void {
@@ -109,15 +137,32 @@ export function watchBar(screen: HTMLElement, party: Party, view: { paused: bool
   }
 
   return {
-    node, on, follow, pause: rest,
-    haste: () => (on() ? PACES[memory!.pace()]!.haste : 1),
+    node, on, pause: rest,
+    haste: () => (on() ? PACES[view.pace]!.haste : 1),
+    follow(next, words, onField) {
+      if (left) return;                     // движение доиграло уже после ухода с поля
+      letters = next;
+      extra = onField && view.fresh ? FRESH_MS : 0;
+      shownAt = Date.now();
+      count();
+      say(words);
+    },
+    // Каждый раз — с первой скорости: прошлую выбирали в другой партии и для другого.
     start() {
       party.watch = true;
-      view.paused = false;
+      Object.assign(view, { paused: false, pace: 0, fresh: true });
+      said = '';
+      draw();
+    },
+    end() {
+      party.watch = false;
+      window.clearTimeout(timer);
+      draw();
     },
     stop() {
       left = true;
       window.clearTimeout(timer);
+      window.clearTimeout(saying);
       awake(false);
       listen(false);
     },
