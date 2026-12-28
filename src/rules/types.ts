@@ -2,6 +2,7 @@
 // Дела (Case) и записи журнала не меняются на месте, только заменяются: поэтому
 // копия состояния копирует списки, а не их содержимое.
 
+import type { Word } from '../data/bots.ts';
 import type { ConsequenceKind, VetoKind } from '../data/court.ts';
 import type { CalmEvent } from '../data/events.ts';
 import type { Habit } from '../data/habits.ts';
@@ -198,6 +199,10 @@ export interface Game {
   // Кто за каким местом: faces[место] — номер участка в DISTRICTS. Правилам всё равно, это для
   // экрана; нет в записи — участки по порядку мест, как было до У-18.
   faces?: readonly number[];
+  // Кто из соседей держит слово (У-22), по местам. Тайна: читает её только сам бот, когда
+  // ходит (bots.ts); ни экран, ни советчик её не берут. Нет поля (партия одних ботов) — нрав
+  // от стиля.
+  words?: readonly Word[];
   quarter: number;                        // с единицы
   event: number | null;                   // карта квартала; в последнем её нет
   deck: readonly number[];                // номера карт событий; карта квартала q — deck[q − 1]

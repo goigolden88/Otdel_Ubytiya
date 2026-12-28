@@ -1,4 +1,5 @@
-// Серия партий одних ботов и её сверка с tools/etalon.json: общее для
+// Серия партий одних ботов и её сверка с tools/etalon.json, а с расписками — с
+// tools/etalon-dogovor.json: общее для
 // npm run bots и короткой сверки в npm test. Случай здесь другой, чем в Python,
 // поэтому сверяются доли, а не партии.
 import fs from 'node:fs';
@@ -16,8 +17,11 @@ export interface EtalonTable {
   perGame: Record<string, number>;
 }
 
-export const ETALON: { games: number; tables: EtalonTable[] } =
-  JSON.parse(fs.readFileSync(new URL('./etalon.json', import.meta.url), 'utf8'));
+export interface Etalon { games: number; tables: EtalonTable[] }
+const read = (file: string): Etalon => JSON.parse(fs.readFileSync(new URL(file, import.meta.url), 'utf8'));
+export const ETALON = read('./etalon.json');
+// Те же столы под правилами этапа 2: партии — с options.notes.
+export const DOGOVOR = read('./etalon-dogovor.json');
 
 export const SEED = 7;
 
@@ -26,7 +30,9 @@ export const COUNTED = [
   'выслано', 'выезды', 'собрания', 'самовывозы', 'самовывозы удачные', 'переселением',
   'приписки', 'двери', 'в сейф', 'вскрыто сейфов', 'кляузы', 'жалобы на сейф', 'вымпелы',
 ] as const;
-export type Counted = (typeof COUNTED)[number];
+// …и только с расписками.
+export const NOTED = ['расписки', 'расписок исполнено', 'иски'] as const;
+export type Counted = (typeof COUNTED | typeof NOTED)[number];
 
 export interface Series {
   games: number;
@@ -35,24 +41,25 @@ export interface Series {
   perGame: Record<Counted, number>;
 }
 
-export function playBots(styles: readonly BotStyle[], seed: number): Game {
-  let g = newGame({ players: styles.length as Players, seed });
+export function playBots(styles: readonly BotStyle[], seed: number, notes = false): Game {
+  let g = newGame({ players: styles.length as Players, seed, options: { notes } });
   while (g.ask) g = act(g, botMove(g, styles[g.ask.seat]!));
   return g;
 }
 
-export function playSeries(table: readonly BotStyle[], games: number, seed = SEED): Series {
+export function playSeries(table: readonly BotStyle[], games: number, notes = false, seed = SEED): Series {
   const random = createRandom(seed);
   const wins: Partial<Record<BotStyle, number>> = {}, points: Partial<Record<BotStyle, number>> = {};
   const seats: Partial<Record<BotStyle, number>> = {};
-  const total = Object.fromEntries(COUNTED.map((what) => [what, 0])) as Record<Counted, number>;
+  const counted = [...COUNTED, ...NOTED];
+  const total = Object.fromEntries(counted.map((what) => [what, 0])) as Record<Counted, number>;
   for (const s of table) {
     seats[s] = (seats[s] ?? 0) + 1;
     wins[s] = points[s] = 0;
   }
   for (let i = 0; i < games; i++) {
     const styles = shuffle(random, table);
-    const g = playBots(styles, below(random, 2 ** 32));
+    const g = playBots(styles, below(random, 2 ** 32), notes);
     wins[styles[g.result!.winner]!]!++;
     styles.forEach((s, seat) => { points[s]! += g.districts[seat]!.points; });
     for (const e of g.log) {
@@ -71,13 +78,16 @@ export function playSeries(table: readonly BotStyle[], games: number, seed = SEE
       else if (e.kind === 'safeOpened') total['вскрыто сейфов']++;
       else if (e.kind === 'complaint') total[e.safe ? 'жалобы на сейф' : 'кляузы']++;
       else if (e.kind === 'pennant') total.вымпелы++;
+      else if (e.kind === 'moved') total.расписки += Number(e.note === true);
+      else if (e.kind === 'repaid') total['расписок исполнено']++;
+      else if (e.kind === 'sued') total.иски++;
     }
   }
   for (const s of Object.keys(seats) as BotStyle[]) {
     wins[s] = wins[s]! / games / seats[s]!;
     points[s] = points[s]! / games / seats[s]!;
   }
-  for (const key of COUNTED) total[key] /= games;
+  for (const key of counted) total[key] /= games;
   return { games, wins, points, perGame: total };
 }
 
@@ -93,9 +103,24 @@ export function compareWins(series: Series, table: EtalonTable, tolerance: numbe
   });
 }
 
+// Расписки. Где их в расчёте хватает — исполненные и иски сверяются тоже; у исков, которых бывает
+// и ноль, разница — числом за партию. Где их почти нет — почти нет и у нас.
+const NOTES_ENOUGH = 0.5, NOTES_NONE = 0.1, SUITS_APART = 0.05, SUITS_PERCENT = 15;
+export function compareNotes(series: Series, table: EtalonTable, tolerance: number): { shares: Row[]; plain: Row[] } {
+  const plain = (what: Counted, limit: number): Row => {
+    const ours = series.perGame[what], etalon = table.perGame[what]!;
+    return { what, ours, etalon, diff: ours - etalon, ok: Math.abs(ours - etalon) <= limit };
+  };
+  const { расписки: given, иски: suits } = table.perGame as { расписки: number; иски: number };
+  if (given >= NOTES_ENOUGH) {
+    return { shares: compareCounts(series, table, tolerance, ['расписки', 'расписок исполнено']), plain: [plain('иски', Math.max(SUITS_APART, suits * SUITS_PERCENT / 100))] };
+  }
+  return { shares: [], plain: given < NOTES_NONE ? [{ ...plain('расписки', 0), ok: series.perGame.расписки < NOTES_NONE }] : [] };
+}
+
 // Счётчики за партию: разница — в процентах от эталона.
-export function compareCounts(series: Series, table: EtalonTable, tolerance: number): Row[] {
-  return COUNTED.map((what) => {
+export function compareCounts(series: Series, table: EtalonTable, tolerance: number, what: readonly Counted[] = COUNTED): Row[] {
+  return what.map((what) => {
     const ours = series.perGame[what], etalon = table.perGame[what]!;
     const diff = (ours / etalon - 1) * 100;
     return { what, ours, etalon, diff, ok: Math.abs(diff) <= tolerance };
