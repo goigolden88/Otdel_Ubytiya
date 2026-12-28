@@ -1144,6 +1144,16 @@ async function hints(browser, address) {
     await game.click('#back');
     await game.see('#newGame');
   });
+  await step('«Что нового» с титула: непрочитанное помечено один раз', async () => {
+    await says('#news', 'есть непрочитанное');
+    await game.click('#news');
+    await game.see('.news');
+    same((await game.all('.news-mark')).length, 1, 'помеченных записей');
+    await fits('«Что нового»');
+    await game.click('#back');
+    await game.see('#newGame');
+    check(!(await game.text('#news')).includes('непрочитанное'), 'пометка осталась после чтения');
+  });
   await step('первая партия: подсказка на своём месте, уходит с любым нажатием и не возвращается', async () => {
     await startParty(1);
     await game.page.waitFor('дело подсвечено', () => document.querySelector('#yard-0 .token .hinted') !== null);
@@ -1483,7 +1493,7 @@ async function closing(browser, address) {
 
   await step('партия без закрытий — для сравнения', async () => {
     game = await openGame(await browser.newContext(), url);
-    same(await titleButtons(), 'newGame,rules', 'кнопки титула без начатой партии');
+    same(await titleButtons(), 'newGame,rules,news', 'кнопки титула без начатой партии');
     await startParty(2);
     await playToReport(game);
     expected = await game.text('#places');
@@ -1498,7 +1508,7 @@ async function closing(browser, address) {
     await sign(game, pieceId((await nowOn(game)).toSign));
     const before = await fieldText(), note = `Квартал 3 из 7, баллов ${await game.text('#score-0')}`;
     await reopen();
-    same(await titleButtons(), 'resume,newGame,rules', 'кнопки титула');
+    same(await titleButtons(), 'resume,newGame,rules,news', 'кнопки титула');
     same(await game.text('.button-note'), note, 'подпись под «Продолжить»');
     await fits('титул с начатой партией');
     await game.click('#resume');
@@ -1548,7 +1558,7 @@ async function closing(browser, address) {
     await playToReport(game);
     same(await game.text('#places'), expected, 'отчёт партии с закрытиями');
     await reopen();
-    same(await titleButtons(), 'newGame,rules', 'кнопки титула после отчёта');
+    same(await titleButtons(), 'newGame,rules,news', 'кнопки титула после отчёта');
   });
   await step('новая партия вместо начатой', async () => {
     await startParty(1);
@@ -1565,7 +1575,7 @@ async function closing(browser, address) {
     for (const record of ['{"kind":1,"val', '{"kind":1,"value":{"game":{"players":4}}}', '{"kind":99,"value":{}}']) {
       await game.page.evaluate((text) => localStorage.setItem('ou_game', text), record);
       await reopen();
-      same(await titleButtons(), 'newGame,rules', `кнопки титула при записи ${record}`);
+      same(await titleButtons(), 'newGame,rules,news', `кнопки титула при записи ${record}`);
     }
     await startParty(1);
   });
@@ -1575,7 +1585,7 @@ async function closing(browser, address) {
       setup: () => Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('нет доступа', 'SecurityError'); } }),
     });
     check(await game.page.evaluate(() => { try { return !localStorage; } catch { return true; } }), 'хранилище открыто');
-    same(await titleButtons(), 'newGame,rules', 'кнопки титула');
+    same(await titleButtons(), 'newGame,rules,news', 'кнопки титула');
     await startParty(1);
     same(await hintNow(), 'extra', 'подсказка без хранилища');
     await playToReport(game, async ({ quarter }) => !quarter.startsWith('2'));
@@ -1760,8 +1770,8 @@ async function watching(browser, address, whole) {
   await step('наблюдение: ход виден, потом происходит сам; пауза, касание карты, один ход, перезагрузка', async () => {
     game = await openGame(await browser.newContext(), withSeed(address, SEED), { setup: countLocks });
     await startParty(3, { watch: true });
-    // Каждое «Смотреть» — с первой скорости; прогону некогда.
-    const hurry = async () => { for (let i = 0; i < 2; i++) await game.click('#watchPace'); };
+    // Каждое «Смотреть» — с обычного режима; прогону некогда.
+    const hurry = () => game.click('#watchPace');
     const locks = () => game.page.evaluate(() => window.locks), log = () => game.page.evaluate(() => JSON.parse(localStorage.getItem('ou_game')).value.game.log.length);
     await hurry();
     same(await locks(), 1, 'экран удержан');
@@ -1818,7 +1828,7 @@ async function watching(browser, address, whole) {
     await game.click('#watchOn');
     check((await watched(game)).on, '«Смотреть» посреди партии');
     await sleep(520);
-    await says('#watchPace', 'Скорость 1 из 3');
+    await says('#watchPace', 'Режим: обычный');
     await hurry();
     await game.page.waitFor('снова ходит советчик', (n) => JSON.parse(localStorage.getItem('ou_game')).value.game.log.length > n, mine);
     await game.page.close();
@@ -1856,7 +1866,7 @@ async function watching(browser, address, whole) {
     game = await openGame(await browser.newContext(), withSeed(address, SEED));
     await game.page.media({ 'prefers-reduced-motion': 'reduce' });
     await startParty(bots, { watch: true });
-    for (let i = 0; i < 2; i++) await game.click('#watchPace');
+    await game.click('#watchPace');
     const sizes = [[390, 844, true], [320, 568, true], [844, 390, true], [1920, 1080, false]];
     let was = '';
     for (const until = Date.now() + 240_000; ;) {

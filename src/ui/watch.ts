@@ -6,22 +6,21 @@ import type { Party } from '../party.ts';
 import { screenLock } from './awake.ts';
 import { button, el } from './dom.ts';
 
-// Сколько ждать перед шагом: на взгляд и на каждый знак текста, сколько бы его ни было. На
-// первой скорости всё показанное успевают прочесть, на третьей — видно только карту.
+// Сколько ждать перед шагом: на взгляд и на каждый знак текста, сколько бы его ни было (У-20).
+// В обычном режиме успевают пробежать глазами — вчитаться можно на паузе; в быстром видно только карту.
 export const PACES = [
-  { look: 1200, letter: 45, haste: 1 },
-  { look: 900, letter: 14, haste: 1.7 },
-  { look: 700, letter: 0, haste: 3 },
+  { name: 'обычный', look: 900, letter: 22, haste: 1.5 },
+  { name: 'быстрый', look: 450, letter: 0, haste: 3 },
 ] as const;
-export const FRESH_MS = 4000;               // стали смотреть — сперва осмотреться
+export const FRESH_MS = 2500;               // стали смотреть — сперва осмотреться
 // Второе нажатие подряд — не о том, что появилось под пальцем только что.
 export const STEP_GUARD_MS = 500;
 const SAY_MS = 100;                         // читалка замечает перемену, а не то, что уже стояло
 
-// Живёт дольше поля: ушли в «Правила» и вернулись — та же пауза и та же скорость.
+// Живёт дольше поля: ушли в «Правила» и вернулись — та же пауза и тот же режим.
 export interface WatchView {
   paused: boolean;
-  pace: number;                             // скорость, с нуля
+  pace: number;                             // режим из PACES
   fresh: boolean;                           // советчик ещё не ходил
 }
 
@@ -87,7 +86,7 @@ export function watchBar(screen: HTMLElement, party: Party, view: WatchView, can
     node.hidden = !on();
     listen(on());
     pause.textContent = view.paused ? 'Продолжить' : 'Пауза';
-    pace.textContent = `Скорость ${view.pace + 1} из ${PACES.length}`;
+    pace.textContent = `Режим: ${PACES[view.pace]!.name}`;
     awake(running());
   }
 
@@ -147,7 +146,7 @@ export function watchBar(screen: HTMLElement, party: Party, view: WatchView, can
       count();
       say(words);
     },
-    // Каждый раз — с первой скорости: прошлую выбирали в другой партии и для другого.
+    // Каждый раз — с обычного режима: прошлый выбирали в другой партии и для другого.
     start() {
       party.watch = true;
       Object.assign(view, { paused: false, pace: 0, fresh: true });
