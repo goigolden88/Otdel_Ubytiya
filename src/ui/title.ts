@@ -7,6 +7,7 @@ export interface TitleDoes {
   resume(): void;
   newGame(): void;
   rules(): void;
+  news(): void;
   ask(close: () => void): void;             // открылся вопрос; close — его закрыл «Назад»
   answered(): void;                         // вопрос закрыла своя кнопка
 }
@@ -14,17 +15,19 @@ export interface TitleDoes {
 export const startedNote = (g: Game): string =>
   `Квартал ${g.quarter} из ${g.rules.quarters}, баллов ${count(g.districts[ME]!.points)}`;
 
-// started — начатая партия, если она есть.
-export function titleScreen(started: Game | null, does: TitleDoes): HTMLElement {
+// started — начатая партия, если она есть; unread — в «Что нового» есть непрочитанное.
+export function titleScreen(started: Game | null, unread: boolean, does: TitleDoes): HTMLElement {
   const version = `Сборка ${__APP_VERSION__}${__APP_BUILD__ ? `.${__APP_BUILD__}` : ''} · ${__APP_COMMIT__}`;
   const actions = el('div', 'actions');
 
   function choices(): void {
     const rules = button('rules', 'Правила', 'plain', does.rules);
-    if (!started) return fill(actions, button('newGame', 'Новая партия', 'main', does.newGame), rules);
+    const news = button('news', 'Что нового', 'plain', does.news);
+    if (unread) news.append(' ', el('span', 'button-note', 'есть непрочитанное'));
+    if (!started) return fill(actions, button('newGame', 'Новая партия', 'main', does.newGame), rules, news);
     const resume = button('resume', 'Продолжить', 'main', does.resume);
     resume.append(' ', el('span', 'button-note', startedNote(started)));
-    fill(actions, resume, button('newGame', 'Новая партия', 'plain', question), rules);
+    fill(actions, resume, button('newGame', 'Новая партия', 'plain', question), rules, news);
   }
 
   function question(): void {

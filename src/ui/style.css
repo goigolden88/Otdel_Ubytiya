@@ -169,6 +169,9 @@ button:disabled { cursor: default; }
 
 /* ---------- Правила ---------- */
 .rules-part { display: grid; gap: 0.5rem; line-height: 1.45; }
+.news ul { margin: 0; padding-left: 1.2em; }
+.news li + li { margin-top: 0.35rem; }
+.news-mark { color: var(--stamp); }
 details.rules-part { display: block; border-top: 1px solid var(--line); }
 details.rules-part > * + * { margin-top: 0.5rem; }
 summary { padding: 0.75rem 0; font-size: 1.125rem; font-weight: 700; cursor: pointer; }

@@ -5,17 +5,20 @@ import { App } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { adviceMemory } from './advice.ts';
 import { hintMemory, type Hints } from './hints.ts';
+import { markNews, seenNews, unseen } from './news.ts';
+import { NEWS } from './data/news.ts';
 import { createParty, restoreParty, type Party } from './party.ts';
 import { erase, load, save } from './save.ts';
 import { fill } from './ui/dom.ts';
 import { gameScreen, newView } from './ui/game.ts';
 import { newGameScreen, type Start } from './ui/new-game.ts';
+import { newsScreen } from './ui/news.ts';
 import { protocolScreen } from './ui/protocol.ts';
 import { reportScreen } from './ui/report.ts';
 import { rulesScreen } from './ui/rules.ts';
 import { titleScreen } from './ui/title.ts';
 
-type Screen = 'title' | 'new-game' | 'game' | 'protocol' | 'rules' | 'report';
+type Screen = 'title' | 'new-game' | 'game' | 'protocol' | 'rules' | 'news' | 'report';
 
 const root = document.querySelector<HTMLElement>('#app')!;
 const hints = hintMemory();
@@ -86,8 +89,13 @@ function build(screen: Screen): HTMLElement {
     return reportScreen(game, () => start({ players: game.players, own: null, adviser: advice.on(), watch }), toTitle, decisions);
   }
   if (screen === 'rules') return rulesScreen(hints, back, advice, section);
+  if (screen === 'news') {
+    const fresh = unseen(NEWS, seenNews());
+    markNews(NEWS);
+    return newsScreen(fresh, back);
+  }
   if (screen === 'title' || !party) {
-    return titleScreen(party && party.game, {
+    return titleScreen(party && party.game, unseen(NEWS, seenNews()).length > 0, {
       ...question,
       resume: () => open('game'),
       newGame: () => open('new-game', closeQuestion !== null),
@@ -95,6 +103,7 @@ function build(screen: Screen): HTMLElement {
         section = null;
         open('rules');
       },
+      news: () => open('news'),
     });
   }
   if (screen === 'protocol') return protocolScreen(party.game, back);
@@ -135,7 +144,7 @@ function open(screen: Screen, replace = false): void {
 function current(): Screen {
   const screen: Screen = history.state?.screen ?? 'title';
   if (screen === 'report') return report ? screen : 'title';
-  return party || screen === 'new-game' || screen === 'rules' ? screen : 'title';
+  return party || screen === 'new-game' || screen === 'rules' || screen === 'news' ? screen : 'title';
 }
 
 // Записи, за которыми ничего нет, — вопрос до перезагрузки или экран закрытой партии:
