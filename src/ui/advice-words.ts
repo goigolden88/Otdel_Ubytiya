@@ -120,6 +120,8 @@ export function whatWords(g: Game, move: Move): string {
       return g.ask!.kind === 'auditSeal' ? 'Отбейтесь печатью' : 'Доплатите печатью';
     case 'consent':
       return move.answer === 'accept' ? 'Примите зверя' : move.answer === 'fee' ? 'Примите, но за печать' : 'Откажите соседу';
+    case 'repay':
+      return '';                            // расписок советчик пока не советует
   }
 }
 
@@ -250,6 +252,7 @@ export function whyWords(g: Game, choice: Choice): string {
     case 'complaint': return whyComplaint(g, move);
     case 'send': return whySend(g, move);
     case 'end': return whyEnd(g);
+    case 'repay': return '';
     default: return whyAnswer(g, move);
   }
 }

@@ -7,6 +7,7 @@ import type { CalmEvent } from '../data/events.ts';
 import type { Habit } from '../data/habits.ts';
 import type { LADDERS, NUMBERS } from '../data/numbers.ts';
 import type { Options } from '../data/options.ts';
+import type { PenaltyKind } from '../data/penalty.ts';
 import type { Players } from '../data/tables.ts';
 import type { Random } from './random.ts';
 
@@ -22,6 +23,7 @@ export type EventRule =
   | { kind: 'risk'; gain: number; loss: number; count: number };
 export interface CourtRule { veto: VetoKind; count: number }
 export interface ConsequenceRule { kind: ConsequenceKind; count: number }
+export interface PenaltyRule { kind: PenaltyKind; count: number }
 
 export interface Rules {
   numbers: Numbers;
@@ -33,6 +35,7 @@ export interface Rules {
   events: readonly EventRule[];
   court: readonly CourtRule[];
   consequences: readonly ConsequenceRule[];
+  penalty: readonly PenaltyRule[];
 }
 
 // ── Поле ──
@@ -62,6 +65,8 @@ export interface District {
   veto: Partial<Record<VetoKind, number>>; // по какой квартал включительно
   fewerActions: number;                   // в следующий ход
   hosted: number;                         // принято переселений в этом квартале
+  owes: { to: number; quarter: number } | null; // расписка: кому подпись и в каком квартале срок
+  branded: boolean;                       // клеймо: слова не сдержал, расписок с него не берут
 }
 
 export type Special = 'force' | 'meeting' | 'raid' | 'move' | 'folder' | 'door' | 'complaint' | 'send';
@@ -94,8 +99,9 @@ export type Ask =
   | { kind: 'risk'; seat: number; gain: number; loss: number }
   | { kind: 'rollSeal'; seat: number; die: number; bonus: number; cost: number; roll: RollFor }
   | { kind: 'auditSeal'; seat: number; die: number; by: number | null }
-  | { kind: 'consent'; seat: number; from: number; case: number };
+  | { kind: 'consent'; seat: number; from: number; case: number; note?: true }; // note — под расписку
 
+// accept — на предложенных условиях; fee — за печать, она же вместо расписки;
 // noDeal — хозяин просил печать, а сосед её не дал: для партии — тот же отказ.
 export type ConsentAnswer = 'accept' | 'fee' | 'refuse' | 'noDeal';
 
@@ -104,7 +110,8 @@ export type Move =
   | { kind: 'force'; case: number }
   | { kind: 'meeting'; cases: number[] }
   | { kind: 'raid'; zone: number }        // свои дела и все дела этой зоны
-  | { kind: 'move'; case: number; to: number }
+  | { kind: 'move'; case: number; to: number; note?: true } // note — под расписку
+  | { kind: 'repay'; case: number }       // подпись по расписке: на деле того, кому должен
   | { kind: 'folder' }                    // папка в отчёт
   | { kind: 'door'; folder: boolean }     // закрыть дверь: папка в сейф или ничего
   | { kind: 'complaint'; target: number; safe: boolean } // на отчёт или на сейф
@@ -121,9 +128,10 @@ export type ClosedBy = 'sign' | 'force' | 'meeting' | 'raid' | 'move';
 // Статьи баллов: их сумма по журналу и есть счёт участка.
 export type PointsFor =
   | ClosedBy | 'record' | 'jubilee' | 'plan' | 'host' | 'risk' | 'court' | 'consequence' | 'raidFailed' | 'safe'
-  | 'complaint' | 'audit' | 'pennant' | 'openCases' | 'seals' | 'folders' | 'contracts';
+  | 'complaint' | 'audit' | 'pennant' | 'openCases' | 'seals' | 'folders' | 'contracts'
+  | 'suit';                               // иск по расписке и «Взыскание»
 
-export type SealsFor = 'quarter' | 'event' | 'roll' | 'audit' | 'fee' | 'consequence' | 'raidFailed';
+export type SealsFor = 'quarter' | 'event' | 'roll' | 'audit' | 'fee' | 'consequence' | 'raidFailed' | 'suit';
 
 export type LogEntry =
   | { kind: 'dealt'; case: Case; seat: number | null; zone: number | null } // раздача: на участок или в зону
@@ -140,13 +148,17 @@ export type LogEntry =
   | { kind: 'signed'; seat: number; case: number; signs: number }
   | { kind: 'roll'; seat: number; what: RollFor['for']; die: number; bonus: number }
   | { kind: 'rollResult'; seat: number; what: RollFor['for']; success: boolean }
+  // seat — чьё дело закрыто: подписью по расписке его закрывают и в чужой ход
   | { kind: 'closed'; seat: number; case: Case; by: ClosedBy }
   | { kind: 'court'; seat: number; card: number; until: number; case: number; lost: boolean }
   | { kind: 'consequence'; seat: number; card: number; case: number | null }
   | { kind: 'raidFailed'; seat: number; zone: number; seals: number }
-  | { kind: 'asked'; seat: number; to: number; case: number }
+  | { kind: 'asked'; seat: number; to: number; case: number; note?: true }
   | { kind: 'consent'; seat: number; from: number; case: number; answer: ConsentAnswer }
-  | { kind: 'moved'; seat: number; to: number; case: number; fee: boolean }
+  | { kind: 'moved'; seat: number; to: number; case: number; fee: boolean; note?: true }
+  | { kind: 'repaid'; seat: number; to: number; case: number; signs: number } // своей записи signed у неё нет
+  | { kind: 'noteVoid'; seat: number; to: number } // расписка погасла без подписи и без иска
+  | { kind: 'sued'; seat: number; to: number; card: number | null } // null — последний квартал, карты нет
   | { kind: 'sent'; seat: number; to: number; case: number }
   | { kind: 'folder'; seat: number; folders: number }
   | { kind: 'door'; seat: number }        // закрыл дверь — это видят все

@@ -65,6 +65,25 @@ function whyNotHost(g: Game, seat: number, to: number): string | null {
   return null;
 }
 
+// Почему нельзя под расписку там, где обычное переселение возможно (У-21).
+function whyNotNote(g: Game, seat: number, to: number): string | null {
+  const { owes, branded } = district(g, seat);
+  if (!g.rules.options.notes) return 'в этой партии расписок нет';
+  if (isLast(g)) return 'в последнем квартале расписок не берут';
+  if (branded) return 'клеймо: расписок с вас не берут до конца года';
+  if (owes) return 'прежняя расписка не погашена';
+  if (isSmezhnik(g, to)) return '«Смежник» расписок не берёт';
+  return district(g, to).open.length ? null : 'у соседа нет открытых дел: подписывать нечего';
+}
+
+// Подпись по расписке: ни вето, ни особые действия её не касаются.
+function whyNotRepay(g: Game, turn: Turn, id: number): string | null {
+  const { owes } = district(g, turn.seat);
+  if (!owes) return 'долга нет: подпись никому не обещана';
+  if (turn.actions < 1) return 'действия кончились';
+  return district(g, owes.to).open.some((c) => c.id === id) ? null : 'такого дела у того, кому вы должны, нет';
+}
+
 function whyNotSendTo(g: Game, seat: number, to: number): string | null {
   if (!neighbours(g, seat).includes(to)) return 'это не сосед';
   return isSmezhnik(g, to) ? '«Смежник» принимает только законных' : null;
@@ -97,8 +116,12 @@ function whyNotTurnMove(g: Game, turn: Turn, move: Move): string | null {
       if (why) return why;
       const spot = findCase(g, seat, move.case);
       if (!spot) return 'такого дела нет ни на участке, ни в зонах';
-      return isLawful(district(g, move.to), spot.case) ? null : 'у соседа зверь тоже «лишний»';
+      if (!isLawful(district(g, move.to), spot.case)) return 'у соседа зверь тоже «лишний»';
+      if (move.note === undefined) return null;
+      return move.note === true ? whyNotNote(g, seat, move.to) : 'расписка либо есть, либо её нет';
     }
+    case 'repay':
+      return whyNotRepay(g, turn, move.case);
     case 'raid': {
       const why = whyNotSpecial(g, turn, 'raid');
       if (why) return why;
@@ -179,10 +202,16 @@ function turnMoves(g: Game, turn: Turn): Move[] {
     if (can('move')) {
       for (const to of neighbours(g, seat)) {
         if (whyNotHost(g, seat, to)) continue;
-        const host = district(g, to);
-        for (const list of places) for (const c of list) if (isLawful(host, c)) out.push({ kind: 'move', case: c.id, to });
+        const host = district(g, to), noted = !whyNotNote(g, seat, to);
+        for (const list of places) for (const c of list) {
+          if (!isLawful(host, c)) continue;
+          out.push({ kind: 'move', case: c.id, to });
+          if (noted) out.push({ kind: 'move', case: c.id, to, note: true });
+        }
       }
     }
+    const { owes } = district(g, seat);
+    if (owes) for (const c of district(g, owes.to).open) out.push({ kind: 'repay', case: c.id });
     if (can('complaint')) {
       for (let target = 0; target < g.players; target++) {
         if (target === seat) continue;

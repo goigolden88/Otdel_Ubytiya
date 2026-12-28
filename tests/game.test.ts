@@ -70,8 +70,8 @@ test('500 партий случайными ходами на каждый ст�
 
 test('одно зерно и те же ответы — одна партия; через JSON — та же; прежнее состояние цело', () => {
   for (const players of TABLES) {
-    for (const seed of [3, 4]) {
-      for (const [g, move] of states({ players, seed, options: { specialsPerTurn: seed === 3 ? 1 : Infinity } })) {
+    for (const seed of [3, 4, 5]) {
+      for (const [g, move] of states({ players, seed, options: { specialsPerTurn: seed === 4 ? Infinity : 1, notes: seed === 5 } })) {
         const saved: Game = JSON.parse(JSON.stringify(g));
         assert.deepEqual(saved, g);
         const after = act(freeze(g), move);   // правка замороженного — ошибка
@@ -94,20 +94,21 @@ function everyMove(g: Game): Move[] {
     { kind: 'consent', answer: 'noDeal' },
     ...seats.flatMap((target): Move[] => [{ kind: 'complaint', target, safe: false }, { kind: 'complaint', target, safe: true }]),
     ...ids.flatMap((id, i): Move[] => [
-      { kind: 'sign', case: id }, { kind: 'force', case: id }, { kind: 'meeting', cases: [id] },
+      { kind: 'sign', case: id }, { kind: 'force', case: id }, { kind: 'meeting', cases: [id] }, { kind: 'repay', case: id },
       ...ids.slice(i + 1).map((other): Move => ({ kind: 'meeting', cases: [id, other] })),
-      ...seats.flatMap((to): Move[] => [{ kind: 'move', case: id, to }, { kind: 'send', case: id, to }]),
+      ...seats.flatMap((to): Move[] => [{ kind: 'move', case: id, to }, { kind: 'move', case: id, to, note: true },{ kind: 'send', case: id, to }]),
     ]),
   ];
 }
 
 test('legalMoves — ровно те ходы, которые act принимает', () => {
-  const asked = new Set<string>();
+  const asked = new Set<string>(), notes = new Set<string>();
   for (const players of TABLES) {
-    // Половина партий — ботами: случайные игроки почти не копят папок.
-    for (let seed = 20; seed < 28; seed++) {
-      for (const [g] of states({ players, seed }, seed % 2 === 0)) {
+    // Половина партий — ботами: случайные игроки почти не копят папок. Последние — с расписками.
+    for (let seed = 20; seed < 32; seed++) {
+      for (const [g] of states({ players, seed, options: { notes: seed >= 28 } }, seed % 2 === 0 && seed < 28)) {
         asked.add(g.ask!.kind);
+        for (const m of legalMoves(g)) if (m.kind === 'repay' || (m.kind === 'move' && m.note)) notes.add(`${m.kind} ${g.rules.options.notes}`);
         const listed = legalMoves(g).map((m) => JSON.stringify(m)).sort();
         const accepted = everyMove(g).filter((m) => whyNot(g, m) === null).map((m) => JSON.stringify(m)).sort();
         assert.deepEqual(listed, accepted);
@@ -115,4 +116,5 @@ test('legalMoves — ровно те ходы, которые act принима
     }
   }
   assert.deepEqual([...asked].sort(), ['auditSeal', 'consent', 'risk', 'rollSeal', 'turn']);
+  assert.deepEqual([...notes].sort(), ['move true', 'repay true'], 'расписки — только с ключом');
 });
