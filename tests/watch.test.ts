@@ -175,16 +175,16 @@ function atMyTurn(seed = 1): Party {
   return { game: g, styles, read: g.quarter, watch: true };
 }
 
-test('ход — не раньше, чем фраза прочитана; чем выше скорость, тем раньше', () => {
+test('ход — не раньше, чем фраза прочитана; в быстром режиме — раньше', () => {
   memoryStorage();
   const waits = PACES.map((_, pace) => {
     const party = atMyTurn(), { page, view } = open(party, { fresh: false }), letters = page.text('advice').length;
     while (view.pace !== pace) page.press('watchPace');
     const ms = step(party);
-    if (!pace) assert.ok(ms >= letters * 40, `${letters} знаков за ${ms} мс`);
+    if (!pace) assert.ok(ms >= letters * PACES[0].letter, `${letters} знаков за ${ms} мс`);
     return ms;
   });
-  assert.ok(waits[0]! > waits[1]! && waits[1]! > waits[2]!, String(waits));
+  assert.ok(waits[0]! > waits[1]! * 3, String(waits));
 });
 
 test('длинный текст часы не режут: на просьбу соседа времени — по её длине', () => {
@@ -192,19 +192,19 @@ test('длинный текст часы не режут: на просьбу с
   const party: Party = { ...structuredClone(spots().get('просьба соседа')!), watch: true }, { page } = open(party), letters = page.text('window').length;
   assert.ok(letters > 250, String(letters));
   const ms = step(party);
-  assert.ok(ms >= letters * 40, `${letters} знаков за ${ms} мс`);
+  assert.ok(ms >= letters * PACES[0].letter, `${letters} знаков за ${ms} мс`);
 });
 
-test('каждое «Смотреть» — с первой скорости и с временем осмотреться, даже если пора закончить ход', () => {
+test('каждое «Смотреть» — с обычного режима и с временем осмотреться, даже если пора закончить ход', () => {
   const found = spots().get('конец хода')!;
   for (const party of [atMyTurn(), structuredClone(found)]) {
     memoryStorage();
     party.watch = false;
-    const { page, view } = open(party, { pace: 2 });
+    const { page, view } = open(party, { pace: 1 });
     page.press('watchOn');
     assert.equal(view.pace, 0);
     const ms = step(party);
-    assert.ok(ms >= FRESH_MS + page.text('watchSaid').length * 40, `первый ход через ${ms} мс`);
+    assert.ok(ms >= FRESH_MS + page.text('watchSaid').length * PACES[0].letter, `первый ход через ${ms} мс`);
     assert.equal(view.fresh, false);
   }
 });
@@ -238,7 +238,7 @@ test('сосед сходил — сперва о нём, и времени на
       const letters = protocol(party.game).at(-2)!.lines.join('').length;
       let ms = 0;
       for (; !page.has('advice'); ms += 100) clock.pass(100);
-      assert.ok(ms >= letters * 40, `${letters} знаков за ${ms} мс`);
+      assert.ok(ms >= letters * PACES[0].letter, `${letters} знаков за ${ms} мс`);
       assert.notEqual(party.game, was);
       return;
     }
@@ -502,7 +502,7 @@ test('наблюдение нигде не стоит дольше, чем чи�
     }
     assert.ok(stops > 50 && taken > 1, `${stops}, ${taken}`);
   }
-  assert.ok(longest > 15_000, 'длинные тексты в партии были');
+  assert.ok(longest > PACES[0].look + PACES[0].letter * 300, `длинные тексты в партии были: ${longest} мс`);
 });
 
 test('ход соседа: наблюдение ведёт и его, на паузе он ждёт, а забрали — соседи ходят сами', () => {

@@ -1770,8 +1770,8 @@ async function watching(browser, address, whole) {
   await step('наблюдение: ход виден, потом происходит сам; пауза, касание карты, один ход, перезагрузка', async () => {
     game = await openGame(await browser.newContext(), withSeed(address, SEED), { setup: countLocks });
     await startParty(3, { watch: true });
-    // Каждое «Смотреть» — с первой скорости; прогону некогда.
-    const hurry = async () => { for (let i = 0; i < 2; i++) await game.click('#watchPace'); };
+    // Каждое «Смотреть» — с обычного режима; прогону некогда.
+    const hurry = () => game.click('#watchPace');
     const locks = () => game.page.evaluate(() => window.locks), log = () => game.page.evaluate(() => JSON.parse(localStorage.getItem('ou_game')).value.game.log.length);
     await hurry();
     same(await locks(), 1, 'экран удержан');
@@ -1828,7 +1828,7 @@ async function watching(browser, address, whole) {
     await game.click('#watchOn');
     check((await watched(game)).on, '«Смотреть» посреди партии');
     await sleep(520);
-    await says('#watchPace', 'Скорость 1 из 3');
+    await says('#watchPace', 'Режим: обычный');
     await hurry();
     await game.page.waitFor('снова ходит советчик', (n) => JSON.parse(localStorage.getItem('ou_game')).value.game.log.length > n, mine);
     await game.page.close();
@@ -1866,7 +1866,7 @@ async function watching(browser, address, whole) {
     game = await openGame(await browser.newContext(), withSeed(address, SEED));
     await game.page.media({ 'prefers-reduced-motion': 'reduce' });
     await startParty(bots, { watch: true });
-    for (let i = 0; i < 2; i++) await game.click('#watchPace');
+    await game.click('#watchPace');
     const sizes = [[390, 844, true], [320, 568, true], [844, 390, true], [1920, 1080, false]];
     let was = '';
     for (const until = Date.now() + 240_000; ;) {
