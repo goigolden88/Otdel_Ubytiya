@@ -116,7 +116,7 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
   let still: (() => void)[] = [];           // ждёт конца движения
   let away = false;                         // с поля ушли
   let reading = false;                      // смотрят, что сделал сосед: мой ход или вопрос — следом
-  let heard = 0;                            // сколько знаков протокола уже показали
+  let heard = written();                    // сколько знаков протокола уже показали; поле бывает и посреди партии
   let switchedAt = watch.on() ? Date.now() : -Infinity; // кто ходит, сменилось: второе касание — ещё о прежнем
   let cameAt = -Infinity, saidAt = -Infinity;
   let opener = '';                          // кнопка, открывшая окно
@@ -276,14 +276,18 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
 
   // ── Наблюдение ──
 
+  function written(): number {
+    return protocol(party.game).reduce((sum, { title, lines }) => sum + title.length + lines.join('').length, 0);
+  }
+
   // Показали новое — столько-то на него и смотреть: окно, совет или то, что сделал сосед.
   // Кубик ещё катится — итог покажут без нас. Поле бывает ещё не на странице.
   function follow(): void {
+    const open = sheet.step(), all = written(), fresh = all - heard;
+    if (!open) heard = all;                 // и пока играет сам: смотреть начнут не с начала года
     if (!watch.on()) return watch.follow(null, '', true);
-    const open = sheet.step(), said = open ? within(sheet.shade, 'windowAdvice') : within(sheetBox, 'advice');
-    const all = protocol(party.game).reduce((sum, { title, lines }) => sum + title.length + lines.join('').length, 0);
-    const words = open ? sheet.shade : said, letters = words ? words.textContent!.length : Math.max(line.textContent!.length, all - heard);
-    if (!open) heard = all;
+    const said = open ? within(sheet.shade, 'windowAdvice') : within(sheetBox, 'advice');
+    const words = open ? sheet.shade : said, letters = words ? words.textContent!.length : Math.max(line.textContent!.length, fresh);
     watch.follow(open === 'roll' ? null : letters, said ? [...said.children].map((part) => part.textContent).join('. ') : '', !open);
   }
 

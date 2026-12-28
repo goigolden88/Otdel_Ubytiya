@@ -442,6 +442,69 @@ test('перезагрузка посреди показа: тот же сове
   assert.deepEqual(again.game, act(party.game, moveOf(party.game)));
 });
 
+// Середина партии: ходит сосед, а протокол уже длинный.
+function lateRival(players: Players): Party {
+  for (let seed = 1; ; seed++) {
+    const party = watching(players, seed);
+    while (party.game.ask && (party.game.quarter < 5 || waitsForMe(party.game) || !party.game.turn)) party.game = waitsForMe(party.game) ? follow(party.game, party.styles) : playOn(party.game, party.styles);
+    if (party.game.ask) return { ...party, read: party.game.quarter };
+  }
+}
+
+test('вернулись на поле в ход соседа — следующий шаг через несколько секунд, а не после чтения всего протокола', () => {
+  for (const players of [4, 6] as const) {
+    memoryStorage();
+    const party = restoreParty(JSON.parse(JSON.stringify(lateRival(players))))!, was = party.game, first = open(party, { paused: newView().paused });
+    assert.ok(!waitsForMe(was) && was.quarter === 5);
+    first.page.press('watchPause');
+    const reload = step(party);
+    assert.ok(reload < 15_000, `за столом ${players} после перезагрузки: ${reload} мс`);
+    // «Правила» и назад: поле новое, вид прежний.
+    first.view.left!();
+    party.game = was;
+    open(party, { ...first.view, paused: false });
+    const back = step(party);
+    assert.ok(back < 15_000, `за столом ${players} после «Правил»: ${back} мс`);
+  }
+});
+
+test('наблюдение нигде не стоит дольше, чем читается всё, что на экране, — всю партию, с перезагрузками и своими ходами', () => {
+  let longest = 0;
+  for (const [players, seed] of [[2, 4], [4, 5], [6, 6]] as const) {
+    memoryStorage();
+    let party = watching(players, seed), field = open(party), shown = '', since = 0, limit = 0, stops = 0, taken = 0;
+    while (!party.game.result) {
+      const { page } = field, seen = page.text('window') + page.text('panel'), now = `${party.game.log.length} ${seen}`;
+      if (now !== shown) {
+        [shown, since] = [now, 0];
+        limit = PACES[0].look + FRESH_MS + PACES[0].letter * Math.max(seen.length, page.text('turnLine').length) + 200;
+        // То перезагрузка, то «Правила» и назад, то ход забрали и отдали обратно.
+        if (++stops % 7 === 0) {
+          field.view.left!();
+          if (stops % 2) party = restoreParty(JSON.parse(JSON.stringify(party)))!;
+          field = open(party, stops % 2 ? { paused: newView().paused } : { ...field.view });
+          if (field.view.paused) field.page.press('watchPause');
+          continue;
+        }
+        if (stops % 11 === 0 && page.has('advice') && !page.has('window')) {
+          page.press('watchSelf');
+          clock.pass(STEP_GUARD_MS);
+          page.press('watchOn');
+          clock.pass(STEP_GUARD_MS);
+          [shown, taken] = ['', taken + 1];
+          continue;
+        }
+      }
+      clock.pass(100);
+      since += 100;
+      longest = Math.max(longest, since);
+      assert.ok(since <= limit && since < MINUTE, `за столом ${players}, квартал ${party.game.quarter}: стоит ${since} мс, на экране знаков — ${seen.length}`);
+    }
+    assert.ok(stops > 50 && taken > 1, `${stops}, ${taken}`);
+  }
+  assert.ok(longest > 15_000, 'длинные тексты в партии были');
+});
+
 test('ход соседа: наблюдение ведёт и его, на паузе он ждёт, а забрали — соседи ходят сами', () => {
   memoryStorage();
   const start = atMyTurn(), rival = act(start.game, { kind: 'end' });
