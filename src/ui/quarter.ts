@@ -76,8 +76,8 @@ const cameWords = (g: Game, e: Entry<'drawn'>): string => `${caseText(g, e.case)
 // entries — начало любого квартала: протокол рассказывает и о прошлых.
 export function details(g: Game, entries: readonly LogEntry[], me = ME): string[] {
   const beasts = namesIn(g);
-  const who = (seat: number) => chief(seat, g.players);
-  const where = (seat: number) => `${place(seat, g.players)}${seat === me ? ' (вы)' : ''}`;
+  const who = (seat: number) => chief(seat, g);
+  const where = (seat: number) => `${place(seat, g)}${seat === me ? ' (вы)' : ''}`;
   const zone = (z: number) => `«${TABLES[g.players].zones[z]!}»`;
   const all = <K extends LogEntry['kind']>(kind: K) => entries.filter((e): e is Entry<K> => e.kind === kind);
 

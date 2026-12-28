@@ -50,7 +50,7 @@ const CHECKS: Record<CalmEvent, (card: number) => void> = {
       const [was, now] = [g.districts[lucky]!.bans, after.districts[lucky]!.bans];
       const old = was.find((h) => !now.includes(h))!, fresh = now.find((h) => !was.includes(h))!;
       const line = details[0]!;
-      assert.ok(line.startsWith(`${place(lucky, 3)}${lucky === ME ? ' (вы)' : ''}: запрет «${HABITS[old].short}» сменился на «${HABITS[fresh].short}»`), line);
+      assert.ok(line.startsWith(`${place(lucky, after)}${lucky === ME ? ' (вы)' : ''}: запрет «${HABITS[old].short}» сменился на «${HABITS[fresh].short}»`), line);
       const extra = names(after, lucky, 'open', 1000).filter((id) => names(g, lucky, 'residents', 1000).includes(id));
       const lawful = names(after, lucky, 'residents', 1000).filter((id) => names(g, lucky, 'open', 1000).includes(id));
       assert.equal(extra.length + lawful.length > 0, !/прежние/.test(line));
@@ -72,7 +72,7 @@ const CHECKS: Record<CalmEvent, (card: number) => void> = {
     assert.equal(details.length, 1);
     for (const seat of [1, 2]) {
       const [was, now] = [g.districts[seat]!, after.districts[seat]!];
-      const caught = `${chief(seat, 3)} — поймали, папок −${was.folders - now.folders}, −1`;
+      const caught = `${chief(seat, after)} — поймали, папок −${was.folders - now.folders}, −1`;
       assert.equal(details[0]!.includes(caught), now.folders < was.folders);
       assert.equal(now.points - was.points, now.folders < was.folders ? -1 : 0);
     }
@@ -84,7 +84,7 @@ const CHECKS: Record<CalmEvent, (card: number) => void> = {
     assert.match(rule, /Каждому участку ещё \+1 печать. Больше 4 не хранят/);
     // Одна — как всегда, ещё одна — от карты; у третьего уже полно.
     assert.deepEqual(after.districts.map((d) => d.seals), [3, 4, 4]);
-    assert.deepEqual(details, [`Хранить некуда, печать пропала: ${chief(2, 3)}`]);
+    assert.deepEqual(details, [`Хранить некуда, печать пропала: ${chief(2, after)}`]);
     assert.deepEqual(seats.map((seat) => traces(after).district(seat).seals), [1, 1, 0]);
   },
   arrivals(card) {
@@ -95,7 +95,7 @@ const CHECKS: Record<CalmEvent, (card: number) => void> = {
       // Порядок — с первого хода квартала: им начинает участок 1.
       const id = g.nextCase + (seat + 2) % 3, d = after.districts[seat]!;
       const open = d.open.find((c) => c.id === id), c = open ?? d.residents.find((x) => x.id === id)!;
-      assert.ok(details.includes(`${seat === ME ? 'Вам' : chief(seat, 3)}: ${caseText(after, c).name} — ${open ? '«лишний»' : 'законен, поселился'}`));
+      assert.ok(details.includes(`${seat === ME ? 'Вам' : chief(seat, after)}: ${caseText(after, c).name} — ${open ? '«лишний»' : 'законен, поселился'}`));
       assert.deepEqual(traces(after).marks(c), ['по событию']);
       assert.equal(traces(after).district(seat).lines.length, 1);
     }
@@ -199,7 +199,7 @@ test('рисковая карта: шансы голого броска, печ�
 
   // Все ответили — у каждого либо исход, либо отказ.
   const words = quarterCard(paid)!.details.join('; ');
-  for (const seat of seats) assert.ok(words.includes(chief(seat, 3)), words);
+  for (const seat of seats) assert.ok(words.includes(chief(seat, paid)), words);
 });
 
 test('новый квартал: боты ждут карту, «Дальше» её не проскакивает; закрытая не возвращается', () => {

@@ -14,7 +14,7 @@ import { opening } from './log.ts';
 import { rollWords } from './outcome.ts';
 import { quarterCard } from './quarter.ts';
 import { late, term, type Sheet } from './sheet.ts';
-import { chief, count, place, signed } from './words.ts';
+import { chief, count, place, signed, type Seating } from './words.ts';
 
 export interface CheckDoes {
   become(next: Game): void;                 // партия изменилась
@@ -23,9 +23,12 @@ export interface CheckDoes {
   title(): void;
 }
 
+export type Paperwork = Extract<Move, { kind: 'folder' | 'door' | 'complaint' }>;
+
 export interface CheckWindow {
   folder(): void;
   complaint(seat?: number): void;          // seat — на кого: участок выбрали на карте
+  make(move: Paperwork): void;              // сразу, без окна выбора: что за ход, уже показано
   resume(): void;                           // партия ждёт моего ответа о печати
 }
 
@@ -39,10 +42,10 @@ const recordList = (id: string, records: readonly string[]): HTMLElement[] => {
 };
 
 // Участки проверяют по одному: appear — строки встают друг за другом.
-export function checkList(rows: readonly CheckRow[], players: number, appear: boolean): HTMLElement {
+export function checkList(rows: readonly CheckRow[], g: Seating, appear: boolean): HTMLElement {
   const node = el('ul', appear ? 'checks appear' : 'checks', ...rows.map(({ seat, die, roll, result, left, amount }, i) => {
     const row = el('li', 'check', dieFace(die), el('div', '',
-      el('p', '', el('b', '', chief(seat, players)), ` — ${place(seat, players)}. `, el('b', '', result),
+      el('p', '', el('b', '', chief(seat, g)), ` — ${place(seat, g)}. `, el('b', '', result),
         ...(amount ? [' ', el('b', 'gain', signed(amount))] : [])),
       el('p', 'small', roll), el('p', 'small', left)));
     row.style.setProperty('--row', String(i));
@@ -74,9 +77,9 @@ export function checkWindow(screen: HTMLElement, party: Party, sheet: Sheet, doe
 
   // ── Приписать ──
 
-  function write(move: Move, words: string): void {
+  function write(move: Exclude<Paperwork, { kind: 'complaint' }>): void {
     does.become(act(party.game, move));
-    close(0, words);
+    close(0, move.kind === 'folder' ? 'Папка — в отчёте. ' : move.folder ? 'Дверь закрыта, папка — в сейфе. ' : 'Дверь закрыта, за ней пусто. ');
   }
 
   function folder(): void {
@@ -87,14 +90,14 @@ export function checkWindow(screen: HTMLElement, party: Party, sheet: Sheet, doe
     const open = el('li', 'offer',
       el('h3', '', 'В отчёт'), el('p', '', 'Даром, но на виду у всех.'),
       el('p', 'record', report.record), el('p', '', report.odds), el('p', '', report.loss),
-      choice('toReport', 'В отчёт', report.why, '', () => write({ kind: 'folder' }, 'Папка — в отчёте. ')));
+      choice('toReport', 'В отчёт', report.why, '', () => write({ kind: 'folder' })));
     const door = el('li', 'offer',
       el('h3', '', 'Закрыть дверь'), el('p', '', `Действий — ${specialCost(g, 'door')}, осталось — ${actions}.`),
       ...DOOR_RULES.map((rule) => el('p', 'rule', rule)),
       el('p', 'record', safe.record), el('p', '', safe.loss),
-      choice('toSafe', 'Папка в сейф', safe.why, '', () => write({ kind: 'door', folder: true }, 'Дверь закрыта, папка — в сейфе. ')),
+      choice('toSafe', 'Папка в сейф', safe.why, '', () => write({ kind: 'door', folder: true })),
       el('p', '', `Баллов дверь впустую не даёт. ${empty.loss}`),
-      choice('toNothing', 'Ничего — пусть гадают', empty.why, '', () => write({ kind: 'door', folder: false }, 'Дверь закрыта, за ней пусто. ')));
+      choice('toNothing', 'Ничего — пусть гадают', empty.why, '', () => write({ kind: 'door', folder: false })));
     const offers = el('ul', 'offers', open, door);
     offers.id = 'folderOffers';
     sheet.show('folder', 'Приписать', () => close(null), terms, offers,
@@ -118,7 +121,7 @@ export function checkWindow(screen: HTMLElement, party: Party, sheet: Sheet, doe
     const onReport = node('onReport', 'На отчёт', false, report);
     if (!folders) onReport.className = 'plain'; // можно, но звать туда незачем
     return el('li', 'offer',
-      el('p', '', el('b', '', chief(seat, g.players)), ` — ${place(seat, g.players)}`),
+      el('p', '', el('b', '', chief(seat, g)), ` — ${place(seat, g)}`),
       el('p', '', report.words), ...(safe.words ? [el('p', '', safe.words)] : []),
       el('div', 'pair', onReport, node('onSafe', 'На сейф', true, safe)));
   }
@@ -143,7 +146,7 @@ export function checkWindow(screen: HTMLElement, party: Party, sheet: Sheet, doe
       tell();
     };
     sheet.show('safeSeal', 'Доплатить печатью?', does.title,
-      el('p', 'small', `Кляуза на сейф: ${chief(target, g.players)} — ${place(target, g.players)}`),
+      el('p', 'small', `Кляуза на сейф: ${chief(target, g)} — ${place(target, g)}`),
       el('div', 'die-box', dieFace(die)),
       el('p', 'roll-words', `${rollWords(die, 0, 0, rollFrom(g, 'safe'))}: не хватает ${cost}`),
       el('p', '', `Доплатите — сейф вскроют: ${signed(safeGain)} за каждую папку, а пуст — вам ${signed(-complaintFee)}, хозяину ${signed(safeSorry)}.`),
@@ -167,7 +170,7 @@ export function checkWindow(screen: HTMLElement, party: Party, sheet: Sheet, doe
     terms.id = 'checkTerms';
     const done = () => close(v.total, '');
     sheet.show('check', 'Карта проверки', done,
-      el('p', 'small', `Кляуза на ${v.safe ? 'сейф' : 'отчёт'}: ${chief(v.target, g.players)} — ${place(v.target, g.players)}`),
+      el('p', 'small', `Кляуза на ${v.safe ? 'сейф' : 'отчёт'}: ${chief(v.target, g)} — ${place(v.target, g)}`),
       el('div', 'die-line', dieFace(v.die), el('p', 'roll-words', v.roll)),
       card, found, ...recordList('checkRecords', v.records), terms,
       el('div', 'bar', el('div', 'bar-buttons', late(button('closeWindow', 'К участку', 'main', done)))));
@@ -187,10 +190,10 @@ export function checkWindow(screen: HTMLElement, party: Party, sheet: Sheet, doe
     // Ревизия и сверка идут по кругу: кого уже проверили — видно.
     const rows = d.by === null ? checkRows(g, opening(g)) : [];
     sheet.show('defence', d.by === null ? quarterCard(g)!.title : 'На вас кляуза', does.title,
-      el('p', '', d.by === null ? 'Проверяют ваш отчёт' : `Ваш отчёт проверяют по кляузе: ${chief(d.by, g.players)} — ${place(d.by, g.players)}`),
+      el('p', '', d.by === null ? 'Проверяют ваш отчёт' : `Ваш отчёт проверяют по кляузе: ${chief(d.by, g)} — ${place(d.by, g)}`),
       el('div', 'die-line', dieFace(d.die), el('p', 'roll-words', `${d.roll}. Ровно столько и вышло: можно отбиться`)),
       el('p', '', d.kept), el('p', '', d.loss), ...recordList('defenceRecords', d.records),
-      ...(rows.length ? [el('h3', '', 'Уже проверены'), checkList(rows, g.players, false)] : []),
+      ...(rows.length ? [el('h3', '', 'Уже проверены'), checkList(rows, g, false)] : []),
       el('div', 'bar',
         ...sheet.hint('seal'),
         el('p', 'small', `Печатей у вас — ${count(seals)}`),
@@ -200,6 +203,11 @@ export function checkWindow(screen: HTMLElement, party: Party, sheet: Sheet, doe
 
   return {
     folder, complaint,
+    make(move) {
+      if (move.kind !== 'complaint') return write(move);
+      sheet.hold();
+      complain(move.target, move.safe);
+    },
     resume() {
       if (mySafeAsk(party.game)) safeSeal();
       else if (myAuditAsk(party.game)) defend();

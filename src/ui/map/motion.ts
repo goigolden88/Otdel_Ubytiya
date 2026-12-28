@@ -5,7 +5,7 @@
 import { ME } from '../../party.ts';
 import type { Case } from '../../rules/types.ts';
 import type { Beast } from '../beasts.ts';
-import { chief, signed } from '../words.ts';
+import { chief, signed, type Seating } from '../words.ts';
 import { flying, handcar, hut, luggage, safe, stamp, token } from './pictures.ts';
 import type { PlaceId, Step } from './story.ts';
 import { at, box, group, n, oval, strokes, svg, text, type Point } from './svg.ts';
@@ -27,12 +27,13 @@ export interface Stage {
   pieces: ReadonlyMap<number, Piece>; stood: ReadonlyMap<number, Piece>;
   pawns: readonly Pawn[];
   wide: boolean;
-  players: number;
+  table: Seating;
   yards: readonly string[];
   road(a: number, b: number): readonly Point[] | null;
   rails: readonly Point[];
   kind(c: Case): Beast;                     // чей рисунок на фишке
   says(actor: number | null): void;         // чей ход пошёл сейчас
+  haste: number;                            // во сколько раз быстрее обычного
   gate: Point;                              // откуда приезжают, когда колоды на карте нет
 }
 
@@ -279,7 +280,7 @@ export function play(stage: Stage, done: () => void): Motion {
   for (const { actor, from } of turns.slice(1)) items.push({ from, to: from + 1, frame() {}, end: () => stage.says(actor) });
   for (const { actor, from, to } of turns) {
     if (actor === null || actor === ME || !stage.yards[actor]) continue; // свой ход человек и так знает
-    const plate = near(`plate-${actor}`), name = chief(actor, stage.players), half = Math.max(36, name.length * 4.6 + 6);
+    const plate = near(`plate-${actor}`), name = chief(actor, stage.table), half = Math.max(36, name.length * 4.6 + 6);
     const node = group('', svg('path', { class: 'l actor-yard', d: stage.yards[actor]! }));
     const tag = at(plate.x - 11 * plate.scale, plate.y, plate.scale < 0.8 ? 1 : Math.max(1, plate.scale * 0.95), group('actor-name', svg('path', { class: 'pill-fill', d: box(-half, -11, 2 * half, 22) }), text('label strong', 0, 5, 14.1, name, 'middle')));
     show(node, 0);
@@ -323,7 +324,7 @@ export function play(stage: Stage, done: () => void): Motion {
 
   // ── Часы ──
 
-  const total = Math.max(...items.map((one) => one.to)), speed = Math.max(1, total / LONGEST_MS);
+  const total = Math.max(...items.map((one) => one.to)), speed = Math.max(1, total / LONGEST_MS) * stage.haste;
   let start = -1, asked = 0, over_ = false;
 
   function finish(): void {

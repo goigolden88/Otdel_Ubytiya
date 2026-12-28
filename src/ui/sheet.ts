@@ -3,7 +3,7 @@
 
 import type { Case, Game } from '../rules/types.ts';
 import { THICKNESS } from './case.ts';
-import { el, fill } from './dom.ts';
+import { el, fill, within } from './dom.ts';
 import { caseText, signed } from './words.ts';
 
 // Кнопка следующего окна встаёт под палец: второе быстрое нажатие её не нажмёт.
@@ -20,23 +20,31 @@ export interface Sheet {
   placed(): void;                           // экран встал на страницу: окно могло открыться раньше
   hold(): void;                             // «Назад» закрывает окно, а не поле
   close(): void;
+  step(): string | null;                    // какое окно открыто
+  press(): void;                            // за игрока: ответ из совета, а если не спрашивают — закрыть
   hint(id: 'seal' | 'consent'): HTMLElement[]; // подсказка первой партии, в панели окна
 }
 
 // Советчик в окне: его слова — сразу под заголовком, его знак — на кнопке ответа.
 export interface SheetAdvice { inWindow(step: string): HTMLElement[]; markWindow(sheet: HTMLElement): HTMLElement | null }
 
-export function sheetWindow(screen: HTMLElement, does: SheetDoes, hint: Sheet['hint'], advice: SheetAdvice): Sheet {
+// Полоса наблюдения: она над окном и нажимается, даже когда окно открыто.
+export interface SheetWatch { node: HTMLElement; on(): boolean; shown(): void }
+
+// Окна-вопросы, на которые отвечает советчик, когда игрок смотрит.
+export const ANSWERS: readonly string[] = ['gamble', 'seal', 'safeSeal', 'defence', 'consent'];
+
+export function sheetWindow(screen: HTMLElement, does: SheetDoes, hint: Sheet['hint'], advice: SheetAdvice, watch: SheetWatch): Sheet {
   const sheet = el('div', 'sheet');
   sheet.id = 'window';
   sheet.setAttribute('role', 'dialog');
-  sheet.setAttribute('aria-modal', 'true');
   sheet.setAttribute('aria-labelledby', 'windowTitle');
   const shade = el('div', 'shade', sheet);
 
   let held = false;
   let onBack: () => void = () => {};
   let advised: HTMLElement | null = null;   // кнопка из совета, к которой ещё не прокрутили
+  let answer: HTMLElement | null = null;    // она же — ответ, пока окно открыто
 
   // Кнопка из совета ниже края — окно сразу встаёт так, чтобы её было видно.
   function reveal(): void {
@@ -59,19 +67,30 @@ export function sheetWindow(screen: HTMLElement, does: SheetDoes, hint: Sheet['h
     },
     show(step, title, back, ...children) {
       if (!shade.parentNode) {
-        for (const node of screen.children) node.setAttribute('inert', '');
+        for (const node of screen.children) if (node !== watch.node) node.setAttribute('inert', '');
         screen.append(shade);
       }
       sheet.dataset.step = step;
+      sheet.setAttribute('aria-modal', String(!watch.on()));
       onBack = back;
       const heading = el('h2', '', title);
       heading.id = 'windowTitle';
       heading.tabIndex = -1;
       fill(sheet, heading, ...advice.inWindow(step), ...children);
-      advised = advice.markWindow(sheet);
+      advised = answer = advice.markWindow(sheet);
+      // Смотрят — отвечает советчик: чужих кнопок здесь не нажать.
+      if (watch.on() && ANSWERS.includes(step)) sheet.querySelector('.bar')?.setAttribute('inert', '');
       sheet.scrollTop = 0;
       reveal();
-      window.setTimeout(() => heading.focus({ preventScroll: true }));
+      window.setTimeout(() => { if (!watch.node.contains(document.activeElement)) heading.focus({ preventScroll: true }); });
+      watch.shown();
+    },
+    step: () => (shade.parentNode ? sheet.dataset.step! : null),
+    press() {
+      const node = (answer ?? ['closeWindow', 'closeCard', 'hurry'].map((id) => within(sheet, id)).find(Boolean)) as HTMLButtonElement | undefined;
+      if (!node) return;
+      node.disabled = false;                // защита от второго нажатия — для пальца
+      node.click();
     },
     close() {
       shade.remove();

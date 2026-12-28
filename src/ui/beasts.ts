@@ -179,7 +179,13 @@ const SUIT: readonly Mark[] = [
   ['b', '#a8332a', 'M18.4 32h3.2l1.2 7L20 42l-2.8-3Z'],
 ];
 
-const CHIEF_PICTURES: Readonly<Record<Exclude<(typeof CHIEFS)[number], 'Вы'>, readonly Mark[]>> = {
+const CHIEF_PICTURES: Readonly<Record<(typeof CHIEFS)[number], readonly Mark[]>> = {
+  'Лиса': [
+    ...SUIT, ['b', '#d5702d', 'M8.4 16L6.2 2.6L17.4 7.6Z'], ['b', '#d5702d', 'M31.6 16L33.8 2.6L22.6 7.6Z'], ['f', '#5b3a2a', 'M9.4 11L8.4 5.4L13 7.4Z'], ['f', '#5b3a2a', 'M30.6 11L31.6 5.4L27 7.4Z'],
+    ['b', '#d5702d', 'M5.6 16.4Q8 6 20 6Q32 6 34.4 16.4Q32 23.6 26 27Q22.6 31.4 20 31.4Q17.4 31.4 14 27Q8 23.6 5.6 16.4Z'],
+    ['f', '#fbf0da', 'M6.9 17.6Q13 17.2 16.6 22.4Q20 24.6 23.4 22.4Q27 17.2 33.1 17.6Q31 23.4 25.4 26.4Q22.2 30.6 20 30.6Q17.8 30.6 14.6 26.4Q9 23.4 6.9 17.6Z'],
+    ...eye(14, 16, 1.9), ...eye(26, 16, 1.9), nose(20, 24.4, 2.5), smile(20, 27.6, 2.4),
+  ],
   'Крот': [
     ...SUIT, ['b', '#675c57', 'M7 18Q7 4.6 20 4.6Q33 4.6 33 18Q33 30.6 20 31.4Q7 30.6 7 18Z'],
     ['b', '#e2a99b', 'M12.6 23.6Q13.6 19 20 19Q26.4 19 27.4 23.6Q26.4 29.4 20 29.4Q13.6 29.4 12.6 23.6Z'],
@@ -214,7 +220,7 @@ const CHIEF_PICTURES: Readonly<Record<Exclude<(typeof CHIEFS)[number], 'Вы'>, 
   ],
 };
 
-// Лицо соседа; у человека и «Смежника» его нет — там знак участка.
+// Лицо начальника; у «Смежника» его нет — там знак участка.
 export function chiefPicture(name: string): SVGSVGElement | null {
   const marks = CHIEF_PICTURES[name as keyof typeof CHIEF_PICTURES];
   return marks ? svg('svg', { viewBox: '0 0 40 40', class: 'beast-picture chief-picture', 'aria-hidden': 'true' }, draw(marks)) : null;

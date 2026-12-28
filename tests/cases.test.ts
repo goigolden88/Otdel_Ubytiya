@@ -45,7 +45,7 @@ test('у каждого имени — свой зверь, каждый зве�
   for (const { name } of CASES) assert.ok(kindOf(name), name);
   assert.deepEqual(new Set(CASES.map((c) => kindOf(c.name))), new Set(BEASTS));
   assert.ok(BEASTS.length >= 12);
-  for (const name of CHIEFS) assert.equal(chiefPicture(name) !== null, name !== CHIEFS[ME], name);
+  for (const name of CHIEFS) assert.ok(chiefPicture(name), name);
   const g = PARTIES[0]!;
   assert.ok(beastPicture(g, came(g)[0]!));
 });

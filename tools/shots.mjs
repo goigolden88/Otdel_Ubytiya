@@ -8,7 +8,7 @@ import { BEASTS, beastOf } from '../src/ui/beasts.ts';
 import { launch, sleep } from './browser.mjs';
 import {
   DEALS, PAPERS, QUARTERS, RISKS, ROOT, choose, endTurn, hurryOn, litPlaces, look, measure, motionOver, nowOn, openComplaint, openDeal,
-  openFolder, openGame as open, openRisk, passTurns, pieceId, playByAdvice, playToReport, readCard, resizeTo, seeStep, serve, sign, startParty, toFinalAudit,
+  openFolder, openGame as open, openRisk, passTurns, pieceId, playByAdvice, playToReport, readCard, resizeTo, seeStep, serve, sign, startParty, toFinalAudit, watchSteps,
   withSeed, writeFolders,
 } from './play.mjs';
 
@@ -287,6 +287,26 @@ async function adviser(context, url) {
   await game.page.close();
 }
 
+// Наблюдение: на паузе, с ходом на листе и в каждом окне первых трёх кварталов; первое поле — ещё и в тёмной теме.
+async function watch(context, url) {
+  const game = await openGame(context, withSeed(url, SEED)), shown = new Set();
+  await startParty(game, 3, { watch: true });
+  await game.click('#watchPause');
+  await watchSteps(game, async ({ window: where, plan, quarter }) => {
+    if (/^Квартал 4/.test(quarter)) return false;
+    const name = where ?? (plan ? 'field' : 'rival');
+    if (shown.has(name)) return;
+    shown.add(name);
+    await sleep(600);
+    await shoot(game, `watch-${name}`);
+    if (name !== 'field') return;
+    await game.page.media({ 'prefers-color-scheme': 'dark' });
+    await shoot(game, 'watch-dark');
+    await game.page.media({ 'prefers-color-scheme': 'light' });
+  });
+  await closePapers(game);
+}
+
 // Движение: кадры хода соседей, без касаний; и поле в тёмной теме.
 async function moving(context, url) {
   const game = await openGame(context, withSeed(url, SEED), { width: 360, height: 740 });
@@ -360,6 +380,8 @@ try {
   await shoot(game, 'new-game-2');
   await game.click('#bots5');
   await shoot(game, 'new-game-6');
+  await game.click('#own4');
+  await shoot(game, 'new-game-own');
   await game.click('#back');
   await game.see('#newGame');
 
@@ -391,6 +413,7 @@ try {
   await firstParty(await browser.newContext(), server.url);
   await moving(await browser.newContext(), server.url);
   await adviser(await browser.newContext(), server.url);
+  await watch(await browser.newContext(), server.url);
 
   for (const [what, names] of Object.entries({
     forceDone:     { stakes: 'risk-force', outcome: 'risk-force-done' },

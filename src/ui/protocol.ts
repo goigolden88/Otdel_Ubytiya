@@ -28,8 +28,8 @@ export function protocol(g: Game, me = ME): Block[] {
   const log = visibleLog(g, me);
   const cases = casesOf(log);
 
-  const who = (seat: number) => chief(seat, g.players);
-  const where = (seat: number) => `${place(seat, g.players)}${seat === me ? ' (вы)' : ''}`;
+  const who = (seat: number) => chief(seat, g);
+  const where = (seat: number) => `${place(seat, g)}${seat === me ? ' (вы)' : ''}`;
   const zone = (z: number) => `«${TABLES[g.players].zones[z]!}»`;
   const name = (id: number) => {
     const c = cases.get(id);

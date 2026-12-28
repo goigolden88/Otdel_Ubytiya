@@ -1,7 +1,8 @@
 // Земля под участками: бор, дороги кольцом, тропы к зонам, рельсы, озёра, горизонтали. От
-// партии зависит только раскладка, поэтому рисуется один раз на размер экрана.
+// партии зависят только раскладка и чей участок где, поэтому рисуется один раз на размер экрана.
 
 import { OWN, RIVAL, ZONE, type Layout, type Spot } from './layout.ts';
+import { faceOf, type Seating } from '../words.ts';
 import { seatClass } from './pictures.ts';
 import { at, box, curve, group, hand, n, oval, patch, strokes, svg, type Hand, type Point, type Stroke } from './svg.ts';
 
@@ -77,7 +78,8 @@ export interface Terrain {
 
 export const roadKey = (a: number, b: number): string => `${Math.min(a, b)}-${Math.max(a, b)}`;
 
-export function terrain(l: Layout, players: number): Terrain {
+export function terrain(l: Layout, table: Seating): Terrain {
+  const { players } = table;
   const { width: w, height: h, margin: m } = l;
   const next = hand(players * 31 + (l.wide ? 7 : 3)), size = l.wide ? 1.55 : 1;
   const middle: Point = { x: w / 2, y: h / 2 };
@@ -171,12 +173,12 @@ export function terrain(l: Layout, players: number): Terrain {
     ...glades.map((d) => group('yard neutral', svg('path', { class: 'yard-fill', d }))),
     ...yards.map((d, seat) => {
       const automat = seat >= players;
-      return group(`yard ${seatClass(seat, automat)}`, svg('path', { class: 'yard-fill', d }), svg('path', { class: 'yard-wash', d }), svg('path', { class: 'l yard-edge', d }));
+      return group(`yard ${seatClass(faceOf(table, seat), automat)}`, svg('path', { class: 'yard-fill', d }), svg('path', { class: 'yard-wash', d }), svg('path', { class: 'l yard-edge', d }));
     }),
     // Дорожка, на которой ждут звери.
     ...districts.map((a, seat) => svg('path', { class: 'q queue', d: patch(a.x + (seat ? 0 : a.rx * 0.14), a.y + a.ry * 0.8, a.rx * (seat ? 0.86 : 0.76), a.ry * 0.13, next, 0.08) })),
     ...areas.flatMap((a) => tufts(a, next, size)),
-    ...districts.flatMap((a, seat) => (seat < players ? decor(a, seat, l.districts[seat]!.scale) : [])),
+    ...districts.flatMap((a, seat) => (seat < players ? decor(a, seat, faceOf(table, seat), l.districts[seat]!.scale) : [])),
     ...trees.map((t) => svg('use', { href: `#plant-${t.kind}`, transform: `translate(${n(t.x)} ${n(t.y)})scale(${n(t.k)})` })));
   return { node, glow, roads, lanes: ways, rails: dense(rails).reverse(), yards, glades };
 }
@@ -190,8 +192,8 @@ function dense(points: readonly Point[]): Point[] {
 }
 
 // Приметы участка — по краям поляны, где предметов партии нет.
-function decor(a: Area, seat: number, scale: number): SVGGElement[] {
+function decor(a: Area, seat: number, face: number, scale: number): SVGGElement[] {
   const spots: Point[] = seat ? [{ x: -0.93, y: -0.52 }, { x: 0.95, y: 0.2 }, { x: -0.9, y: 0.98 }, { x: 0.55, y: 1 }]
     : [{ x: -0.98, y: -0.1 }, { x: 0.98, y: -0.55 }, { x: -0.55, y: 0.97 }, { x: 0.985, y: 0.9 }];
-  return spots.map((p, i) => at(a.x + p.x * a.rx, a.y + p.y * a.ry, scale * 0.72, ...strokes(LITTLE[FEATURES[seat]![i]!]!)));
+  return spots.map((p, i) => at(a.x + p.x * a.rx, a.y + p.y * a.ry, scale * 0.72, ...strokes(LITTLE[FEATURES[face]![i]!]!)));
 }

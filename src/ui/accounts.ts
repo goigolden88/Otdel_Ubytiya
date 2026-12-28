@@ -40,7 +40,7 @@ export function myLine(g: Game): string {
   const { order, winner, by } = g.result!;
   const mine = account(g, ME), rival = winner === ME ? order[1]! : winner, theirs = account(g, rival);
   const gap = district(g, winner).points - district(g, winner === ME ? rival : ME).points;
-  const who = chief(rival, g.players);
+  const who = chief(rival, g);
   if (by === 'instant') return winner === ME ? 'Путь пройден — год закрыт досрочно.' : `Не хватило времени: ${who} — путь пройден досрочно.`;
   if (gap === 0) return winner === ME ? `Баллов поровну со вторым местом: ${who}.` : `По баллам вы наравне с первым местом: ${who}.`;
   const ahead = winner === ME;
@@ -59,7 +59,7 @@ export function ties(g: Game): string[] {
   return order.slice(1).flatMap((low, i) => {
     const high = order[i]!, [a, b] = [district(g, high), district(g, low)];
     if (a.points !== b.points || (i === 0 && by === 'instant')) return [];
-    const who = `${chief(high, g.players)} и ${chief(low, g.players)}, места ${i + 1} и ${i + 2}: баллов поровну`;
+    const who = `${chief(high, g)} и ${chief(low, g)}, места ${i + 1} и ${i + 2}: баллов поровну`;
     if (a.departed !== b.departed) return [`${who}. Выше тот, у кого больше убывших: ${a.departed} против ${b.departed}.`];
     if (a.seals !== b.seals) return [`${who}, убывших тоже. Выше тот, у кого больше печатей: ${a.seals} против ${b.seals}.`];
     return [`${who}, убывших и печатей тоже. Решил жребий. Жребий подшит.`];

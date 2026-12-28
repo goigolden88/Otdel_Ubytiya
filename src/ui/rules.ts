@@ -42,7 +42,7 @@ export function rulesScreen(hints: Hints, onBack: () => void, advice: AdviceMemo
   });
 
   const again = el('div', 'actions');
-  if (advice) again.append(adviserSwitch(advice));
+  if (advice) again.append(adviserSwitch(advice), el('p', 'small', 'Советчик может и сам сходить за вас: «Смотреть» — на листе под картой в ваш ход, «Играть самому» возвращает ход вам.'));
   if (hints.restorable()) {
     again.append(button('hintsBack', 'Вернуть подсказки', 'plain', () => {
       hints.restore();

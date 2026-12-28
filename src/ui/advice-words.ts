@@ -103,15 +103,15 @@ export function whatWords(g: Game, move: Move): string {
     case 'raid':
       return `Рискните самовывозом: ваш участок и ${zoneName(g, move.zone)}`;
     case 'move':
-      return `Переселите к соседу: ${nameOf(g, move.case)} → ${chief(move.to, g.players)}`;
+      return `Переселите к соседу: ${nameOf(g, move.case)} → ${chief(move.to, g)}`;
     case 'send':
-      return `Перешлите дело соседу: ${nameOf(g, move.case)} → ${chief(move.to, g.players)}`;
+      return `Перешлите дело соседу: ${nameOf(g, move.case)} → ${chief(move.to, g)}`;
     case 'folder':
       return 'Положите папку в отчёт';
     case 'door':
       return 'Спрячьте папку в сейф';
     case 'complaint':
-      return `Пожалуйтесь на ${move.safe ? 'сейф' : 'отчёт'}: ${chief(move.target, g.players)}`;
+      return `Пожалуйтесь на ${move.safe ? 'сейф' : 'отчёт'}: ${chief(move.target, g)}`;
     case 'end':
       return 'Закончите ход';
     case 'risk':
@@ -257,17 +257,16 @@ export function whyWords(g: Game, choice: Choice): string {
 // ── Чего ещё не пробовали ──
 
 function trialWords(g: Game, move: Move): string {
-  const { players } = g;
   switch (move.kind) {
     case 'sign': return `подпись: ${nameOf(g, move.case)}. Соберёте все — зверь уедет.`;
     case 'force': return `выезд: ${nameOf(g, move.case)}. Бросок вместо подписей, ${luck(g, betOf(move), true)}.`;
     case 'meeting': return `собрание: ${both(g, move.cases)}. Бросок, ${luck(g, betOf(move), true)}.`;
     case 'raid': return `самовывоз: ${zoneName(g, move.zone)}. Один бросок на все дела, ${luck(g, betOf(move), true)}.`;
-    case 'move': return `переселение: ${nameOf(g, move.case)} → ${chief(move.to, players)}. Это договор и баллы.`;
+    case 'move': return `переселение: ${nameOf(g, move.case)} → ${chief(move.to, g)}. Это договор и баллы.`;
     case 'folder': return `приписку: папка в отчёт, даром, ${signed(nextFolder(g))} в конце года.`;
     case 'door': return `сейф: папка за закрытой дверью, ${signed(nextFolder(g))} в конце года.`;
-    case 'complaint': return `кляузу на ${move.safe ? 'сейф' : 'отчёт'}: ${chief(move.target, players)}. Найдут выдумки — вам баллы.`;
-    case 'send': return `пересылку: ${nameOf(g, move.case)} → ${chief(move.to, players)}. Дело уйдёт соседу.`;
+    case 'complaint': return `кляузу на ${move.safe ? 'сейф' : 'отчёт'}: ${chief(move.target, g)}. Найдут выдумки — вам баллы.`;
+    case 'send': return `пересылку: ${nameOf(g, move.case)} → ${chief(move.to, g)}. Дело уйдёт соседу.`;
     default: return '';
   }
 }
@@ -333,6 +332,16 @@ function goalWords(g: Game, best: Move): string {
       return 'К чему идём: набрать за год больше баллов, чем соседи. Каждый уехавший зверь — это баллы.';
   }
 }
+
+// ── Ходит он сам ──
+
+// Смотрят — советчик говорит о себе: игрока он ничего сделать не просит.
+const HIS: Readonly<Record<string, string>> = {
+  Подпишите: 'Подписывает', Рискните: 'Рискует', Проведите: 'Проводит', Переселите: 'Переселяет', Перешлите: 'Пересылает', Положите: 'Кладёт',
+  Спрячьте: 'Прячет', Пожалуйтесь: 'Жалуется', Закончите: 'Заканчивает', Откажитесь: 'Отказывается', Отбейтесь: 'Отбивается', Доплатите: 'Доплачивает',
+  Примите: 'Принимает', Откажите: 'Отказывает', Попросите: 'Просит', успеете: 'успеет', Соберёте: 'Соберёт', закроете: 'закроет', займётесь: 'займётся',
+};
+export const hisWords = (words: string): string => words.replace(/[А-ЯЁа-яё]+/g, (word) => HIS[word] ?? word);
 
 // ── Всё вместе ──
 

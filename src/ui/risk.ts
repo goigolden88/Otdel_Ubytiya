@@ -14,7 +14,7 @@ import { button, el, fill } from './dom.ts';
 import { betTitle, outcome, rollWords, stakes, toMove, total, type Outcome, type Stakes } from './outcome.ts';
 import { quarterCard } from './quarter.ts';
 import { caseFacts, GUARD_MS, late, term, type Sheet } from './sheet.ts';
-import { count, percent, place, signed } from './words.ts';
+import { count, percent, place, signed, youAre } from './words.ts';
 
 const LEAVE_MS = 350;                       // между делами самовывоза…
 const LEAVE_ALL_MS = 1800;                  // …но все вместе — не дольше
@@ -28,6 +28,7 @@ export interface RiskDoes {
 
 export interface RiskWindow {
   open(bet: Bet, choice?: readonly Case[]): void; // choice — из чего выбирать дела собранию
+  roll(bet: Bet): void;                     // бросить сразу: на что идём, уже показано
   resume(): void;                           // партия ждёт ответа: рисковая карта или печать
 }
 
@@ -78,7 +79,7 @@ export function riskWindow(screen: HTMLElement, party: Party, sheet: Sheet, does
   // ── Что на кону ──
 
   function where(g: Game, bet: Bet, choice: readonly Case[]): string {
-    const own = `Ваш участок ${place(ME, g.players)}`;
+    const own = `Ваш участок ${place(ME, g)}`;
     const zone = (z: number) => `«${TABLES[g.players].zones[z]!}»`;
     if (bet.for === 'raid') return `${own} и зона ${zone(bet.zone)} — все дела разом`;
     const id = bet.for === 'force' ? bet.case : (choice[0]?.id ?? (bet.for === 'meeting' ? bet.cases[0]! : 0));
@@ -155,7 +156,8 @@ export function riskWindow(screen: HTMLElement, party: Party, sheet: Sheet, does
     show('gamble', card.title, does.title,
       el('p', 'small', `Квартал ${g.quarter} из ${g.rules.quarters}. Каждый участок решает за себя`),
       el('p', 'card-text', card.text),
-      el('h3', '', 'Рискнёте?'), rule, chances(now),
+      ...(g.quarter === 1 ? [el('p', 'you-are', youAre(g))] : []),
+      el('h3', '', 'Рискнуть?'), rule, chances(now),
       el('p', 'small', `Успех с ${now.from}. Чистая 1 — всегда провал.`),
       ...(card.details.length ? [list('cardDetails', card.details)] : []),
       el('div', 'bar',
@@ -263,6 +265,10 @@ export function riskWindow(screen: HTMLElement, party: Party, sheet: Sheet, does
 
   return {
     open,
+    roll(bet) {
+      hold();
+      roll(bet);
+    },
     resume() {
       if (mySealAsk(party.game)) seal();
       else if (myRiskAsk(party.game)) gamble();
