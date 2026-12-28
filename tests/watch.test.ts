@@ -203,9 +203,8 @@ test('каждое «Смотреть» — с первой скорости и 
     const { page, view } = open(party, { pace: 2 });
     page.press('watchOn');
     assert.equal(view.pace, 0);
-    clock.pass(PACES[0].look + FRESH_MS);
-    const was = party.game;
-    assert.ok(step(party) > 0 && party.game !== was);
+    const ms = step(party);
+    assert.ok(ms >= FRESH_MS + page.text('watchSaid').length * 40, `первый ход через ${ms} мс`);
     assert.equal(view.fresh, false);
   }
 });
@@ -278,10 +277,14 @@ test('читалке — сам ход, и один раз: пауза и кас
   memoryStorage();
   const { page } = open(atMyTurn()), said = page.text('watchSaid'), what = page.text('advice');
   assert.ok(said.length > 40 && what.startsWith(said.slice(0, 20)), said);
+  document.getElementById('watchSaid')!.textContent = ''; // напишут ещё раз — прочтут ещё раз
   page.press('watchPause');
   page.press('place-d1');
   clock.pass(MINUTE);
-  assert.equal(page.text('watchSaid'), said);
+  page.press('watchPause');                 // «Продолжить» возвращает на лист тот же совет
+  clock.pass(STEP_GUARD_MS);
+  assert.ok(page.has('advice'));
+  assert.equal(page.text('watchSaid'), '');
 });
 
 test('советчик говорит о себе, а «решаете вы» — только человеку и только если есть из чего', () => {
