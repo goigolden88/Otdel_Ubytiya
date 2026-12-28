@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import type { BotStyle } from '../src/data/bots.ts';
 import type { Habit } from '../src/data/habits.ts';
+import { OPTIONS } from '../src/data/options.ts';
 import type { Players } from '../src/data/tables.ts';
 import { isMyTurn, myAuditAsk, myConsentAsk, myRiskAsk, playToMe } from '../src/party.ts';
 import { act, newGame, type Setup } from '../src/rules/game.ts';
@@ -42,6 +43,17 @@ export function until(g: Game, move: Move, wanted: (after: Game) => boolean): Ga
 export function withDie(g: Game, move: Move, die: number, wanted: (after: Game) => boolean = () => true): Game {
   return until(g, move, (after) =>
     after.log.slice(g.log.length).some((e) => (e.kind === 'roll' || e.kind === 'audit') && e.die === die) && wanted(after));
+}
+
+// Партии, созданные внутри, — с расписками: сам ключ пока выключен (У-21).
+export function withNotes<T>(run: () => T): T {
+  const was = OPTIONS.notes;
+  OPTIONS.notes = true;
+  try {
+    return run();
+  } finally {
+    OPTIONS.notes = was;
+  }
 }
 
 export const play = (g: Game, ...moves: Move[]): Game => moves.reduce(act, g);

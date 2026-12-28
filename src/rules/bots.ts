@@ -2,9 +2,12 @@
 // Оценки — из tools/sim.py: поменял здесь — доли побед разойдутся с эталоном
 // (npm run bots). Чужой план, колоду событий и число папок в чужом сейфе не смотрит.
 
-import { BLUFF, BOTS, DOUBT, FEAR, FEE_FROM_CONTRACTS, type Bot, type BotStyle } from '../data/bots.ts';
+import {
+  BLUFF, BOTS, BRAND_PRICE, DOUBT, FEAR, FEE_FROM_CONTRACTS, HONOR, NOTE_GIFT, NOTE_PRICE, SUIT_FEAR,
+  type Bot, type BotStyle, type Word,
+} from '../data/bots.ts';
 import { ladderTotal, stepGain } from './ladder.ts';
-import { legalMoves, raidCases } from './moves.ts';
+import { legalMoves, raidCases, specialCost } from './moves.ts';
 import { below, next, type Random } from './random.ts';
 import {
   caseValue, district, findCase, isEvent, isLast, isSmezhnik, isThick, isVetoed, moveValue, raidValue, workplaces,
@@ -14,6 +17,8 @@ import { safeView } from './view.ts';
 
 const SEAL_COST = 0.9;                      // во что бот ценит печать
 const ACTION_COST = 1.3;                    // …и действие, отданное двери или стулу
+const PENALTY_COST = 1.2;                   // …и карту «Взыскание»
+const PROMISE = 99;                         // …и слово, если держит его всегда: дороже любого хода
 
 // Из чего сложилась оценка хода: бот складывает слагаемые по порядку, советчик (advice.ts)
 // по самому большому из них объясняет, почему этот ход.
@@ -25,13 +30,17 @@ export type Reason =
   | 'folder'     // ступень приписок
   | 'check'      // чем пугают проверки (−) или что даст кляуза
   | 'harm'       // насколько хуже станет сопернику
-  | 'cost'       // печать или действие, отданные за ход
+  | 'cost'       // печать, действие или расписка, отданные за ход
+  | 'word'       // обещанная подпись: во что обойдётся её не поставить
   | 'taste';     // нрав бота: запас на риск, верность своему пути
 export interface Part { why: Reason; amount: number }
 
 export const worthOf = (parts: readonly Part[]): number => parts.reduce((sum, { amount }) => sum + amount, 0);
 
-export function botMove(game: Game, style: BotStyle): Move {
+// Держит ли место слово: жребий партии, а без него — нрав стиля. Спрашивает только сам бот о себе.
+const wordOf = (g: Game, seat: number, style: BotStyle): Word => g.words?.[seat] ?? HONOR[style];
+
+export function botMove(game: Game, style: BotStyle, word: Word = wordOf(game, game.ask?.seat ?? 0, style)): Move {
   const { ask } = game;
   if (!ask) throw new Error('Партия кончена: ходить некому');
   const bot = BOTS[style];
@@ -46,11 +55,12 @@ export function botMove(game: Game, style: BotStyle): Move {
     }
     case 'consent': {
       const c = findCase(game, ask.from, ask.case)!.case;
-      if (!asksFee(game, ask.from, ask.seat, c)) return { kind: 'consent', answer: 'accept' };
+      // Обещанная подпись дороже печати: под расписку принимают и толстое дело.
+      if (ask.note || !asksFee(game, ask.from, ask.seat, c)) return { kind: 'consent', answer: 'accept' };
       return { kind: 'consent', answer: district(game, ask.from).seals > 0 ? 'fee' : 'refuse' };
     }
     case 'turn':
-      return turnMove(game, ask.seat, bot, random);
+      return turnMove(game, ask.seat, bot, word, random);
   }
 }
 
@@ -62,19 +72,21 @@ function ownRandom(g: Game): Random {
   return random;
 }
 
-// Попросит ли хозяин печать — бот или «Смежник». Экран показывает это до просьбы.
+// Попросит ли хозяин печать за обычное переселение — бот или «Смежник». Экран показывает это до
+// просьбы. С клеймом — всегда: слову просящего больше не верят.
 export function asksFee(g: Game, from: number, host: number, c: Case): boolean {
-  return isSmezhnik(g, host) || isThick(g, c) || district(g, from).contracts >= FEE_FROM_CONTRACTS;
+  const { contracts, branded } = district(g, from);
+  return isSmezhnik(g, host) || isThick(g, c) || contracts >= FEE_FROM_CONTRACTS || branded;
 }
 
 // Хозяин-человек просит печать. Бот платит, если она есть и переселение с ней всё ещё
-// не хуже любого другого хода.
+// не хуже любого другого хода. Печать вместо расписки — то же обычное переселение.
 export function paysFee(game: Game, style: BotStyle): boolean {
   const { ask } = game;
   if (ask?.kind !== 'consent' || district(game, ask.from).seals < 1) return false;
   const { from, seat: to, case: id } = ask;
   const g: Game = { ...game, ask: { kind: 'turn', seat: from } };
-  const score = scoreOf(scorer(g, from, BOTS[style]));
+  const score = scoreOf(scorer(g, from, BOTS[style], wordOf(g, from, style)));
   const counted = asksFee(g, from, to, findCase(g, from, id)!.case); // печать уже в оценке
   const worth = score({ kind: 'move', case: id, to }) - (counted ? 0 : SEAL_COST);
   return worth > 0 && legalMoves(g).every((move) => move.kind === 'move' || score(move) <= worth);
@@ -108,8 +120,8 @@ function foldersAtRisk(g: Game, report: number, safe: number): number {
   return FEAR * (Math.min(5, report) / 6 * (1 + 0.35 * ahead) * open + hidden);
 }
 
-function turnMove(g: Game, seat: number, bot: Bot, random: Random): Move {
-  const score = scoreOf(scorer(g, seat, bot));
+function turnMove(g: Game, seat: number, bot: Bot, word: Word, random: Random): Move {
+  const score = scoreOf(scorer(g, seat, bot, word));
   const good: Move[] = [];
   let best: Move[] = [], top = 0;
   for (const move of legalMoves(g)) {
@@ -133,7 +145,18 @@ const scoreOf = (parts: Scorer) => (move: Move): number => {
   return list ? worthOf(list) : -Infinity;
 };
 
-export function scorer(g: Game, seat: number, bot: Bot): Scorer {
+// Срок расписки — этот ход. В тот же ход, что взяли, не платят: так и в расчёте.
+const isDue = (g: Game, seat: number): boolean => {
+  const { owes } = district(g, seat);
+  return owes !== null && owes.quarter <= g.quarter;
+};
+
+// Переслать дело тому, кому должен, последним действием: подписывать у него станет что, а нечем.
+export function breaksWord(g: Game, seat: number, move: Extract<Move, { kind: 'send' }>): boolean {
+  return isDue(g, seat) && move.to === district(g, seat).owes!.to && g.turn!.actions <= specialCost(g, 'send');
+}
+
+export function scorer(g: Game, seat: number, bot: Bot, word: Word = 'honest'): Scorer {
   const me = district(g, seat), turn = g.turn!, last = isLast(g);
   const { numbers, ladders } = g.rules;
   const { actions } = turn;
@@ -173,6 +196,21 @@ export function scorer(g: Game, seat: number, bot: Bot): Scorer {
   const harmTo = (target: number, harm: number) => harm / (duel ? 1 : target === leader ? 2 : g.players);
 
   const part = (why: Reason, amount: number): Part => ({ why, amount });
+
+  // Расписка: обещанное действие — и чужая подпись, которую оно подарит сопернику.
+  const rivals = g.players - 1, notePrice = word === 'never' ? 0 : NOTE_PRICE + NOTE_GIFT / rivals;
+  // Во что обойдётся нарушить слово: иск, «Взыскание» (в последнем квартале — ещё штраф) и клеймо.
+  function breach(): number {
+    if (word === 'honest') return PROMISE;
+    const brand = BRAND_PRICE * (g.rules.quarters - g.quarter) * (bot.love.move ? 2 : 1); // торговцу — вдвое
+    return SUIT_FEAR * (numbers.suitFee + numbers.suitGain / rivals + (last ? numbers.suitLastFee : PENALTY_COST + brand));
+  }
+  function repay(id: number): Part[] | null {
+    if (word === 'never' || !isDue(g, seat)) return null;
+    const { case: c } = findCase(g, me.owes!.to, id)!, closes = c.thickness - c.signs === 1;
+    return [part('word', breach()), part('harm', -(0.5 + (closes ? 0.5 * caseValue(g, c) : 0)) / rivals)];
+  }
+
   // Бросок — особое действие: вымпела в этом ходу уже не будет.
   const bold = (roll: number): Part[] => [part('roll', roll), part('taste', -bot.margin), part('pennant', -pennant)];
   const score = (move: Move): Part[] | null => {
@@ -212,9 +250,9 @@ export function scorer(g: Game, seat: number, bot: Bot): Scorer {
       }
       case 'move': {
         const { case: c, zone } = findCase(g, seat, move.case)!;
-        const fee = asksFee(g, seat, move.to, c);
+        const noted = move.note === true, fee = !noted && asksFee(g, seat, move.to, c);
         if (fee && !me.seals) return null; // нет печати — нет сделки
-        return [part('case', moveValue(g, c) + planWorth(c) + (zone === null ? 0.5 : 0)), part('cost', fee ? -SEAL_COST : 0),
+        return [part('case', moveValue(g, c, noted) + planWorth(c) + (zone === null ? 0.5 : 0)), part('cost', noted ? -notePrice : fee ? -SEAL_COST : 0),
           part('contract', climb(ladders.contracts, me.contracts)), part('pennant', -pennant)];
       }
       case 'folder':
@@ -242,6 +280,7 @@ export function scorer(g: Game, seat: number, bot: Bot): Scorer {
       }
       case 'send': {
         const rival = district(g, move.to);
+        if (word === 'honest' && breaksWord(g, seat, move)) return null;
         if (rival.streak < 2 || !(duel || move.to === leader) || rival.open.length > numbers.openCasesForPennant) return null;
         return [part('harm', findCase(g, seat, move.case)!.case.thickness * 0.6 / (duel ? 1 : 1.5)), part('pennant', -pennant)];
       }
@@ -251,8 +290,8 @@ export function scorer(g: Game, seat: number, bot: Bot): Scorer {
   };
   return (move) => {
     if (move.kind === 'end' || move.kind === 'seal' || move.kind === 'consent' || move.kind === 'risk') return null;
-    // Расписок боты пока не предлагают и не платят.
-    if (move.kind === 'repay' || (move.kind === 'move' && move.note)) return null;
+    // Долг — не путь и не вкус: платит любой стиль, а платить ли — решает нрав.
+    if (move.kind === 'repay') return repay(move.case);
     const kind = move.kind === 'door' ? 'folder' : move.kind; // приписчику всё равно, в отчёт или в сейф
     const parts = bot.does.includes(kind) ? score(move) : null;
     if (parts && bot.love[kind]) parts.push(part('taste', bot.love[kind]));

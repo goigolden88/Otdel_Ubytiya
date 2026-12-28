@@ -180,6 +180,7 @@ test('в новой записи пропало поле расписок — э
 test('долг и вопрос «примите под расписку» переживают закрытие', () => {
   const styles: Party['styles'] = ['paper', 'paper'];
   const g = lay(3, (t) => {
+    t.words = ['honest', 'honest', 'never']; // как у любой партии с экрана
     t.districts[0]!.open = [paper(1, 3)];
     Object.assign(t.districts[1]!, { bans: [...LOOSE], open: [paper(10, 2, 0, ['whistle', 'stock'])] });
   }, { options: { notes: true } });

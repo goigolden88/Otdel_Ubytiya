@@ -6,16 +6,16 @@
 import type { AdviceMemory } from '../advice.ts';
 import { isMyTurn, ME } from '../party.ts';
 import { advise, deedsIn, type Advice, type Choice } from '../rules/advice.ts';
-import { findCase } from '../rules/state.ts';
+import { district, findCase } from '../rules/state.ts';
 import { legalMoves } from '../rules/moves.ts';
 import type { Game, LogEntry, Move } from '../rules/types.ts';
-import { adviceText, hisWords, rollReason, whatWords, whyWords } from './advice-words.ts';
+import { adviceText, hisWords, nameOf, rollReason, whatWords, whyWords } from './advice-words.ts';
 import type { Chosen } from './aims.ts';
 import { button, el, within } from './dom.ts';
 import { samePlace } from './map/board.ts';
 import type { PlaceId } from './map/story.ts';
 import { ANSWERS } from './sheet.ts';
-import { caseText, chief } from './words.ts';
+import { chief } from './words.ts';
 
 // Вопрос поля, на который ответ — тоже шаг к совету.
 export interface Asking { kind: 'end' | 'deal' | 'gather'; move?: { kind: 'move' | 'send'; case: number; to: number }; picked?: readonly number[] }
@@ -58,6 +58,7 @@ function placeOf(g: Game, move: Move): PlaceId | null {
     case 'raid': return { zone: move.zone };
     case 'folder': case 'door': return { seat: ME };
     case 'complaint': return { seat: move.target };
+    case 'repay': return { seat: district(g, ME).owes!.to }; // дело — у того, кому должен
     case 'sign': case 'force': case 'move': case 'send': case 'meeting': {
       const { zone } = findCase(g, ME, move.kind === 'meeting' ? move.cases[0]! : move.case)!;
       return zone === null ? { seat: ME } : { zone };
@@ -110,7 +111,7 @@ function stepWords(g: Game, move: Move, chosen: Chosen, at: string | null): stri
   const to = 'to' in move ? chief(move.to, g) : '';
   const rows: readonly [RegExp, string][] = [
     [/^go-sign-/, 'Коснитесь надписи «подпись» в синей рамке.'], [/^sign-/, 'Осталась кнопка «Подписать» ниже.'],
-    [/^piece-|^tab-\d/, 'case' in move && move.case === chosen.case ? SIGN_AGAIN : `Коснитесь зверя в синей рамке${'case' in move ? `: ${caseText(g, findCase(g, ME, move.case)!.case).name}` : ''}.`],
+    [/^piece-|^tab-\d/, 'case' in move && move.case === chosen.case ? SIGN_AGAIN : `Коснитесь зверя в синей рамке${'case' in move ? `: ${nameOf(g, move.case)}` : ''}.`],
     [/^place-|^tabPlace/, 'Коснитесь места в синей рамке.'],
     [/force/, 'Теперь — «выезд».'], [/meeting/, 'Теперь — «собрание».'], [/raid/, 'Теперь — «самовывоз».'],
     [/folder/, 'Теперь — «приписать».'], [/complaint/, 'Теперь — «кляуза».'],

@@ -187,7 +187,8 @@ test('рисковая карта: шансы голого броска, печ�
   assert.deepEqual([now.total, now.from, now.bonus, now.losses], [3, 5, 0, ['−2 балла']]);
   assert.deepEqual([now.plain, now.sealed].map((n) => Math.round(n! * 100)), [33, 50]);
 
-  const four = withDie(g, { kind: 'risk', take: true }, 4);
+  // Нрав соседей есть у любой партии с экрана: без него запись его допишет.
+  const four: Game = { ...withDie(g, { kind: 'risk', take: true }, 4), words: ['honest', 'honest', 'never'] };
   assert.deepEqual(mySealAsk(four)?.bet, bet);
   const again = restoreParty(JSON.parse(JSON.stringify({ game: four, styles: STYLES, read: 2 })))!;
   assert.deepEqual(again, { game: four, styles: STYLES, read: 2 });

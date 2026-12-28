@@ -1,12 +1,12 @@
 // Партия на этом устройстве: человек — первый участок, остальные — боты. Здесь —
 // кто за кого отвечает; сами ходы делают правила (act), экран только показывает.
 
-import { BOTS, type BotStyle } from './data/bots.ts';
+import { BOTS, LIARS, type BotStyle, type Word } from './data/bots.ts';
 import { DISTRICTS, type Players } from './data/tables.ts';
 import { botMove, paysFee } from './rules/bots.ts';
 import { act, newGame } from './rules/game.ts';
 import { legalMoves } from './rules/moves.ts';
-import { createRandom, sample, shuffle } from './rules/random.ts';
+import { createRandom, next, sample, shuffle } from './rules/random.ts';
 import { isLast } from './rules/state.ts';
 import type { Ask, Game, Move, Venture } from './rules/types.ts';
 
@@ -34,7 +34,8 @@ const STYLES: readonly BotStyle[] = (Object.keys(BOTS) as BotStyle[]).filter((st
 export function createParty(players: Players, seed: number, own: number | null = null): Party {
   // Свой случай, не партийный: стили не сдвигают кубика. Первый квартал начинает человек.
   const styles = sample(createRandom(~seed), STYLES, players - 1);
-  return { styles, decisions: { own: 0, adviser: 0 }, game: { ...openQuarter(newGame({ players, seed }), styles), faces: seating(players, seed, own) } };
+  const game: Game = { ...newGame({ players, seed }), faces: seating(players, seed, own), words: givenWords(players, seed) };
+  return { styles, decisions: { own: 0, adviser: 0 }, game: openQuarter(game, styles) };
 }
 
 // Кто за каким местом (У-18): правила знают только номера мест, а имя, начальник, цвет и
@@ -48,6 +49,18 @@ function seating(players: Players, seed: number, own: number | null): number[] {
 // В записи прошлых сборок рассадки нет; битая — всё равно что нет: участки по порядку мест.
 const seated = (faces: unknown, players: number): faces is number[] =>
   Array.isArray(faces) && faces.length === players && new Set(faces).size === players && faces.every((face) => Number.isInteger(face) && face in DISTRICTS);
+
+// Кто из соседей держит слово (У-22) — тоже свой случай от зерна. Место человека — всегда
+// «платит»: нарушить его он может и сам, а за него здесь никто не решает.
+const WORDS = 0x1057;
+function givenWords(players: Players, seed: number): Word[] {
+  const random = createRandom(seed ^ WORDS);
+  return Array.from({ length: players }, (_, seat) => (seat !== ME && next(random) < LIARS ? 'never' : 'honest'));
+}
+
+// Нрава нет или он битый — жребий заново: от зерна он выйдет тот же.
+const worded = (words: unknown, players: number): words is Word[] =>
+  Array.isArray(words) && words.length === players && words.every((word, seat) => word === 'honest' || (word === 'never' && seat !== ME));
 
 // Ответили ещё раз. Начало не сосчитано — счёт так и остаётся неполным.
 export function decided({ decisions }: Party, by: 'own' | 'adviser'): Decisions {
@@ -91,8 +104,8 @@ function beforeNotes(game: Game, { rules: { numbers, penalty } }: Game): Game {
 // null — продолжить это нельзя: запись битая или от другой сборки правил.
 export function restoreParty(value: unknown): Party | null {
   try {
-    const { game: { faces, ...saved }, styles, read, watch, decisions, watched } = value as Party & { watched?: unknown };
-    const { faces: _, ...sample } = createParty(saved.players, 0).game;
+    const { game: { faces, words, ...saved }, styles, read, watch, decisions, watched } = value as Party & { watched?: unknown };
+    const { faces: _, words: __, ...sample } = createParty(saved.players, 0).game;
     const game = beforeNotes(saved, sample);
     const good = styles.length === game.players - 1 && styles.every((style) => STYLES.includes(style))
       && alike(game, sample) && alike(game.random, sample.random)
@@ -104,7 +117,7 @@ export function restoreParty(value: unknown): Party | null {
     if (!good) return null;
     const known = counted(decisions);
     return {
-      game: seated(faces, game.players) ? { ...game, faces } : game, styles,
+      game: { ...game, ...(seated(faces, game.players) ? { faces } : {}), words: worded(words, game.players) ? words : givenWords(game.players, game.seed) }, styles,
       ...(typeof read === 'number' ? { read } : {}), ...(watch === true ? { watch } : {}),
       // Проба наблюдения писала кварталы, где ходил советчик: хоть столько решений — его.
       ...(known ? { decisions: known } : Array.isArray(watched) && watched.length ? { decisions: { own: 0, adviser: watched.length, partial: true } } : {}),

@@ -8,7 +8,7 @@ import { BOTS, type BotStyle } from '../src/data/bots.ts';
 import type { Players } from '../src/data/tables.ts';
 import { hintMemory } from '../src/hints.ts';
 import { createParty, isMyTurn, ME, openQuarter, playOn, playToMe, restoreParty, waitsForMe } from '../src/party.ts';
-import { advise, DEEDS, deedsIn, type Advice } from '../src/rules/advice.ts';
+import { advise, DEEDS, deedsIn, NOTE_DEEDS, type Advice } from '../src/rules/advice.ts';
 import { botMove, scorer, worthOf } from '../src/rules/bots.ts';
 import { act, auditLoss, auditOdds, newGame } from '../src/rules/game.ts';
 import { ladderTotal, stepGain } from '../src/rules/ladder.ts';
@@ -24,11 +24,16 @@ import { rulesScreen } from '../src/ui/rules.ts';
 import { rulesText } from '../src/ui/rules-text.ts';
 import { el } from '../src/ui/dom.ts';
 import { installDom, show } from './dom.ts';
-import { added, lay, LOOSE, paper, play, withDie } from './table.ts';
+import { added, END, lay, LOOSE, paper, play, withDie, withNotes } from './table.ts';
 
 installDom();
 const TABLE_SIZES = [2, 3, 4, 5, 6] as const satisfies readonly Players[];
 const NOTHING: ReadonlySet<string> = new Set();
+// Обещание советчика — одно и то же и без расписок, и с ними.
+function both(name: string, run: (notes: boolean) => void): void {
+  test(name, () => run(false));
+  test(`${name} — и с расписками`, () => withNotes(() => run(true)));
+}
 
 // ── Бот остался прежним ──
 
@@ -129,6 +134,11 @@ function expected(g: Game, move: Move): number[] {
       // Во что обойдётся провал — по самому провалу; у собрания он — карта, и обещано худшее.
       return [...luck(bet), now.total + plan, move.kind === 'meeting' ? -n.consequenceBigFee : gained(withDie(g, move, 1))];
     }
+    // Слово нарушено — иск по самому иску; карта за ним — уже случай.
+    case 'repay': {
+      const suit = added(g, act(g, END)).flatMap((e) => (e.kind === 'points' && e.seat === ME && e.why === 'suit' ? [e.amount] : []));
+      return [isLast(g) ? suit[0]! + suit[1]! : suit[0]!];
+    }
     case 'move': {
       const asked = act(g, move), after = asked.ask?.kind === 'consent' ? act(asked, { kind: 'consent', answer: 'accept' }) : asked;
       return [gained(after), stepGain(ladders.contracts, me.contracts)];
@@ -144,12 +154,12 @@ function expected(g: Game, move: Move): number[] {
   }
 }
 
-test('200 партий на столах 2–6: совет есть на каждом вопросе, ход допустим, слова в пределе, числа — из правил', () => {
+both('200 партий на столах 2–6: совет есть на каждом вопросе, ход допустим, слова в пределе, числа — из правил', (notes) => {
   const asked = new Set<string>(), advised = new Set<string>();
   for (let seed = 0; seed < 200; seed++) {
     eachAsk(TABLE_SIZES[seed % 5]!, seed, (g, advice) => {
-      asked.add(g.ask!.kind === 'rollSeal' ? `rollSeal ${g.ask!.roll.for === 'safe' ? 'safe' : 'roll'}` : g.ask!.kind);
-      advised.add(advice.move.kind);
+      asked.add(g.ask!.kind === 'rollSeal' ? `rollSeal ${g.ask!.roll.for === 'safe' ? 'safe' : 'roll'}` : g.ask!.kind === 'consent' && g.ask!.note ? 'consent note' : g.ask!.kind);
+      advised.add(advice.move.kind === 'move' && advice.move.note ? 'note' : advice.move.kind);
       const may = legalMoves(g), text = adviceText(g, advice), about = `зерно ${seed}, ${JSON.stringify(advice.move)}`;
       for (const choice of [advice, advice.instead, advice.untried]) {
         if (choice) assert.ok(may.some((move) => same(move, choice.move)), `нельзя: ${about}`);
@@ -171,8 +181,8 @@ test('200 партий на столах 2–6: совет есть на каж�
       if (g.ask!.kind === 'auditSeal') assert.ok(said.includes(auditLoss(district(g, ME).folders)), text.why);
     });
   }
-  assert.deepEqual([...asked].sort(), ['auditSeal', 'consent', 'risk', 'rollSeal roll', 'rollSeal safe', 'turn']);
-  for (const kind of ['sign', 'force', 'meeting', 'raid', 'move', 'folder', 'door', 'complaint', 'end']) assert.ok(advised.has(kind), `ни разу не посоветовал ${kind}`);
+  assert.deepEqual([...asked].sort(), ['auditSeal', 'consent', ...(notes ? ['consent note'] : []), 'risk', 'rollSeal roll', 'rollSeal safe', 'turn']);
+  for (const kind of ['sign', 'force', 'meeting', 'raid', 'move', 'folder', 'door', 'complaint', 'end', ...(notes ? ['note', 'repay'] : [])]) assert.ok(advised.has(kind), `ни разу не посоветовал ${kind}`);
 });
 
 test('«успеете» — только если успеть можно: и под вето суда, и в последний квартал', () => {
@@ -232,7 +242,7 @@ test('жалоба на сейф: пустой сейф — тоже прова�
   assert.ok(asked > 5 && sealed > 5, `${asked}, ${sealed}`);
 });
 
-test('«почему не…» не спорит со следующим советом того же хода', () => {
+both('«почему не…» не спорит со следующим советом того же хода', () => {
   let checked = 0, pennants = 0;
   for (let seed = 0; seed < 400; seed++) {
     let said: { words: string; kind: string; quarter: number; pennant: boolean }[] = [];
@@ -259,7 +269,7 @@ test('«почему не…» не спорит со следующим сов�
   assert.ok(checked > 150 && pennants > 20, `${checked}, ${pennants}`);
 });
 
-test('вымпел обещан — до конца хода советчик не зовёт ни к броску, ни к бумаге', () => {
+both('вымпел обещан — до конца хода советчик не зовёт ни к броску, ни к бумаге', () => {
   let promised = 0;
   for (let seed = 0; seed < 700; seed += 2) {   // чётные зёрна: ходят только по советам
     let words: string | null = null;
@@ -275,7 +285,7 @@ test('вымпел обещан — до конца хода советчик н
   assert.ok(promised > 10, String(promised));
 });
 
-test('слова совета не зависят от того, что ещё не вытянуто: ни жребий, ни новый личный план', () => {
+both('слова совета не зависят от того, что ещё не вытянуто: ни жребий, ни новый личный план', () => {
   let asked = 0;
   // Партии, где новый план менял слова, пока советчик заглядывал за него.
   for (const seed of [160, 209, 257, 282, 509, 595, 702, 753, 819, 1048, 1082, 1287]) {
@@ -310,7 +320,7 @@ test('«Подробнее» ведёт в раздел, который в «П�
   for (let seed = 0; seed < 20; seed++) eachAsk(4, seed, (now, advice) => assert.ok(ids.has(adviceText(now, advice).rules)));
 });
 
-test('чужих тайн советчик не знает: подменили планы, сейфы, колоды и случай — совет тот же', () => {
+both('чужих тайн советчик не знает: подменили планы, сейфы, колоды и случай — совет тот же', () => {
   let checked = 0;
   for (let seed = 0; seed < 40; seed++) {
     eachAsk(TABLE_SIZES[seed % 5]!, seed, (g, advice, tried) => {
@@ -346,10 +356,12 @@ test('кто слушает советчика, выигрывает не реж
   assert.ok(advised >= bot, `из 1000 партий: по совету — ${advised}, бот — ${bot}`);
 });
 
-test('кто пробует «ещё не пробовали», за три партии обычно встречает все действия', () => {
+both('кто пробует «ещё не пробовали», за три партии обычно встречает все действия', (notes) => {
+  const every = notes ? [...DEEDS, ...NOTE_DEEDS] : DEEDS;
   let whole = 0, all = 0;
   const met = new Map<string, number>();
   for (const players of TABLE_SIZES) {
+    if (notes && players === 2) continue;   // вдвоём расписок советчик не предлагает
     for (let series = 0; series < 40; series++) {
       const tried = new Set<string>();
       for (let party = 0; party < 3; party++) {
@@ -366,13 +378,14 @@ test('кто пробует «ещё не пробовали», за три па
         }
       }
       all++;
-      if (tried.size === DEEDS.length) whole++;
+      if (tried.size === every.length) whole++;
       for (const deed of tried) met.set(deed, (met.get(deed) ?? 0) + 1);
     }
   }
-  assert.ok(whole / all >= 0.75, `все действия — в ${whole} сериях из ${all}`);
+  // С расписками проб одиннадцать, а не девять: собрать все за те же три партии труднее.
+  assert.ok(whole / all >= (notes ? 0.7 : 0.75), `все действия — в ${whole} сериях из ${all}`);
   // Реже всех — кляуза: она просит папок или дверей у соперников, а их не заставишь.
-  for (const deed of DEEDS) assert.ok(met.get(deed)! / all >= (deed === 'complaint' ? 0.75 : 0.9), `${deed}: ${met.get(deed)} из ${all}`);
+  for (const deed of every) assert.ok(met.get(deed)! / all >= (deed === 'complaint' ? 0.75 : 0.9), `${deed}: ${met.get(deed)} из ${all}`);
 });
 
 test('после броска советчик объясняет, из чего он сложился', () => {

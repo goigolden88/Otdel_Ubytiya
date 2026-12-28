@@ -38,8 +38,10 @@ const beasts = (n: number): string => `${n} ${plural(n, 'зверь', 'звер�
 const more = (n: number): string => `${n} ${plural(n, 'подпись', 'подписи', 'подписей')}`;
 
 const seatOf = (g: Game): number => g.ask!.seat;
-const caseOf = (g: Game, id: number): Case => findCase(g, seatOf(g), id)!.case;
-const nameOf = (g: Game, id: number): string => caseText(g, caseOf(g, id)).name;
+// Дело своё, из зоны — или того, кому должны подпись.
+const caseOf = (g: Game, id: number): Case =>
+  (findCase(g, seatOf(g), id) ?? findCase(g, district(g, seatOf(g)).owes!.to, id))!.case;
+export const nameOf = (g: Game, id: number): string => caseText(g, caseOf(g, id)).name;
 // «гр. Филин и Чиж»: «гр.» — один раз, иначе два длинных имени не влезут в строку.
 const both = (g: Game, ids: readonly number[]): string => ids.map((id, i) => (i ? nameOf(g, id).replace('гр. ', '') : nameOf(g, id))).join(' и ');
 const zoneName = (g: Game, z: number): string => `«${TABLES[g.players].zones[z]!}»`;
@@ -90,6 +92,13 @@ const nextFolder = (g: Game): number => {
 const biggest = (parts: Choice['parts']): Reason | null =>
   parts.reduce<Choice['parts'][number] | null>((a, b) => (a && a.amount >= b.amount ? a : b), null)?.why ?? null;
 
+// ── Расписка ──
+
+// Просят принять зверя под расписку.
+const isNoted = (g: Game): boolean => g.ask!.kind === 'consent' && g.ask!.note === true;
+// Сколько обещанных подписей это место уже поставило. Больше о слове соседа советчик не знает.
+const kept = (g: Game, seat: number): number => g.log.filter((e) => e.kind === 'repaid' && e.seat === seat).length;
+
 // ── Что ──
 
 export function whatWords(g: Game, move: Move): string {
@@ -103,7 +112,7 @@ export function whatWords(g: Game, move: Move): string {
     case 'raid':
       return `Рискните самовывозом: ваш участок и ${zoneName(g, move.zone)}`;
     case 'move':
-      return `Переселите к соседу: ${nameOf(g, move.case)} → ${chief(move.to, g)}`;
+      return `Переселите ${move.note ? 'под расписку' : 'к соседу'}: ${nameOf(g, move.case)} → ${chief(move.to, g)}`;
     case 'send':
       return `Перешлите дело соседу: ${nameOf(g, move.case)} → ${chief(move.to, g)}`;
     case 'folder':
@@ -119,9 +128,9 @@ export function whatWords(g: Game, move: Move): string {
     case 'seal':
       return g.ask!.kind === 'auditSeal' ? 'Отбейтесь печатью' : 'Доплатите печатью';
     case 'consent':
-      return move.answer === 'accept' ? 'Примите зверя' : move.answer === 'fee' ? 'Примите, но за печать' : 'Откажите соседу';
+      return move.answer === 'accept' ? `Примите зверя${isNoted(g) ? ' под расписку' : ''}` : move.answer === 'fee' ? 'Примите, но за печать' : 'Откажите соседу';
     case 'repay':
-      return '';                            // расписок советчик пока не советует
+      return `Подпишите по расписке: ${nameOf(g, move.case)}, сосед ${chief(district(g, seatOf(g)).owes!.to, g)}`;
   }
 }
 
@@ -167,8 +176,18 @@ const whyRaid = (g: Game, move: Turn<'raid'>): string =>
   `Один бросок на все дела обоих мест: ${luck(g, betOf(move))}, ${points(betGain(g, betOf(move)))}. Провал: ${lossWords(g, betOf(move))}.`;
 
 function whyMove(g: Game, move: Turn<'move'>): string {
-  const c = caseOf(g, move.case), { contracts } = district(g, seatOf(g)), now = moveValue(g, c) + planGain(g, [c]);
-  return `У соседа его привычки не запрещены. ${costsSeal(g, seatOf(g), move) ? 'За приём он возьмёт одну вашу печать. ' : ''}Вам ${points(now)} сразу и договор: ещё ${signed(stepGain(g.rules.ladders.contracts, contracts))} в конце года.`;
+  const c = caseOf(g, move.case), { contracts } = district(g, seatOf(g)), plan = planGain(g, [c]);
+  const now = moveValue(g, c, move.note) + plan, later = signed(stepGain(g.rules.ladders.contracts, contracts));
+  if (move.note) return `Вам ${points(now)} сразу вместо ${signed(moveValue(g, c) + plan)} и без печати, договор — ещё ${later} в конце года. За это в следующий ход — ваша подпись на деле соседа.`;
+  return `У соседа его привычки не запрещены. ${costsSeal(g, seatOf(g), move) ? 'За приём он возьмёт одну вашу печать. ' : ''}Вам ${points(now)} сразу и договор: ещё ${later} в конце года.`;
+}
+
+// Обещанная подпись: что она даёт соседу и во что обойдётся её не поставить.
+function whyRepay(g: Game, { case: id }: Turn<'repay'>): string {
+  const c = caseOf(g, id), { suitFee, suitLastFee } = g.rules.numbers, closes = c.thickness - c.signs === 1;
+  const start = closes ? `Обещано за переселение. Подпись последняя: ${points(caseValue(g, c) + jubileeValue(g, c))} — соседу.` : 'Обещано за переселение, стоит одного действия.';
+  return `${start} Не поставите — вам ${isLast(g) ? `${signed(-suitFee - suitLastFee)}, и отыграть уже не успеть.`
+    : `${signed(-suitFee)}, карта «Взыскание» и клеймо${closes ? ' до конца года' : ': расписок с вас больше не возьмут'}.`}`;
 }
 
 function whyFolder(g: Game): string {
@@ -206,6 +225,15 @@ function whyEnd(g: Game): string {
   return start + next;
 }
 
+// Просят под расписку: чего стоит обещание. Прежние подписи соседа — в протоколе, их видели все.
+function whyNoted(g: Game, answer: Turn<'consent'>['answer'], from: number, theirs: string): string {
+  const { hostGain, suitFee, suitGain } = g.rules.numbers, mine = signed(hostGain), paid = kept(g, from);
+  const word = paid ? `Обещанных подписей от него уже ${paid}` : 'Слово его не проверено';
+  if (answer === 'accept') return `Вам ${mine} сейчас, а в следующий ход — подпись соседа на вашем деле. ${word}: обманет — вам ещё ${signed(suitGain)}, ему ${signed(-suitFee)}.`;
+  return answer === 'fee' ? `Печать сейчас надёжнее подписи потом. ${word}. Вам ${mine} и печать; откажется — пропадёт лишь этот ${mine}.`
+    : `Соседу сразу ${theirs} и договор, а вам ${mine} и обещание подписи. ${word}. Отказ стоит вам только этого ${mine}.`;
+}
+
 function whyAnswer(g: Game, move: Turn<'risk' | 'seal' | 'consent'>): string {
   const ask = g.ask!, n = g.rules.numbers;
   switch (ask.kind) {
@@ -228,7 +256,8 @@ function whyAnswer(g: Game, move: Turn<'risk' | 'seal' | 'consent'>): string {
       return `Проверка нашла выдумки, но печать её остановит, и папки целы. Без печати заберут папок — ${lost}, и ещё ${points(-n.auditFee)}.`;
     }
     case 'consent': {
-      const c = findCase(g, ask.from, ask.case)!.case, theirs = signed(moveValue(g, c)), mine = signed(n.hostGain);
+      const c = findCase(g, ask.from, ask.case)!.case, theirs = signed(moveValue(g, c, ask.note)), mine = signed(n.hostGain);
+      if (ask.note && move.kind === 'consent') return whyNoted(g, move.answer, ask.from, theirs);
       if (move.kind === 'consent' && move.answer === 'accept') return `Вам ${points(n.hostGain)} даром: у вас зверь законен, дела на него не заведут. Соседу ${theirs} и договор.`;
       const much = isThick(g, c) ? `Вам ${mine}, а соседу сразу ${theirs} и договор.` : `Вам ${mine}, а у соседа это уже договор № ${district(g, ask.from).contracts + 1}.`;
       return move.kind === 'consent' && move.answer === 'fee' ? `${much} Попросите за это печать. Откажется — вы лишь не получите ${mine}.`
@@ -252,7 +281,7 @@ export function whyWords(g: Game, choice: Choice): string {
     case 'complaint': return whyComplaint(g, move);
     case 'send': return whySend(g, move);
     case 'end': return whyEnd(g);
-    case 'repay': return '';
+    case 'repay': return whyRepay(g, move);
     default: return whyAnswer(g, move);
   }
 }
@@ -265,7 +294,10 @@ function trialWords(g: Game, move: Move): string {
     case 'force': return `выезд: ${nameOf(g, move.case)}. Бросок вместо подписей, ${luck(g, betOf(move), true)}.`;
     case 'meeting': return `собрание: ${both(g, move.cases)}. Бросок, ${luck(g, betOf(move), true)}.`;
     case 'raid': return `самовывоз: ${zoneName(g, move.zone)}. Один бросок на все дела, ${luck(g, betOf(move), true)}.`;
-    case 'move': return `переселение: ${nameOf(g, move.case)} → ${chief(move.to, g)}. Это договор и баллы.`;
+    case 'move': return move.note
+      ? `переселение под расписку: ${nameOf(g, move.case)} → ${chief(move.to, g)}. Вам ${signed(moveValue(g, caseOf(g, move.case), true))}, но с вас подпись.`
+      : `переселение: ${nameOf(g, move.case)} → ${chief(move.to, g)}. Это договор и баллы.`;
+    case 'repay': return `подпись по расписке: ${nameOf(g, move.case)}. Соседу она обещана.`;
     case 'folder': return `приписку: папка в отчёт, даром, ${signed(nextFolder(g))} в конце года.`;
     case 'door': return `сейф: папка за закрытой дверью, ${signed(nextFolder(g))} в конце года.`;
     case 'complaint': return `кляузу на ${move.safe ? 'сейф' : 'отчёт'}: ${chief(move.target, g)}. Найдут выдумки — вам баллы.`;
@@ -282,6 +314,7 @@ const untriedWords = (g: Game, choice: Choice & { behind: number }): string =>
 const NAMES: Readonly<Record<string, string>> = {
   sign: 'подпись', force: 'выезд', meeting: 'собрание', raid: 'самовывоз', move: 'переселение',
   folder: 'папка в отчёт', door: 'сейф', complaint: 'кляуза', send: 'пересылка',
+  note: 'переселение под расписку', repay: 'подпись по расписке',
 };
 
 function insteadWords(g: Game, best: Choice, { move, parts, worth }: Choice): string {
@@ -289,6 +322,8 @@ function insteadWords(g: Game, best: Choice, { move, parts, worth }: Choice): st
   const loses = -(parts.find(({ why }) => why === 'pennant')?.amount ?? 0);
   const rest = best.move.kind === 'sign' ? restOfTurn(g, best.move) : null;
   const because = (): string => {
+    // Обещанное — раньше всего: оно не выгоднее, а дороже, если его не сделать.
+    if (best.move.kind === 'repay') return left > 0 ? 'сначала — обещанная подпись, а там будет видно.' : 'действие одно, и оно обещано соседу.';
     // Причина должна остаться верной и через подпись, когда до этого дойдёт черёд.
     if (rest?.moves.some(({ kind }) => kind === move.kind)) return 'сначала важнее подпись, а это — следом.';
     if (rest?.unknown && move.kind !== 'sign') return 'сначала важнее подпись, а там будет видно.'; // новый личный план ещё не вытянут
@@ -302,7 +337,7 @@ function insteadWords(g: Game, best: Choice, { move, parts, worth }: Choice): st
       default: return best.move.kind === 'sign' ? 'тоже можно, но подпись сейчас выгоднее.' : 'тоже можно, но такое действие за ход одно, а совет даст больше.';
     }
   };
-  return `Почему не ${NAMES[move.kind]}: ${because()}`;
+  return `Почему не ${NAMES[move.kind === 'move' && move.note ? 'note' : move.kind]}: ${because()}`;
 }
 
 // ── К чему идём ──
@@ -343,6 +378,7 @@ const HIS: Readonly<Record<string, string>> = {
   Подпишите: 'Подписывает', Рискните: 'Рискует', Проведите: 'Проводит', Переселите: 'Переселяет', Перешлите: 'Пересылает', Положите: 'Кладёт',
   Спрячьте: 'Прячет', Пожалуйтесь: 'Жалуется', Закончите: 'Заканчивает', Откажитесь: 'Отказывается', Отбейтесь: 'Отбивается', Доплатите: 'Доплачивает',
   Примите: 'Принимает', Откажите: 'Отказывает', Попросите: 'Просит', успеете: 'успеет', Соберёте: 'Соберёт', закроете: 'закроет', займётесь: 'займётся',
+  поставите: 'поставит',
 };
 export const hisWords = (words: string): string => words.replace(/[А-ЯЁа-яё]+/g, (word) => HIS[word] ?? word);
 

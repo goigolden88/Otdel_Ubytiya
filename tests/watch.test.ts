@@ -20,6 +20,7 @@ import { reportScreen } from '../src/ui/report.ts';
 import { FRESH_MS, PACES, STEP_GUARD_MS } from '../src/ui/watch.ts';
 import { place } from '../src/ui/words.ts';
 import { hide, installClock, installDom, listeners, show } from './dom.ts';
+import { withNotes } from './table.ts';
 
 installDom();
 let clock: ReturnType<typeof installClock>;
@@ -108,14 +109,15 @@ const asks: Readonly<Record<string, { at(p: Party): boolean; other: string; afte
   'карта квартала': { at: (p) => cardWaits(p) && !myRiskAsk(p.game) && !myAuditAsk(p.game), other: 'closeCard', after: (was, now) => was === now },
 };
 // Советчик жалуется на сейф редко, поэтому ищем и среди других ходов.
-function spots(): Map<string, Party> {
-  const found = new Map<string, Party>();
-  for (let seed = 1; found.size < Object.keys(asks).length; seed++) {
-    assert.ok(seed < 3000, `не нашлось: ${Object.keys(asks).filter((one) => !found.has(one))}`);
+type Spots = Readonly<Record<string, { at(p: Party): boolean }>>;
+function spots(more: Spots = {}): Map<string, Party> {
+  const found = new Map<string, Party>(), wanted: Spots = { ...asks, ...more };
+  for (let seed = 1; found.size < Object.keys(wanted).length; seed++) {
+    assert.ok(seed < 3000, `не нашлось: ${Object.keys(wanted).filter((one) => !found.has(one))}`);
     const { game, styles } = createParty(TABLE_SIZES[seed % 5]!, seed);
     for (let g = game, read = 0; g.ask;) {
       const p: Party = { game: g, styles, read };
-      for (const [name, { at }] of Object.entries(asks)) if (!found.has(name) && at(p)) found.set(name, p);
+      for (const [name, { at }] of Object.entries(wanted)) if (!found.has(name) && at(p)) found.set(name, p);
       if (cardWaits(p)) read = g.quarter;
       const target = isMyTurn(g) && !found.has('печать на сейф') && g.turn!.actions === 3
         ? g.districts.findIndex((d, seat) => seat !== ME && d.doors > 0 && canComplain(g, seat)) : -1;
@@ -287,9 +289,16 @@ test('читалке — сам ход, и один раз: пауза и кас
   assert.equal(page.text('watchSaid'), '');
 });
 
+// Те же вопросы с расписками: ключ пока выключен (У-21), а слова советчика уже есть.
+const NOTED: Spots = {
+  'под расписку': { at: ({ game: g }) => { const move = isMyTurn(g) && moveOf(g); return move && move.kind === 'move' && move.note === true; } },
+  'подпись по расписке': { at: ({ game: g }) => isMyTurn(g) && moveOf(g).kind === 'repay' },
+  'просьба под расписку': { at: ({ game: g }) => myConsentAsk(g) !== null && g.ask!.kind === 'consent' && g.ask!.note === true },
+};
+
 test('советчик говорит о себе, а «решаете вы» — только человеку и только если есть из чего', () => {
   const asks = /[А-Яа-яё]+(?:йте|ьте|ите|итесь|йтесь|ьтесь)(?![а-яё])/;
-  for (const [name, found] of spots()) {
+  for (const [name, found] of [...spots(), ...withNotes(() => spots(NOTED))]) {
     memoryStorage();
     const party: Party = { ...structuredClone(found), watch: true }, { page } = open(party, { paused: true });
     const said = page.text('advice') + page.text('windowAdvice');

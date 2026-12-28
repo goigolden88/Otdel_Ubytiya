@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { test } from 'node:test';
-import { BLUFF, DOUBT, FEAR } from '../src/data/bots.ts';
+import { BLUFF, BRAND_PRICE, DOUBT, FEAR, HONOR, LIARS, NOTE_GIFT, NOTE_PRICE, SUIT_FEAR } from '../src/data/bots.ts';
 import { CONSEQUENCES, COURT } from '../src/data/court.ts';
 import { EVENTS } from '../src/data/events.ts';
 import { HABIT_IDS } from '../src/data/habits.ts';
@@ -88,6 +88,12 @@ test('расписка: семь чисел и колода «Взыскание
     [D.iou_cut, D.debt_fee, D.debt_gain, D.debt_last, D.card_fee, D.card_gain, D.card_veto]);
   const names = { seal: 'seal', freeze: 'force', bonus: 'bonus' };
   assert.deepEqual(PENALTIES.flatMap(({ kind, count }) => Array<string>(count).fill(names[kind])), dogovor.penalty);
+  assert.deepEqual([NOTE_PRICE, NOTE_GIFT, BRAND_PRICE, SUIT_FEAR], [D.k_price, D.k_give, D.k_brand, D.k_sly], 'во что боты ценят слово');
+  // Нрава стилей и доли тех, кто не платит, в эталоне нет — только в самом расчёте.
+  const sim = fs.readFileSync(new URL('../tools/sim.py', import.meta.url), 'utf8');
+  assert.equal(LIARS, Number(/^LIARS=([\d.]+)/m.exec(sim)![1]));
+  const honor = Object.fromEntries([.../^HONOR=dict\((.*?)\)/m.exec(sim)![1]!.matchAll(/(\w+)='(\w+)'/g)].map(([, style, word]) => [style, word]));
+  for (const [style, word] of Object.entries(HONOR)) assert.equal(word, honor[style] ?? 'gain', style);
 });
 
 test('лестница: с нуля по ступеням, дальше последней — столько же', () => {

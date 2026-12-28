@@ -38,3 +38,21 @@ export const FEAR = 0.3;
 
 // За что бот-хозяин просит печать: толстое дело или гость, у которого уже столько договоров.
 export const FEE_FROM_CONTRACTS = 3;
+
+// ── Расписки (У-22) ──
+
+// Нрав должника: ставит обещанную подпись всегда, никогда или пока иск дороже действия.
+// Соседу человека достаётся один из первых двух (party.ts), и какой — игра не говорит.
+export type Word = 'honest' | 'never' | 'gain';
+
+// Доля соседей, которые слова не держат; она же LIARS в tools/sim.py.
+export const LIARS = 0.5;
+
+// В партиях одних ботов нрав — от стиля: так посчитан tools/etalon-dogovor.json.
+export const HONOR: Readonly<Record<BotStyle, Word>> = {
+  paper: 'honest', risk: 'gain', trade: 'honest', faker: 'gain', careful: 'honest', mixed: 'gain', novice: 'gain',
+};
+
+// Во что бот ценит обещанную подпись — своё действие и подарок сопернику — и нарушенное слово:
+// клеймо за каждый оставшийся квартал и какая доля всего этого его пугает.
+export const NOTE_PRICE = 1, NOTE_GIFT = 2, BRAND_PRICE = 0.3, SUIT_FEAR = 0.6;
