@@ -623,7 +623,7 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
       return;
     }
     if (reading) {
-      tell(`${rest}${replied || mover}Дальше — ${cardWaits(party) ? 'карта квартала' : isMyTurn(g) ? 'ваш ход' : 'вопрос к вам'}`);
+      tell(`${rest}${replied || mover}Дальше — ${cardWaits(party) ? 'карта квартала' : isMyTurn(g) ? 'ваш ход' : 'вопрос вашему участку'}`);
       return;
     }
     if (waitsForMe(g) && !isMyTurn(g)) {    // ответ — в окне поверх поля

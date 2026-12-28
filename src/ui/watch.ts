@@ -72,7 +72,7 @@ export function watchBar(screen: HTMLElement, party: Party, view: WatchView, can
     count();
   });
   const self = press('watchSelf', 'Играть самому', 'plain', does.self);
-  const speech = el('p', 'heard');
+  const speech = el('div', 'heard');
   speech.id = 'watchSaid';
   speech.setAttribute('role', 'status');
   // Крупный шрифт — пары встают одна под другой.

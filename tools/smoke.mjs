@@ -1829,6 +1829,7 @@ async function watching(browser, address, whole) {
     const { seed, bots } = ADVICE[what]();
     await step(`«Играть самому» в окне «${shown}»: вопрос остался мой, отвечаю сам (зерно ${seed})`, async () => {
       game = await openGame(await browser.newContext(), withSeed(address, seed));
+      await game.page.media({ 'prefers-reduced-motion': 'reduce' }); // движение проверено выше
       await startParty(bots, { watch: true });
       await game.click('#watchPause');
       await watchSteps(game, ({ window: now }) => now !== shown);
@@ -1842,7 +1843,7 @@ async function watching(browser, address, whole) {
       await game.page.mouseClick(at.x, at.y);
       check((await watched(game)).window === shown, 'ответил человек, пока смотрел');
       await game.click('#watchSelf');
-      await sleep(450);
+      await sleep(520);                     // второе касание подряд — ещё о полосе
       check(await game.page.evaluate((id) => !document.getElementById(id).closest('[inert]'), other), 'кнопка ответа не ожила');
       await game.click(`#${other}`);
       await game.page.waitFor('ответ принят', (was) => document.getElementById('window')?.dataset.step !== was, shown);
