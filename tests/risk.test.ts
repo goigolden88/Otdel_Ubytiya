@@ -125,7 +125,8 @@ test('«Вынесли отдел»: до броска показано то, ч
 
 test('вопрос о печати ждёт человека: за него не отвечают, после записи — тот же вопрос и тот же бросок', () => {
   const g = table([], 2);
-  const asked = withDie(g, toMove(FORCE), 4);
+  // Нрав соседей есть у любой партии с экрана: без него запись его допишет.
+  const asked: Game = { ...withDie(g, toMove(FORCE), 4), words: ['honest', 'honest', 'never'] };
   assert.deepEqual(mySealAsk(asked), { die: 4, bonus: 0, cost: 1, bet: FORCE });
   const styles = ['paper', 'risk'] as const;
   assert.equal(playOn(asked, styles), asked);

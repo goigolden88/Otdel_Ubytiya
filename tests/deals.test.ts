@@ -106,6 +106,7 @@ function asked(change: (g: Game) => void = () => {}, style: BotStyle = 'trade', 
   const his = structuredClone(act(g, END));
   Object.assign(his.districts[1]!, { open: [paper(1, thickness)], bans: [...STRICT] });
   his.zones = his.zones.map(() => []);
+  his.words = ['honest', 'honest', 'never']; // как у любой партии с экрана: без нрава запись его допишет
   const game = act(his, { kind: 'move', case: 1, to: ME });
   assert.deepEqual(myConsentAsk(game), { from: 1, case: 1 });
   return { game, styles };

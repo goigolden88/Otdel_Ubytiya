@@ -119,8 +119,8 @@ export function compareNotes(series: Series, table: EtalonTable, tolerance: numb
 }
 
 // Счётчики за партию: разница — в процентах от эталона.
-export function compareCounts(series: Series, table: EtalonTable, tolerance: number, what: readonly Counted[] = COUNTED): Row[] {
-  return what.map((what) => {
+export function compareCounts(series: Series, table: EtalonTable, tolerance: number, list: readonly Counted[] = COUNTED): Row[] {
+  return list.map((what) => {
     const ours = series.perGame[what], etalon = table.perGame[what]!;
     const diff = (ours / etalon - 1) * 100;
     return { what, ours, etalon, diff, ok: Math.abs(diff) <= tolerance };

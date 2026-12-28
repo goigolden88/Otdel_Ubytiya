@@ -4,6 +4,7 @@
 
 import { CONSEQUENCES, COURT } from '../data/court.ts';
 import { EVENTS, FINAL_AUDIT } from '../data/events.ts';
+import { PENALTIES } from '../data/penalty.ts';
 import { TABLES } from '../data/tables.ts';
 import { ME } from '../party.ts';
 import type { Case, Game, LogEntry } from '../rules/types.ts';
@@ -40,7 +41,8 @@ export function protocol(g: Game, me = ME): Block[] {
 
   function turnBlock({ entries, quarter }: Part, seat: number): Block {
     const all = <K extends LogEntry['kind']>(kind: K) => entries.filter((e): e is Entry<K> => e.kind === kind);
-    const closed = (by: Entry<'closed'>['by']) => all('closed').filter((e) => e.by === by).map((e) => e.case);
+    // Дело, закрытое подписью по расписке, — отъезд его хозяина, а не того, кто ходит.
+    const closed = (by: Entry<'closed'>['by']) => all('closed').filter((e) => e.by === by && e.seat === seat).map((e) => e.case);
     const done: string[] = [], aside: string[] = [];
 
     for (const e of all('drawn')) if (e.zone !== null) done.push(`в зону ${zone(e.zone)} — ${caseText(g, e.case).name}`);
@@ -65,7 +67,11 @@ export function protocol(g: Game, me = ME): Block[] {
           : `самовывоз картотеки не удался ${die}: вынесли сам отдел${opened ? `, сейф вскрыт, папок — ${opened.lost}` : ''}`);
       }
     });
-    for (const e of all('moved')) done.push(`переселение${e.fee ? ' за печать' : ''}: ${name(e.case)} — участок ${where(e.to)}`);
+    for (const e of all('repaid')) {
+      const ends = all('closed').some((c) => c.seat === e.to) ? `, убыл${all('planDone').some((p) => p.seat === e.to) ? ', личный план там выполнен' : ''}` : '';
+      done.push(`подпись по расписке — дело соседа: ${name(e.case)}, участок ${where(e.to)}${ends}`);
+    }
+    for (const e of all('moved')) done.push(`переселение${e.note ? ' под расписку' : e.fee ? ' за печать' : ''}: ${name(e.case)} — участок ${where(e.to)}`);
     for (const e of all('consent')) {
       if (e.answer === 'refuse') done.push(`переселение: ${name(e.case)}, отказ — ${who(e.seat)}`);
       if (e.answer === 'noDeal') done.push(`переселение: ${name(e.case)}, участок ${where(e.seat)} просит печать — отказ, сделки нет`);
@@ -88,13 +94,20 @@ export function protocol(g: Game, me = ME): Block[] {
     for (const e of all('seals')) {
       if (e.why === 'audit') aside.push(e.seat === me ? 'Вы отбились печатью' : `${who(e.seat)}: проверка отбита печатью`);
     }
-    if (all('planDone').length) done.push('личный план выполнен');
+    if (all('planDone').some((e) => e.seat === seat)) done.push('личный план выполнен');
     for (const e of all('pennant')) done.push(e.streak > 1 ? `вымпел, подряд — ${e.streak}` : 'вымпел');
     if (all('streakLost').length) done.push('серия вымпелов прервана');
+    if (all('noteVoid').length) done.push(`расписка погашена: ${all('turn')[0]?.actions === 0 ? 'действий на неё не досталось' : 'подписывать нечего'}`);
+    const suit = (of: number) => sum(all('points').filter((e) => e.why === 'suit'), of);
+    for (const e of all('sued')) {
+      // Числа — вместе с картой: она открыта тут же.
+      const took = [seat, e.to].map((one) => `${one === me ? 'вам' : who(one)} ${signed(suit(one))}`).join(', ');
+      done.push(`иск: подписи нет — ${took}${e.card === null ? '' : `, взыскание «${PENALTIES[e.card]!.title}»`}`);
+    }
 
-    // Чужой ход мог принести или отнять баллы и у других.
+    // Чужой ход мог принести или отнять баллы и у других; об иске уже сказано.
     for (let other = 0; other < g.players; other++) {
-      const amount = other === seat ? 0 : sum(entries, other);
+      const amount = other === seat ? 0 : sum(entries, other) - suit(other);
       if (amount) aside.push(`${other === me ? 'Вам' : who(other)} ${signed(amount)}`);
     }
     return {

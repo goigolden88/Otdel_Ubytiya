@@ -1,7 +1,7 @@
 // Боты: короткая сверка с расчётом (полная — npm run bots) и что они видят.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { BOTS, type BotStyle } from '../src/data/bots.ts';
+import { BOTS, type BotStyle, type Word } from '../src/data/bots.ts';
 import { HABIT_IDS } from '../src/data/habits.ts';
 import type { Players } from '../src/data/tables.ts';
 import { botMove } from '../src/rules/bots.ts';
@@ -9,10 +9,11 @@ import { act, newGame, type Setup } from '../src/rules/game.ts';
 import { legalMoves, whyNot } from '../src/rules/moves.ts';
 import { safeView, visibleLog } from '../src/rules/view.ts';
 import type { Game, Move } from '../src/rules/types.ts';
-import { compareWins, ETALON, isFourWays, playBots, playSeries } from '../tools/series.ts';
+import { compareNotes, compareWins, DOGOVOR, ETALON, isFourWays, playBots, playSeries } from '../tools/series.ts';
 import { lay, LOOSE, paper } from './table.ts';
 
 const STYLES = Object.keys(BOTS) as BotStyle[];
+const WORDS: readonly Word[] = ['honest', 'never', 'gain'];
 
 test('доли побед — как в эталоне: «четыре пути» и стол вдвоём, до 5 пунктов', () => {
   const duel = ETALON.tables.find((t) => t.bots.join() === 'paper,faker')!;
@@ -20,6 +21,15 @@ test('доли побед — как в эталоне: «четыре пути�
     for (const row of compareWins(playSeries(table.bots, 1000), table, 5)) {
       assert.ok(row.ok, `${table.bots.join()}: ${row.what} ${row.ours.toFixed(1)} против ${row.etalon.toFixed(1)}`);
     }
+  }
+});
+
+test('с расписками — как в эталоне этапа 2: доли до 5 пунктов, расписки и иски — как в полной сверке', () => {
+  for (const bots of ['paper,risk,trade,faker', 'mixed,mixed,mixed,mixed', 'mixed,mixed']) {
+    const table = DOGOVOR.tables.find((t) => t.bots.join() === bots)!, series = playSeries(table.bots, 1000, true);
+    const { shares, plain } = compareNotes(series, table, 10);
+    assert.ok(plain.length);
+    for (const row of [...compareWins(series, table, 5), ...shares, ...plain]) assert.ok(row.ok, `${bots}: ${row.what} ${row.ours.toFixed(2)} против ${row.etalon.toFixed(2)}`);
   }
 });
 
@@ -41,7 +51,9 @@ function* questions(setup: Partial<Setup>): Generator<Game> {
 }
 
 test('каждый стиль на любой вопрос отвечает допустимым ходом', () => {
-  for (const g of questions({})) for (const style of STYLES) assert.equal(whyNot(g, botMove(g, style)), null);
+  for (const setup of [{}, { options: { notes: true } }]) {
+    for (const g of questions(setup)) for (const style of STYLES) for (const word of WORDS) assert.equal(whyNot(g, botMove(g, style, word)), null);
+  }
 });
 
 test('бот не смотрит чужой план, колоду и сколько папок в чужом сейфе', () => {
