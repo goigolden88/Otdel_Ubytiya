@@ -41,8 +41,14 @@ test('каждое число раздела «Правила» — из таб�
   // раздача, толщина и числа карт событий: их человек видит на самих картах.
   const silent = ['bansPerDistrict', 'zoneShare', 'startCases', 'thicknessDraw', 'maxThickness', 'thickFrom', 'startSeals',
     'eventSeals', 'eventFewerActions', 'jubileeGain'];
+  // Расписки: пока ключ выключен, о них ни слова; включится — «Правила» обязаны назвать их числа.
+  const notes = ['noteCut', 'suitFee', 'suitGain', 'suitLastFee', 'penaltyFee', 'penaltyGain', 'penaltyVetoQuarters'];
   for (const [key, value] of Object.entries(numbers)) {
     if (silent.includes(key)) continue;
+    if (notes.includes(key) && !OPTIONS.notes) {
+      assert.ok(!shown.includes(value as number), `${key}: расписки выключены, а в «Правилах» они есть`);
+      continue;
+    }
     for (const n of typeof value === 'number' ? [value] : Object.values(value)) assert.ok(shown.includes(n as number), `нет числа ${key}`);
   }
   for (const n of Object.values(ladders).flat()) assert.ok(shown.includes(n), `нет ступени ${n}`);
