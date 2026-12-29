@@ -295,12 +295,38 @@ test('рассказ о ходе: кто, что и куда — по поряд
   assert.ok(lastTurn(steps).every((s) => s.actor === 1) && lastTurn(steps).length > 0);
 });
 
-test('рассказ сходится с картой: приехавшие и убывшие — те же дела, что в состоянии', () => {
+test('подпись по расписке, расписка погасла и иск: у каждой записи — свой шаг, отъезд — с участка кредитора', () => {
+  const noted = { options: { notes: true } }, HOST = 1;
+  const g = lay(4, (t) => {
+    Object.assign(t.districts[ME]!, { open: [paper(1, 1)], owes: { to: HOST, quarter: 1 } });
+    Object.assign(t.districts[HOST]!, { bans: [...LOOSE], open: [paper(10, 1, 0, ['whistle', 'stock']), paper(11, 2, 0, ['whistle', 'stock'])] });
+  }, noted);
+  const own = (after: Game, before = g) => story(before, after).filter((s) => s.actor === ME);
+  assert.deepEqual(own(play(g, { kind: 'repay', case: 11 })).map((s) => s.kind), ['repay']);
+  const [paid, gone] = own(play(g, { kind: 'repay', case: 10 }));
+  assert.ok(paid?.kind === 'repay' && paid.case.signs === 1 && paid.to === HOST && paid.seat === ME);
+  assert.ok(gone?.kind === 'leave' && gone.case.id === 10 && 'seat' in gone.at && gone.at.seat === HOST, 'уезжает не оттуда');
+  const suit = own(play(g, END)).find((s) => s.kind === 'suit');
+  assert.ok(suit?.kind === 'suit' && suit.seat === ME && suit.to === HOST);
+  const idle = lay(4, (t) => { t.districts[ME]!.owes = { to: HOST, quarter: 1 }; }, noted);
+  assert.ok(own(play(idle, END), idle).some((s) => s.kind === 'void'));
+});
+
+for (const notes of [false, true]) test(`рассказ сходится с картой: приехавшие и убывшие — те же дела, что в состоянии${notes ? ', и с расписками' : ''}`, () => {
+  const met = { repaid: 0, noteVoid: 0, sued: 0 };
   for (let seed = 1; seed <= 60; seed++) {
-    const { game, styles } = createParty((2 + seed % 5) as Players, seed);
+    const { game, styles } = createParty((2 + seed % 5) as Players, seed, null, { notes });
     let g = game;
     while (!g.result) {
-      const seat = g.ask!.seat, next = act(g, seat === ME ? reply(g) ?? legalMoves(g).find((m) => m.kind === 'sign') ?? END : botMove(g, styles[seat - 1]!));
+      // Свою расписку даю, когда можно, а плачу через раз: будет и подпись, и иск.
+      const mine = () => legalMoves(g).find((m) => m.kind === 'move' && m.note || m.kind === 'repay' && seed % 2) ?? legalMoves(g).find((m) => m.kind === 'sign') ?? END;
+      const seat = g.ask!.seat, next = act(g, seat === ME ? reply(g) ?? mine() : botMove(g, styles[seat - 1]!));
+      const added = next.log.slice(g.log.length), shown = story(g, next).map((s) => s.kind);
+      for (const [kind, step] of [['repaid', 'repay'], ['noteVoid', 'void'], ['sued', 'suit']] as const) {
+        const n = added.filter((e) => e.kind === kind).length;
+        met[kind] += n;
+        assert.equal(shown.filter((one) => one === step).length, n, `зерно ${seed}: ${kind}`);
+      }
       const on = (x: Game) => new Map([...x.zones.map((list, z) => [list, `z${z}`] as const), ...x.districts.map((d, i) => [d.open, `d${i}`] as const)]
         .flatMap(([list, at]) => list.map((c) => [c.id, at] as const)));
       const places = on(g);
@@ -315,6 +341,7 @@ test('рассказ сходится с картой: приехавшие и �
       g = next;
     }
   }
+  for (const [kind, n] of Object.entries(met)) assert.equal(n > 5, notes, `${kind}: ${n}`);
 });
 
 test('дела по карте квартала приходят без имён, а дела хода — с именем', () => {

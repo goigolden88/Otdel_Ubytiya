@@ -7,7 +7,7 @@ import { createParty, isMyTurn, ME } from '../src/party.ts';
 import { BEASTS, beastOf } from '../src/ui/beasts.ts';
 import { launch, sleep } from './browser.mjs';
 import {
-  BARGAINS, choiceFaults, largeType, withNotes,
+  BARGAINS, askToEnd, choiceFaults, creditorHas, giveNote, largeType, toMyTurn, withNotes,
   DEALS, PAPERS, QUARTERS, RISKS, ROOT, choose, endTurn, hurryOn, litPlaces, look, measure, motionOver, nowOn, openComplaint, openDeal,
   openFolder, openGame as open, openRisk, passTurns, pieceId, playByAdvice, playToReport, readCard, resizeTo, seeStep, serve, sign, startParty, toFinalAudit, watchSteps,
   withSeed, writeFolders,
@@ -440,7 +440,98 @@ async function bargain(url) {
   await closePapers(asked.game);
 }
 
-const part = process.argv[2];                // npm run shots -- dogovor: только договор под расписку
+// Долг по расписке: листок и строка, участок кредитора, жетон подписи, вопрос конца хода,
+// «Взыскание», клеймо — и обманутый игрок. Кадры движения — подпись и порванный листок.
+async function owed(url) {
+  const start = async (what, ...args) => {
+    const { seed, bots, ...found } = BARGAINS[what](...args), game = await openGame(await browser.newContext(), withNotes(url, seed));
+    await startParty(game, bots);
+    return { game, ...found };
+  };
+  const frames = async (game, name) => {
+    for (let frame = 1; frame <= 4; frame++) {
+      await sleep(frame === 1 ? 250 : 180);
+      await game.page.screenshot(path.join(DIR, `${name}-${frame}-390.png`));
+    }
+    await motionOver(game);
+  };
+  // Низкие телефоны, обычный и крупный шрифт.
+  const low = async (game, name, before = async () => {}) => {
+    for (const [width, height] of [[320, 568], [360, 640]]) {
+      await resizeTo(game, width, height);
+      for (const large of [false, true]) {
+        await largeType(game, large);
+        await before();
+        for (const what of await game.page.evaluate(measure)) if (!large) problems.push(`${name}, ширина ${width}: ${what}`);
+        await game.page.screenshot(path.join(DIR, `${name}-low-${width}${large ? '-large' : ''}.png`));
+      }
+      await largeType(game, false);
+    }
+    await resizeTo(game, 390, 844, true);
+  };
+
+  const window = await start('both');
+  await openDeal(window.game, window.move);
+  await low(window.game, 'note-window', () => window.game.page.evaluate((id) => { document.getElementById(id).scrollIntoView({ block: 'center' }); }, `note-${window.move.to}`));
+  await closePapers(window.game);
+
+  const paid = await start('pay');
+  await giveNote(paid.game, paid);
+  await shoot(paid.game, 'debt-field');
+  await low(paid.game, 'debt-field');
+  await look(paid.game, `place-d${paid.move.to}`);
+  await shoot(paid.game, 'debt-sheet');
+  await choose(paid.game, paid.last);
+  await shoot(paid.game, 'debt-pill');
+  await paid.game.click(`#go-repay-${paid.last}`);
+  await frames(paid.game, 'debt-paying');
+  await shoot(paid.game, 'debt-paid');
+  await closePapers(paid.game);
+
+  for (const bots of [3, 5]) {
+    const many = await start('many', bots);
+    await giveNote(many.game, many);
+    const ids = await creditorHas(many.game, many.move.to, 6);
+    await look(many.game, `place-d${many.move.to}`);
+    await choose(many.game, ids[1]);
+    await shoot(many.game, `debt-many-${bots + 1}`);
+    await low(many.game, `debt-many-${bots + 1}`);
+    await closePapers(many.game);
+  }
+
+  const cheat = await start('cheat');
+  await giveNote(cheat.game, cheat);
+  await askToEnd(cheat.game);
+  await shoot(cheat.game, 'debt-question');
+  await low(cheat.game, 'debt-question');
+  await sleep(520);
+  await cheat.game.click('#endAnyway');
+  await frames(cheat.game, 'debt-suit');
+  await seeStep(cheat.game, 'penalty');
+  await shootWindow(cheat.game, 'penalty');
+  await cheat.game.click('#closeWindow');
+  await toMyTurn(cheat.game);
+  await look(cheat.game, 'place-d0');
+  await shoot(cheat.game, 'debt-brand');
+  await closePapers(cheat.game);
+
+  const spent = await start('spent');
+  await giveNote(spent.game, spent);
+  for (let left = 2; left; left--) await sign(spent.game, pieceId((await nowOn(spent.game)).toSign));
+  await choose(spent.game, pieceId((await nowOn(spent.game)).toSign)).catch(() => {});
+  await shoot(spent.game, 'debt-last-action');
+  await closePapers(spent.game);
+
+  const wronged = await start('wronged');
+  await endTurn(wronged.game);
+  while (!(await nowOn(wronged.game)).window) await hurryOn(wronged.game);
+  await wronged.game.click('#acceptIt');
+  await toMyTurn(wronged.game);
+  await shoot(wronged.game, 'debt-wronged');
+  await closePapers(wronged.game);
+}
+
+const part = process.argv[2];               // npm run shots -- dogovor: только договор под расписку
 let server, browser;
 
 async function everything() {
@@ -531,6 +622,7 @@ try {
   browser = await launch();
   if (part !== 'dogovor') await everything();
   await bargain(server.url);
+  await owed(server.url);
   if (problems.length) throw new Error(`снимки готовы, но:\n  ${problems.join('\n  ')}`);
   console.log('\n✓ Снимки — в shots/');
 } catch (e) {

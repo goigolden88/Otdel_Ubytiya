@@ -741,7 +741,7 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
     const hint = pointed === null ? undefined : targets.seats.get(pointed);
     map.draw(g, chosen, targets);
     helper.frame(g, chosen, question && (question.kind === 'deal' ? { kind: 'deal', move: { kind: question.deal, case: question.id, to: question.offer.to } } : question));
-    screen.className = `field${helper.on() ? ' advised-field' : ''}${watching ? ' watching' : ''}`;
+    screen.className = `field${helper.on() ? ' advised-field' : ''}${watching ? ' watching' : ''}${question?.kind === 'end' && endQuestion(g) ? ' debt-asked' : ''}`;
     const mine = chosen.place !== null && !('seat' in chosen.place && chosen.place.seat !== ME);
     sheetBox.className = question?.kind === 'deal' && question.offer.note ? 'panel bargaining' : 'panel';
     fill(sheetBox, ...panel(g, { chosen, advice: { card: cardWaits(party) || reading ? [] : helper.card(), line: reading ? [] : helper.line() }, reading, acts: actsNow(g), trace: traces(g), trail: papers(g), gone, asked: asked(g), planned: last?.plan ?? 0, refused: refused?.why ?? null, promised: mine && !watching ? promised(g) : null, pick: question?.kind === 'gather' ? touch : pick,

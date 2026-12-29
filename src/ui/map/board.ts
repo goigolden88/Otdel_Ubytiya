@@ -300,7 +300,7 @@ export function board(does: BoardDoes): Board {
         at(46, 18.6, 1, line(56, d.streak, d.contracts))]),
       ...(veto && !full ? [vetoStamp(24, d.branded ? 48 : 45, 0.98 * grown)] : []),
       ...(d.branded ? [full ? brandStamp(54, 60, 0.98 * grown) : brandStamp(23, veto ? 28 : 45, 0.98 * grown)] : []),
-      ...slips(g, seat, spot, RIVAL, full ? 54 : 46, full ? 36 : d.branded ? 51 : 37, 1.05),
+      ...slips(g, seat, spot, RIVAL, full ? 54 : 41.5, full ? 36 : d.branded ? 51 : 37, 1.05),
       plate(g, seat, 105, !automat, spot.scale),
       hit(`place-d${seat}`, 0, 0, RIVAL.width, Math.max(RIVAL.height, finger / spot.scale), `Участок ${place(seat, g)}, ${chief(seat, g)}: баллы ${count(d.points)}, открытых дел ${d.open.length}${noted(g, seat)}${offered(aims.seats.get(seat))}`, () => does.pick(id, null), samePlace(chosen.place, id) && chosen.case === null),
       ...shown.map((one, i) => piece(g, one, feet(i).x, feet(i).y, 0.66, id, owed ? chosen : { place: null, case: null }, aims, spot, RIVAL, alike[d.open.indexOf(one)]!, taken ? null : stall?.areas[i] ?? null)),

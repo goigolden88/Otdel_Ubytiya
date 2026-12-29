@@ -231,7 +231,7 @@ button.advised, .choice.advised { outline: 3px solid var(--m-advice); outline-of
   bottom: 0;
   left: 0;
   display: grid;
-  grid-template: "hud" auto "map" minmax(0, 1fr) "panel" var(--panel, 10.5rem) "bar" auto "watch" auto / minmax(0, 1fr);
+  grid-template: "hud" auto "map" minmax(0, 1fr) "panel" calc(var(--panel, 10.5rem) - var(--asked, 0rem)) "bar" auto "watch" auto / minmax(0, 1fr);
   padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   background: var(--sheet);
 }
@@ -272,8 +272,10 @@ button.advised, .choice.advised { outline: 3px solid var(--m-advice); outline-of
 .field .turn-line { flex: 1; font-size: 0.9375rem; line-height: 1.1; }
 .field .turn-line.long { font-size: 0.8125rem; }
 .field > .bar .bar-buttons { flex: none; }
-/* Вопрос о долге: цена обмана — целиком, строкой над кнопками. */
-.field .owed-question { height: auto; flex-wrap: wrap; gap: 0.25rem 0.5rem; }
+/* Вопрос о долге: цена обмана — целиком, строкой над кнопками; место под неё — у листа, ровно
+   столько же: сменись рост карты, она нарисуется заново и оборвёт движение — порванный листок. */
+.field.debt-asked { --asked: 2.375rem; }
+.field .owed-question { height: auto; min-height: 5.125rem; flex-wrap: wrap; gap: 0.25rem 0.5rem; }
 .field .owed-question .turn-line, .field .owed-question .bar-buttons { flex: 1 0 100%; }
 .field .owed-question .turn-line.long { font-size: 0.9375rem; }
 /* Наблюдение: полоса — ниже всего и поверх окна; само окно её не накрывает. */
