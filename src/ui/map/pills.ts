@@ -8,7 +8,9 @@ export interface Rect { x: number; y: number; w: number; h: number }
 // Жетон: размер, куда хочется встать и место, у которого он обязан остаться. must — ставится
 // всегда: зверя соседу с карты отдают только им; sign — подпись: свой зверь ей не
 // помеха, а на чужом участке ей делать нечего — второе касание зверя подписывает и так.
-export interface Want { width: number; height: number; anchor: Point; home: Rect; of: string; must?: boolean; sign?: boolean }
+// Подпись по расписке — и то и другое: её зверь стоит на чужом участке. reach — на сколько ей
+// можно выйти за место, если не как всем: участок занят зверями целиком.
+export interface Want { width: number; height: number; anchor: Point; home: Rect; of: string; must?: boolean; sign?: boolean; reach?: number }
 
 // Что лежит на карте: cost — во сколько обойдётся закрыть единицу площади; of — чьё место:
 // своим жетонам оно не помеха.
@@ -30,12 +32,12 @@ export function overlap(a: Rect, b: Rect): number {
 // finger — высота места для пальца: она больше самого жетона. beast — выбранный зверь, beasts —
 // остальные, кого можно выбрать: их не закрывают ни жетон, ни его место для пальца.
 export function arrange(wants: readonly Want[], blocks: readonly Block[], beast: Rect | null, beasts: readonly Rect[], size: { width: number; height: number }, finger: number, k: number): (Seat | null)[] {
-  const step = STEP * k, reach = REACH * k;
+  const step = STEP * k;
   const placed: ({ body: Rect; touch: Rect } | null)[] = [];
   const touchOf = (p: Point, one: Want): Rect => around(p, Math.max(one.width, finger), Math.max(one.height, finger));
 
   const seats = wants.map((one): Point | null => {
-    const edge = { x: one.width / 2 + 3, y: one.height / 2 + 2 };
+    const edge = { x: one.width / 2 + 3, y: one.height / 2 + 2 }, reach = (one.reach ?? REACH) * k;
     let best: Point = one.anchor, least = Infinity;
     const cost = (p: Point): number => {
       const body = around(p, one.width, one.height), touch = touchOf(p, one);

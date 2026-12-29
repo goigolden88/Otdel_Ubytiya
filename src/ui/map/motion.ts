@@ -5,8 +5,8 @@
 import { ME } from '../../party.ts';
 import type { Case } from '../../rules/types.ts';
 import type { Beast } from '../beasts.ts';
-import { chief, signed, type Seating } from '../words.ts';
-import { flying, handcar, hut, luggage, safe, stamp, token } from './pictures.ts';
+import { chief, faceOf, signed, type Seating } from '../words.ts';
+import { flying, handcar, hut, luggage, safe, slip, slipHalf, stamp, token } from './pictures.ts';
 import type { PlaceId, Step } from './story.ts';
 import { at, box, group, n, oval, strokes, svg, text, type Point } from './svg.ts';
 
@@ -44,6 +44,7 @@ const LONGEST_MS = 2400;                    // ход целиком — не д
 const TIMES: Readonly<Record<Step['kind'], readonly [number, number]>> = {
   quarter: [600, 250], arrive: [560, 300], sign: [420, 260], leave: [1300, 420], settle: [1000, 760], send: [1000, 760], refuse: [1200, 900],
   stamp: [700, 480], folder: [600, 380], door: [500, 320], flag: [600, 320], ban: [700, 200], opened: [600, 380], complaint: [800, 560],
+  repay: [560, 380], void: [700, 420], suit: [1000, 760],
 };
 
 interface Item { from: number; to: number; frame(k: number): void; end?(): void; done?: boolean }
@@ -148,6 +149,35 @@ export function play(stage: Stage, done: () => void): Motion {
     items.push({ from, to, frame: (k) => { put(node, p, scale * mix(0.6, 1.9, k)); show(node, 1 - k); } });
   };
 
+  // ── Расписка: на новой карте листка уже нет, поэтому двигается его копия ──
+
+  // Долги соседей между собой на карте не видны — их листок появляется у кредитора только на время показа.
+  const slipKey = (seat: number, to: number): string => `slip-${to}-${seat}`;
+  const slipMark = (seat: number, to: number): Mark => before.get(slipKey(seat, to)) ?? near(`seat-${to}`);
+  const wasSeen = (node: SVGElement, seat: number, to: number): void => { if (!before.has(slipKey(seat, to))) show(node, 0); };
+  function takeOff(seat: number, to: number, from: number, till: number): void {
+    const p = slipMark(seat, to), node = group('', slip(faceOf(stage.table, seat)));
+    put(node, p, p.scale);
+    wasSeen(node, seat, to);
+    over.append(node);
+    items.push({ from, to: till, frame: (k) => { put(node, p, p.scale, ease(k) * 22 * p.scale); show(node, (1 - k) * 2); } });
+  }
+  function tear(seat: number, to: number, from: number, till: number): void {
+    const p = slipMark(seat, to), face = faceOf(stage.table, seat);
+    for (const side of [-1, 1]) {
+      const node = group('', slipHalf(face, side));
+      over.append(node);
+      const frame = (k: number): void => {
+        const e = ease(k);
+        node.setAttribute('transform', `translate(${n(p.x + side * e * 13 * p.scale)} ${n(p.y + e * e * 16 * p.scale)}) rotate(${n(side * e * 34)}) scale(${n(1.25 * p.scale)})`);
+        show(node, (1 - k) * 2.5);
+      };
+      frame(0);
+      wasSeen(node, seat, to);
+      items.push({ from, to: till, frame });
+    }
+  }
+
   // ── Шаги ──
 
   let clock = 60;
@@ -183,9 +213,21 @@ export function play(stage: Stage, done: () => void): Motion {
         g.spot = target;
         break;
       }
+      case 'repay':
       case 'sign': {
         const spot = pieces.get(step.case.id) ?? ghost(step.case, step.at).spot;
         drop(stamp(), { x: spot.x + 11 * spot.scale, y: spot.y }, 1.9 * spot.scale, from, to);
+        if (step.kind === 'repay') takeOff(step.seat, step.to, from + 160, to + 260);
+        break;
+      }
+      case 'void':
+        takeOff(step.seat, step.to, from, to);
+        break;
+      case 'suit': {
+        tear(step.seat, step.to, from, to);
+        const home = near(`seat-${step.seat}`);
+        const node = group('', svg('g', { transform: 'rotate(-10)' }, words('иск', '')));
+        drop(node, { x: Math.max(home.x, 44 * size), y: home.y - 14 * home.scale }, 1.2 * size, mix(from, to, 0.3), to + 350);
         break;
       }
       case 'leave': {

@@ -219,7 +219,7 @@ test('число на жетоне — ровно столько баллов и
       for (const [spot, list] of workplaces(g, ME).entries()) for (const c of list) {
         const now: Party = { game: g, styles, read: g.quarter }, does: AimDoes = {
           sign: (id) => { after = act(g, { kind: 'sign', case: id }); }, deal: (kind, id, offer) => { after = playOn(act(g, { kind, case: id, to: offer.to }), styles); },
-          force() {}, meeting() {}, raid() {}, folder() {}, complaint() {},
+          repay() {}, force() {}, meeting() {}, raid() {}, folder() {}, complaint() {},
         };
         let after = g;
         const found = aims(now, { place: spot ? { zone: spot - 1 } : { seat: ME }, case: c.id }, null, does);
@@ -240,7 +240,7 @@ test('число на жетоне — ровно столько баллов и
 });
 
 test('что светится, то и можно: на каждом ходу партии — ровно ходы правил', () => {
-  const nothing: AimDoes = { sign() {}, deal() {}, force() {}, meeting() {}, raid() {}, folder() {}, complaint() {} };
+  const nothing: AimDoes = { sign() {}, repay() {}, deal() {}, force() {}, meeting() {}, raid() {}, folder() {}, complaint() {} };
   let seen = 0;
   for (let seed = 1; seed <= 40; seed++) {
     const { styles, ...rest } = createParty((2 + seed % 5) as Players, seed);

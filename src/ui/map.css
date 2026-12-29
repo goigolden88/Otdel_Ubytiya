@@ -170,7 +170,10 @@
 .map .lit-place { fill: var(--m-glow); fill-opacity: 0.8; stroke: var(--m-gold); stroke-width: 3.6; pointer-events: none; }
 .wide .lit-place { stroke-width: 5; }
 .map .fit-token .card-edge { stroke: var(--m-gold); stroke-width: 2.6; stroke-dasharray: 4 3; }
-.live, .aims { pointer-events: none; }        /* нажимаются только места, звери и жетоны */
+/* Дела того, кому обещана подпись: ждут её, как «Вокзал» — выезда. */
+.map .owed-token .card-edge { stroke: var(--m-gold); stroke-width: 3; }
+.map .owed-token .card { fill: var(--m-glow); }
+.live, .aims { pointer-events: none; }       /* нажимаются только места, звери и жетоны */
 .live .hit, .aims .hit { pointer-events: all; }
 .pill.pointed .pill-outline { stroke: var(--m-ink); stroke-width: 2.6; }
 .pill-fill { fill: var(--m-gold); }
@@ -256,6 +259,8 @@ button.advised, .choice.advised { outline: 3px solid var(--m-advice); outline-of
 .asked > button { justify-self: start; min-height: 2.75rem; padding: 0.25rem 0.625rem; font-size: 1rem; }
 .pointed-words { padding: 0.25rem 0.5rem; border: 2px solid var(--m-gold); font-weight: 700; }
 .refused { padding: 0.25rem 0.5rem; border: 2px solid var(--stamp); font-weight: 700; }
+.owing { font-weight: 700; }
+.promised { padding: 0.125rem 0.5rem; border-left: 0.25rem solid var(--stamp); font-size: 0.9375rem; font-weight: 700; line-height: 1.2; }
 .journal { display: none; }
 .latest { display: grid; gap: 0.375rem; }
 .field > .bar { position: static; grid-area: bar; gap: 0; padding: 0.375rem 0.625rem; border-top: 1px solid var(--line); }
@@ -267,6 +272,10 @@ button.advised, .choice.advised { outline: 3px solid var(--m-advice); outline-of
 .field .turn-line { flex: 1; font-size: 0.9375rem; line-height: 1.1; }
 .field .turn-line.long { font-size: 0.8125rem; }
 .field > .bar .bar-buttons { flex: none; }
+/* Вопрос о долге: цена обмана — целиком, строкой над кнопками. */
+.field .owed-question { height: auto; flex-wrap: wrap; gap: 0.25rem 0.5rem; }
+.field .owed-question .turn-line, .field .owed-question .bar-buttons { flex: 1 0 100%; }
+.field .owed-question .turn-line.long { font-size: 0.9375rem; }
 /* Наблюдение: полоса — ниже всего и поверх окна; само окно её не накрывает. */
 .watch-bar { grid-area: watch; position: relative; z-index: 3; display: flex; flex-wrap: wrap; gap: 0.375rem; padding: 0.375rem 0.5rem; border-top: 2px solid var(--m-advice); background: var(--sheet); }
 .watch-bar[hidden] { display: none; }
@@ -350,7 +359,7 @@ button.advised, .choice.advised { outline: 3px solid var(--m-advice); outline-of
   .panel-body { padding: 0.25rem 0.5rem; gap: 0.25rem; }
   .act { min-height: 2.75rem; gap: 0; }
   .acts-row { order: -1; } /* лист низкий: сперва — что можно сделать */
-  .refused, .pointed-words { order: -2; }
+  .refused, .pointed-words, .promised, .owing { order: -2; }
   .bargaining .tabs { display: none; }      /* зверь уже выбран и виден на карте, а условиям нужно место */
   .act-picture { height: 1.375rem; }
   .habit-picture { width: 1.375rem; height: 1.375rem; }

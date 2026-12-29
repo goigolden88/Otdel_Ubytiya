@@ -21,6 +21,7 @@ import { aims, STATION, type Aim, type Aims, type Chosen } from './aims.ts';
 import type { Gone } from './case.ts';
 import { checkWindow } from './check.ts';
 import { DEAL_TEXTS, dealMove, dealWindow, type Deal, type Done } from './deal.ts';
+import { debt, debtLine, endQuestion, penaltyOf, promised, suitWords, vetoReason, type Penalty } from './debt.ts';
 import { button, el, fill, within } from './dom.ts';
 import { eventWindow } from './event.ts';
 import { hintGuide } from './hints.ts';
@@ -31,6 +32,7 @@ import { conditions, moveTerms, NOTE_MEANS, planBonus, type Offer } from './offe
 import { toMove, total, type Outcome } from './outcome.ts';
 import { news, panel, type Act, type Asked } from './panel.ts';
 import { papers } from './papers.ts';
+import { penaltyWindow } from './penalty.ts';
 import { protocol } from './protocol.ts';
 import { quarterCard, traces } from './quarter.ts';
 import { riskWindow } from './risk.ts';
@@ -80,8 +82,8 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
   sheetBox.id = 'panel';
   const map = board({ pick: touch, open: (at) => pick(at, null), press, card: reread, top: () => top, laid: () => { top = null; point(); sheet.placed(); } });
   map.node.addEventListener('scroll', () => { view.top = map.node.scrollTop; });
-  const screen = el('section', 'field', hud, map.node, sheetBox, journal,
-    el('div', 'bar', el('div', 'turn-row', line, buttons)));
+  const row = el('div', 'turn-row', line, buttons);
+  const screen = el('section', 'field', hud, map.node, sheetBox, journal, el('div', 'bar', row));
   const watch = watchBar(screen, party, view, advice !== null, { step: takeStep, self: playMyself, changed: () => bar(party.game), look: () => { if (chosen.place) pick(null, null); } });
   screen.append(watch.node);
   view.left = quit;
@@ -112,13 +114,15 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
   let shown = party.game;                   // что карта уже показала
   let skipping = false;                     // «Дальше»: движением — только последний ход
   let mover = '';                           // кто сходил последним и что это ему дало
+  let wronged = '';                         // чем кончился иск, о котором говорит строка, а не окно
+  let penalty: Penalty | null = null;       // слова не сдержал я: «Взыскание» ждёт прочтения, партия — тоже
   let stirred = false;                      // последний ход показали движением
   let still: (() => void)[] = [];           // ждёт конца движения
   let away = false;                         // с поля ушли
   let reading = false;                      // смотрят, что сделал сосед: мой ход или вопрос — следом
   let heard = written();                    // сколько знаков протокола уже показали; поле бывает и посреди партии
   let switchedAt = watch.on() ? Date.now() : -Infinity; // кто ходит, сменилось: второе касание — ещё о прежнем
-  let cameAt = -Infinity, saidAt = -Infinity;
+  let cameAt = -Infinity, saidAt = -Infinity, askedAt = -Infinity;
   let opener = '';                          // кнопка, открывшая окно
   let replied = '';                         // чем кончился ответ соседу
   let rereading = false;                    // карту перечитывают: боты ждут
@@ -183,11 +187,12 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
     render();
   }
 
-  // Обещанная подпись: дело — соседа, мне она ничего не даёт. Пока её ставит только советчик.
+  // Обещанная подпись: дело — соседа, и всё, что она даёт, — тоже ему.
   function repay(id: number): void {
-    const before = party.game;
+    const before = party.game, { to } = district(before, ME).owes!;
     become(act(before, { kind: 'repay', case: id }));
-    result(before, [], 'Подпись по расписке поставлена. ');
+    const gain = district(party.game, to).points - district(before, to).points;
+    result(before, [], `Подпись по расписке поставлена. ${gain ? `Дело закрыто: ${chief(to, before)} ${signed(gain)}. ` : ''}`);
     answered();
     render();
   }
@@ -199,7 +204,7 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
     const sum = (list: typeof mine) => list.reduce((all, e) => all + e.amount, 0);
     const points = sum(mine), plan = sum(mine.filter((e) => e.why === 'plan'));
     last = { cases, points, plan, words: `${words}${planWords(plan)}` };
-    return { points, closed: added.some((e) => e.kind === 'closed') };
+    return { points, closed: added.some((e) => e.kind === 'closed' && e.seat === ME) };
   }
 
   // Был на карте — место и карту дела помнит она.
@@ -273,15 +278,31 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
 
   function endTurn(sure: boolean): void {
     if (Date.now() - cameAt < GUARD_MS) return;
-    if (!sure && canSign(party.game)) return ask({ kind: 'end' });
+    const owed = endQuestion(party.game);
+    if (!sure && (owed || canSign(party.game))) {
+      askedAt = Date.now();
+      return ask({ kind: 'end' });
+    }
+    // Не сдержать слово можно только нарочно: второе быстрое нажатие — ещё не ответ.
+    if (sure && owed && Date.now() - askedAt < GUARD_MS) return;
     finishTurn();
   }
 
   function finishTurn(): void {
+    const before = party.game;
     answered();
     last = null;
-    become(openQuarter(act(party.game, { kind: 'end' }), party.styles));
+    opener = '';
+    become(openQuarter(act(before, { kind: 'end' }), party.styles));
+    penalty = penaltyOf(before, party.game);
     arrive();                               // вдвоём свой ход бывает и два раза подряд
+    wait();
+  }
+
+  function penaltyRead(): void {
+    penalty = null;
+    windowClosed();
+    resume();                               // карта нового квартала ждала за этим окном
     wait();
   }
 
@@ -359,7 +380,7 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
   }
 
   // Боты ждут и моего ответа, и пока я читаю карту квартала. В наблюдении часы одни — его.
-  const paused = (): boolean => watch.on() || rereading || cardWaits(party) || waitsForMe(party.game) || party.game.result !== null;
+  const paused = (): boolean => watch.on() || rereading || penalty !== null || cardWaits(party) || waitsForMe(party.game) || party.game.result !== null;
 
   function wait(): void {
     window.clearTimeout(timer);
@@ -394,6 +415,7 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
 
   // Партия остановилась на вопросе к человеку или на новой карте — окно открывается само.
   function resume(): void {
+    if (penalty) return penaltyWindow(sheet, penalty, penaltyRead);
     risk.resume();
     deal.resume();
     check.resume();
@@ -427,7 +449,7 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
       return special(`${kind}-${c.id}`, kind, DEAL_TEXTS[kind].button, no, () => openDeal(kind, c.id), no === VETOED);
     };
     return [{ id: `sign-${c.id}`, icon: 'sign', label: 'Подписать', main: true, why, run: () => sign(c.id) },
-      special(`force-${c.id}`, 'force', RISK_TEXTS.force.button, whyNot(g, { kind: 'force', case: c.id }), () => openBet({ for: 'force', case: c.id })),
+      special(`force-${c.id}`, 'force', RISK_TEXTS.force.button, vetoReason(g, whyNot(g, { kind: 'force', case: c.id })), () => openBet({ for: 'force', case: c.id })),
       dealt('move'), ...('zone' in at ? [dealt('send')] : [])];
   }
 
@@ -439,9 +461,9 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
     const fit = all.filter((c) => c.thickness <= meetingMaxThickness), ids = fit.map((c) => c.id);
     // Выбирать не из чего — дела уже отмечены.
     const bet: Bet = { for: 'meeting', cases: ids.length > meetingCases ? [] : ids };
-    const why = fit.length ? whyNot(g, toMove({ for: 'meeting', cases: [ids[0]!] })) : all.length ? 'толстое дело собранию не по силам' : 'дел здесь нет';
+    const why = fit.length ? vetoReason(g, whyNot(g, toMove({ for: 'meeting', cases: [ids[0]!] }))) : all.length ? 'толстое дело собранию не по силам' : 'дел здесь нет';
     return [special(`meeting-${spot}`, 'meeting', 'Собрание', why, () => openBet(bet, fit)),
-      ...('zone' in at ? [special(`raid-${at.zone}`, 'raid', 'Самовывоз', whyNot(g, { kind: 'raid', zone: at.zone }), () => openBet({ for: 'raid', zone: at.zone }))]
+      ...('zone' in at ? [special(`raid-${at.zone}`, 'raid', 'Самовывоз', vetoReason(g, whyNot(g, { kind: 'raid', zone: at.zone })), () => openBet({ for: 'raid', zone: at.zone }))]
         : [paper('folder', 'Приписать'), paper('complaint', 'Кляуза')])];
   }
 
@@ -449,8 +471,14 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
     const { place: at, case: id } = chosen;
     if (!at || !isMyTurn(g) || watch.on()) return [];
     const c = casesAt(g, at).find((one) => one.id === id);
-    if (c) return 'seat' in at && at.seat !== ME ? [] : caseActs(g, at, c);
+    if (c) return 'seat' in at && at.seat !== ME ? repayActs(g, at.seat, c) : caseActs(g, at, c);
     return id === null ? placeActs(g, at) : [];
+  }
+
+  // Чужое дело трогают только по расписке — и только у того, кому она дана.
+  function repayActs(g: Game, seat: number, { id }: Case): Act[] {
+    return debt(g)?.to !== seat ? []
+      : [{ id: `repay-${id}`, icon: 'sign', label: 'Подпись по расписке', main: true, why: whyNot(g, { kind: 'repay', case: id }), run: go(() => repay(id)) }];
   }
 
   function pick(at: PlaceId | null, id: number | null): void {
@@ -466,7 +494,8 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
 
   // Касание карты: зверь второй раз — подпись, «Вокзал» — выезд, нельзя — причина на листе,
   // остальное — выбор. Участок соседа ход не делает: зверя обратно не вернёшь, поэтому
-  // первое касание только показывает, что там предложат, а отдаёт зверя жетон.
+  // первое касание только показывает, что там предложат, а отдаёт зверя жетон. Одно
+  // исключение — подпись по расписке: дело кредитора подписывают касанием, как своё.
   function touch(at: PlaceId | null, id: number | null): void {
     if (watch.on()) return pick(at, id);
     const now = targets!;
@@ -476,7 +505,7 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
     const aim = !at || question ? null : id !== null ? (id === chosen.case ? now.sign : null)
       : 'seat' in at ? now.seats.get(at.seat) ?? null : at.zone === STATION ? now.station : null;
     if (!aim) return pick(at, id);
-    if (!aim.why && !('seat' in at! && at.seat !== ME)) return aim.run();
+    if (!aim.why && (aim === now.sign || !('seat' in at! && at.seat !== ME))) return aim.run();
     // Второе касание того же места — просто открыть его.
     const seen = refused?.place ?? (pointed === null ? null : { seat: pointed });
     if (samePlace(seen, at)) return Date.now() - saidAt < TWICE_MS ? undefined : pick(at, id);
@@ -540,6 +569,7 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
 
   const mapDoes = {
     sign: (id: number) => go(() => sign(id))(),
+    repay: (id: number) => go(() => repay(id))(),
     deal: agree,
     force: (id: number) => go(() => openBet({ for: 'force', case: id }))(),
     meeting(at: PlaceId, fit: readonly Case[]) {
@@ -623,6 +653,8 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
     line.setAttribute('aria-live', watch.on() && isMyTurn(g) && !showing ? 'off' : 'polite');
     write(g);
     line.className = question?.kind === 'end' || line.textContent!.length > 34 ? 'turn-line long' : 'turn-line';
+    // Вопрос о долге длинный, и цена в нём главное: слова — строкой над кнопками.
+    row.className = question?.kind === 'end' && endQuestion(g) ? 'turn-row owed-question' : 'turn-row';
     if (held && !buttons.contains(document.activeElement)) (buttons.querySelector('.main') as HTMLElement | null)?.focus({ preventScroll: true });
   }
 
@@ -642,6 +674,13 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
   function write(g: Game): void {
     fill(buttons);
     const rest = watch.on() && view.paused ? 'Пауза. ' : '', offer = (node: () => HTMLElement): void => { if (!watch.on()) buttons.append(node()); };
+    const owed = question?.kind === 'end' ? endQuestion(g) : null;
+    if (owed) {                             // один вопрос, а не два: о долге — вместо оставшихся действий
+      const done = (label: string, look: string) => button('endAnyway', label, look, () => endTurn(true));
+      tell(owed.words);
+      buttons.append(...(owed.choice ? [done('Не поставлю', 'plain'), button('keepWorking', 'Поставлю', 'main', () => pick({ seat: owed.to }, null))] : [done('Закончить', 'main')]));
+      return;
+    }
     if (question?.kind === 'end') {
       tell(`Ещё действий: ${g.turn!.actions}. Закончить?`);
       buttons.append(button('endAnyway', 'Закончить', 'plain', () => endTurn(true)),
@@ -654,7 +693,7 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
       return;
     }
     if (reading) {
-      tell(`${rest}${replied || mover}Дальше — ${cardWaits(party) ? 'карта квартала' : isMyTurn(g) ? 'ваш ход' : 'вопрос вашему участку'}`);
+      tell(`${rest}${wronged || replied || mover}Дальше —${cardWaits(party) ? 'карта квартала' : isMyTurn(g) ? 'ваш ход' : 'вопрос вашему участку'}`);
       return;
     }
     if (waitsForMe(g) && !isMyTurn(g)) {    // ответ — в окне поверх поля
@@ -664,17 +703,21 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
       return;
     }
     if (g.result) {
-      tell('Год закончен, отчёты сданы');
+      tell(`${wronged}Год закончен, отчёты сданы`);
       buttons.append(button('report', 'Годовой отчёт', 'main', does.report));
     } else if (isMyTurn(g) && watch.on()) {
-      tell(`${rest}${last?.words ?? ''}За вас ходит советчик. Действий: ${g.turn!.actions}`);
+      const due = debt(g);
+      tell(`${rest}${last?.words || wronged}За вас ходит советчик. ${due ? debtLine(g, due.to) : `Действий: ${g.turn!.actions}`}`);
     } else if (isMyTurn(g)) {
-      // О плане или папке уже сказано — полоса низкая, «Ваш ход» не повторяем.
-      tell(`${last?.words ?? ''}${canSign(g) ? `${last?.words ? '' : 'Ваш ход. '}Действий: ${g.turn!.actions}`
+      // О плане или папке уже сказано — полоса низкая, «Ваш ход» не повторяем. С долгом первым — он:
+      // сколько осталось действий, видно по чернильницам.
+      const words = last?.words || wronged, due = debt(g);
+      if (due) tell(`${words}${debtLine(g, due.to)}${words ? '' : g.turn!.actions ? `. Действий: ${g.turn!.actions}` : '. Действия кончились'}`);
+      else tell(`${words}${canSign(g) ? `${words ? '' : 'Ваш ход. '}Действий: ${g.turn!.actions}`
         : g.turn!.actions ? `Ваш ход: ${noSign(g)}` : 'Действия кончились'}`);
       buttons.append(button('endTurn', 'Закончить ход', 'main', () => endTurn(false)));
     } else {
-      tell(`${rest}${replied || mover}${g.turn ? `Ходит ${chief(g.turn.seat, g)}` : 'Канцелярия совещается'}`);
+      tell(`${rest}${wronged || replied || mover}${g.turn ? `Ходит ${chief(g.turn.seat, g)}` : 'Канцелярия совещается'}`);
       offer(nextButton);
     }
   }
@@ -686,6 +729,7 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
     if (steps.length) refused = pointed = null;
     if (g !== shown) {
       mover = moverWords(shown, g);
+      wronged = suitWords(g, g.log.slice(shown.log.length));
       // Ход сделан, а следующий совет — о другом: его надо видеть целиком, с «почему».
       if (helper.on() && isMyTurn(g) && !helper.about(g, chosen)) chosen = { place: null, case: null };
     }
@@ -693,13 +737,14 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
     guide.frame(!watch.on() && !question && isMyTurn(g) && !cardWaits(party) ? g : null, chosen.case !== null);
     head(g);
     const watching = watch.on();
-    targets = { ...aims(party, watching || cardWaits(party) ? { place: null, case: null } : chosen, question?.kind === 'gather' ? question.picked : null, mapDoes), pointed, ...(watching ? { ready: false } : {}) };
+    targets = { ...aims(party, watching || cardWaits(party) ? { place: null, case: null } : chosen, question?.kind === 'gather' ? question.picked : null, mapDoes), pointed, ...(watching ? { ready: false } : {}), ...(watching || cardWaits(party) ? { owes: null } : {}) };
     const hint = pointed === null ? undefined : targets.seats.get(pointed);
     map.draw(g, chosen, targets);
     helper.frame(g, chosen, question && (question.kind === 'deal' ? { kind: 'deal', move: { kind: question.deal, case: question.id, to: question.offer.to } } : question));
     screen.className = `field${helper.on() ? ' advised-field' : ''}${watching ? ' watching' : ''}`;
+    const mine = chosen.place !== null && !('seat' in chosen.place && chosen.place.seat !== ME);
     sheetBox.className = question?.kind === 'deal' && question.offer.note ? 'panel bargaining' : 'panel';
-    fill(sheetBox, ...panel(g, { chosen, advice: { card: cardWaits(party) || reading ? [] : helper.card(), line: reading ? [] : helper.line() }, reading, acts: actsNow(g), trace: traces(g), trail: papers(g), gone, asked: asked(g), planned: last?.plan ?? 0, refused: refused?.why ?? null, pick: question?.kind === 'gather' ? touch : pick,
+    fill(sheetBox, ...panel(g, { chosen, advice: { card: cardWaits(party) || reading ? [] : helper.card(), line: reading ? [] : helper.line() }, reading, acts: actsNow(g), trace: traces(g), trail: papers(g), gone, asked: asked(g), planned: last?.plan ?? 0, refused: refused?.why ?? null, promised: mine && !watching ? promised(g) : null, pick: question?.kind === 'gather' ? touch : pick,
       gather: targets.gather, pointed: hint ? `Ход — жетоном на карте. ${chief(pointed!, g)}: ${hint.words}${hint.note ? `. ${hint.note}` : ''}.` : null }));
     fill(journal, ...news(g));
     bar(g);

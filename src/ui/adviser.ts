@@ -91,6 +91,9 @@ export function targets(g: Game, move: Move, chosen: Chosen, asking: Asking | nu
     const { kind, to } = move;
     if (asking?.move && asking.move.kind === kind && asking.move.case === move.case && asking.move.to === to) return [move.kind === 'move' && move.note ? 'noteGo' : 'dealGo'];
     return [`go-${kind}-${to}`, `${kind}-${move.case}`];
+  } else if (move.kind === 'repay' && here) {
+    // Сперва участок того, кому обещано, — потом его зверь.
+    return chosen.case === move.case ? [`go-repay-${move.case}`, `piece-${move.case}`, `repay-${move.case}`] : beast(move.case);
   }
   // Зверь выбран: касание места — уже ход им, а не выбор места.
   return chosen.case === null ? [placeKey(at)] : here ? ['tabPlace'] : ['adviceLine'];
@@ -110,6 +113,7 @@ function stepWords(g: Game, move: Move, chosen: Chosen, at: string | null): stri
   if (move.kind === 'end') return 'Закончите ход — кнопка внизу. Почему?';
   const to = 'to' in move ? chief(move.to, g) : '';
   const rows: readonly [RegExp, string][] = [
+    [/^go-repay-/, 'Коснитесь надписи «подпись по расписке» в синей рамке.'], [/^repay-/, 'Осталась кнопка «Подпись по расписке» ниже.'],
     [/^go-sign-/, 'Коснитесь надписи «подпись» в синей рамке.'], [/^sign-/, 'Осталась кнопка «Подписать» ниже.'],
     [/^piece-|^tab-\d/, 'case' in move && move.case === chosen.case ? SIGN_AGAIN : `Коснитесь зверя в синей рамке${'case' in move ? `: ${nameOf(g, move.case)}` : ''}.`],
     [/^place-|^tabPlace/, 'Коснитесь места в синей рамке.'],
@@ -125,6 +129,7 @@ const HOW: Partial<Record<Move['kind'], string>> = {
   meeting: 'Как: коснитесь места, где они ждут, потом надписи «собрание».', raid: 'Как: коснитесь этой зоны, потом надписи «самовывоз».',
   move: 'Как: коснитесь зверя, потом надписи у этого соседа.', send: 'Как: коснитесь зверя, потом надписи у этого соседа.',
   folder: 'Как: коснитесь своей земли, потом надписи «приписать».', door: 'Как: коснитесь своей земли, потом надписи «приписать».',
+  repay: 'Как: коснитесь участка соседа, его зверя, потом надписи «подпись по расписке».',
   complaint: 'Как: коснитесь участка соседа, потом надписи «кляуза».', end: 'Как: кнопка внизу.',
 };
 

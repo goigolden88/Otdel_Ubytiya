@@ -7,6 +7,7 @@ import { caseValue, isLawful, district, findCase, jubileeValue, neighbours, work
 import type { Case, Game } from '../rules/types.ts';
 import type { ActIcon } from './map/pictures.ts';
 import type { PlaceId } from './map/story.ts';
+import { FROZEN, payable, vetoReason } from './debt.ts';
 import { ALREADY_HOSTED, moveOffers, NO_SEAL, planBonus, sendOffers, UNLAWFUL_THERE, type Offer } from './offers.ts';
 import { stakes, toMove } from './outcome.ts';
 import { isAutomat, percent, signed } from './words.ts';
@@ -19,6 +20,7 @@ export interface Aim { id: string; at: PlaceId; icon: ActIcon; words: string; wh
 
 export interface Aims {
   ready: boolean;                           // мой ход, и дела можно подписывать
+  owes: number | null;                      // кредитор: его дела ждут моей подписи по расписке
   sign: Aim | null;                         // второе касание выбранного зверя
   seats: ReadonlyMap<number, Aim>;          // соседи: поселить или переслать — жетоном, не участком
   pointed: number | null;                   // на чей участок навели: его жетон крупнее
@@ -29,6 +31,7 @@ export interface Aims {
 
 export interface AimDoes {
   sign(id: number): void;
+  repay(id: number): void;
   deal(kind: 'move' | 'send', id: number, offer: Offer): void;
   force(id: number): void;
   meeting(place: PlaceId, fit: readonly Case[]): void;
@@ -40,7 +43,7 @@ export interface AimDoes {
 export const STATION = 0;                   // рельсы на карте — от неё
 
 const SHORT: Readonly<Record<string, string>> = {
-  [VETOED]: 'вето', [NO_SEAL]: 'нет печати', [UNLAWFUL_THERE]: '«лишний»', [ALREADY_HOSTED]: 'уже принял',
+  [VETOED]: 'вето', [FROZEN]: 'вето', [NO_SEAL]: 'нет печати', [UNLAWFUL_THERE]: '«лишний»', [ALREADY_HOSTED]: 'уже принял',
   'в этом квартале ни выездов, ни сборов': 'тихий час', 'сосед уже отказал в этом ходу': 'отказал',
   '«Смежник» принимает только за печать': 'нет печати', '«Смежник» принимает только законных': '«лишний»',
 };
@@ -57,9 +60,13 @@ const fitForMeeting = (g: Game, place: PlaceId): Case[] =>
 
 export function aims(party: Party, { place, case: id }: Chosen, picked: readonly number[] | null, does: AimDoes): Aims {
   const g = party.game, mine = isMyTurn(g);
-  const none: Aims = { ready: mine && legalMoves(g).some((m) => m.kind === 'sign'), sign: null, seats: new Map(), pointed: null, station: null, chips: [], gather: null };
+  const none: Aims = { ready: mine && legalMoves(g).some((m) => m.kind === 'sign'), owes: payable(g), sign: null, seats: new Map(), pointed: null, station: null, chips: [], gather: null };
   if (!mine || !place) return none;
-  if (picked) return { ...none, gather: { fit: fitForMeeting(g, place).map((c) => c.id), picked } };
+  if (picked) return { ...none, owes: null, gather: { fit: fitForMeeting(g, place).map((c) => c.id), picked } };
+  // Дело кредитора: с ним можно только одно.
+  if (id !== null && 'seat' in place && place.seat === none.owes && district(g, place.seat).open.some((c) => c.id === id)) {
+    return { ...none, sign: { id: `go-repay-${id}`, at: place, icon: 'sign', words: 'подпись по расписке', why: whyNot(g, { kind: 'repay', case: id }), run: () => does.repay(id) } };
+  }
   const spot = id === null ? null : findCase(g, ME, id);
   if (spot) return { ...none, ...forCase(party, spot.case, place, spot.zone !== null, does) };
   return id === null ? { ...none, chips: forPlace(g, place, does) } : none;
@@ -84,7 +91,7 @@ function forCase(party: Party, c: Case, here: PlaceId, inZone: boolean, does: Ai
       words: offer.why ? short(offer.why) : kind === 'send' ? 'переслать' : only ? only : offer.fee ? `за печать ${gain}` : `поселить ${gain}`,
     });
   }
-  const noForce = whyNot(g, { kind: 'force', case: c.id });
+  const noForce = vetoReason(g, whyNot(g, { kind: 'force', case: c.id }));
   return {
     sign: { id: `go-sign-${c.id}`, at: here, icon: 'sign', words: last ? `подпись ${signed(worth)}` : 'подпись', why: whyNot(g, { kind: 'sign', case: c.id }), run: () => does.sign(c.id) },
     seats,

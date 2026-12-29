@@ -1,7 +1,7 @@
 // Лист под картой: что выбрано на ней — место, зверь или ничего — и что с этим можно
 // сделать. Сам ничего не решает: действия и причины отказа приносит поле (game.ts).
 
-import { COURT } from '../data/court.ts';
+import { COURT, type VetoKind } from '../data/court.ts';
 import { HABITS } from '../data/habits.ts';
 import { CHIEFS, TABLES } from '../data/tables.ts';
 import { ME } from '../party.ts';
@@ -12,6 +12,7 @@ import { safeView } from '../rules/view.ts';
 import { bargain, type Choice } from './bargain.ts';
 import { beastPicture, chiefPicture } from './beasts.ts';
 import { goneCard, THICKNESS, type Gone } from './case.ts';
+import { BRANDED, debtWords, frozenTill, payable } from './debt.ts';
 import { button, el } from './dom.ts';
 import type { Chosen } from './aims.ts';
 import { casesAt, placeName, samePlace } from './map/board.ts';
@@ -45,6 +46,7 @@ export interface Look {
   gather: { fit: readonly number[]; picked: readonly number[] } | null; // собрание: вкладки выбирают, кого звать
   pointed: string | null;                   // что предложит сосед, на которого навели
   refused: string | null;                   // почему туда нельзя: места только что коснулись
+  promised: string | null;                  // последнее действие обещано соседу
   advice: { card: readonly HTMLElement[]; line: readonly HTMLElement[] }; // советчик: целиком и одной строкой
   reading: boolean;                         // сперва — что сделал сосед
   pick(place: PlaceId | null, caseId: number | null): void;
@@ -56,7 +58,8 @@ export function panel(g: Game, look: Look): HTMLElement[] {
   if (look.asked) return [tabs(g, at, look), ...look.advice.line, el('div', 'panel-body', ...question(look.asked))];
   const note = el('p', 'refused', look.refused ?? '');
   note.setAttribute('role', 'alert');
-  return [tabs(g, at, look), ...look.advice.line, el('div', 'panel-body', ...(look.refused ? [note] : []), ...(look.pointed ? [pointing(look.pointed)] : []), ...body(g, at, look))];
+  return [tabs(g, at, look), ...look.advice.line, el('div', 'panel-body', ...(look.refused ? [note] : []), ...(look.pointed ? [pointing(look.pointed)] : []),
+    ...(look.promised ? [el('p', 'promised', look.promised)] : []), ...body(g, at, look))];
 }
 
 function pointing(words: string): HTMLElement {
@@ -163,8 +166,17 @@ const bansRow = (g: Game, seat: number, added: string | null): HTMLElement => el
   ...district(g, seat).bans.flatMap((h) => [chip(h, true), ...(h === added ? [el('span', 'chip mark', 'новый')] : [])]));
 
 function vetoes(g: Game, seat: number): HTMLElement[] {
-  const { veto } = district(g, seat), active = COURT.filter((card) => isVetoed(g, seat, card.veto));
-  return active.length ? [el('ul', 'vetoes', ...active.map((card) => el('li', '', el('b', '', card.title), ` — ${until(veto[card.veto]!, g.rules.quarters)}`)))] : [];
+  const { veto } = district(g, seat), active = COURT.filter((card) => isVetoed(g, seat, card.veto)), frozen = frozenTill(g, seat);
+  // Вето наложил не суд, а «Взыскание» — его карта и названа.
+  const cause = (kind: VetoKind) => ((kind === 'force' || kind === 'meeting') && veto[kind] === frozen ? '. Взыскание «Выездные заморожены»' : '');
+  return active.length ? [el('ul', 'vetoes', ...active.map((card) => el('li', '', el('b', '', card.title), ` — ${until(veto[card.veto]!, g.rules.quarters)}${cause(card.veto)}`)))] : [];
+}
+
+const branded = (): HTMLElement => el('p', 'owing', BRANDED);
+// Обещанная подпись — на листе того, кому обещана; можно поставить сейчас — сказано как.
+function owing(g: Game, seat: number): HTMLElement[] {
+  const words = debtWords(g, seat);
+  return words ? [el('p', 'owing', words), ...(payable(g) === seat ? [el('p', 'small', 'Коснитесь его дела — на карте или на вкладке')] : [])] : [];
 }
 
 const forContracts = (g: Game, seat: number): number => ladderTotal(g.rules.ladders.contracts, district(g, seat).contracts);
@@ -213,8 +225,8 @@ function ownBody(g: Game, look: Look): HTMLElement[] {
   return [
     // Чей участок достался — видно по лицу: начальник здесь — сам игрок.
     el('div', 'chief', chiefPicture(CHIEFS[faceOf(g, ME)]!)!, bansRow(g, ME, trace.district(ME).added)),
-    ...acts(look.acts),
-    ...(me.plan ? [el('p', '', look.planned ? `План ${signed(look.planned)}. Новый: ` : 'План: ', el('b', '', `«${HABITS[me.plan].short}»`),
+    ...acts(look.acts), ...(me.branded ? [branded()] : []),
+    ...(me.plan ?[el('p', '', look.planned ? `План ${signed(look.planned)}. Новый: ` : 'План: ', el('b', '', `«${HABITS[me.plan].short}»`),
       ` — убыли ${me.planDone} из ${planCases}, даст ${signed(planGain)}`)] : []),
     ...changed(trace, ME), ...vetoes(g, ME),
     facts([['Договоры', me.contracts], ['За них в отчёт', forContracts(g, ME)], ['Вымпелы подряд', me.streak]]),
@@ -231,8 +243,8 @@ function rivalBody(g: Game, seat: number, look: Look): HTMLElement[] {
     el('div', 'chief', ...(face ? [face] : []), el('div', 'chief-words',
       el('p', '', el('b', '', name), automat ? ' — автомат: принимает за печать, сам не ходит' : '', ...(at ? [' ', el('span', 'side', at)] : [])),
       bansRow(g, seat, look.trace.district(seat).added))),
-    ...acts(look.acts),
-    ...(automat || !g.rules.options.notes ? [] : [el('p', 'word', neighbourWord(g, seat))]),
+    ...owing(g, seat), ...acts(look.acts),
+    ...(automat || !g.rules.options.notes ? [] : d.branded ? [branded()] : [el('p', 'word', neighbourWord(g, seat))]),
     ...changed(look.trace, seat), ...vetoes(g, seat),
     ...(automat ? [] : [facts([['Баллы', d.points], ['Печати', d.seals], ['Открытые дела', d.open.length], ['Вымпелы подряд', d.streak], ['Договоры', d.contracts],
       ['Папки в отчёте', d.folders], ['Дверь закрывали', doors], ...(folders === null ? [] : [['В сейфе', folders] as const])])]),
