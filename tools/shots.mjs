@@ -7,7 +7,7 @@ import { createParty, isMyTurn, ME } from '../src/party.ts';
 import { BEASTS, beastOf } from '../src/ui/beasts.ts';
 import { launch, sleep } from './browser.mjs';
 import {
-  BARGAINS, askToEnd, choiceFaults, creditorHas, giveNote, largeType, toMyTurn, withNotes,
+  BARGAINS, askToEnd, choiceFaults, creditorHas, giveNote, largeType, toMyTurn,
   DEALS, PAPERS, QUARTERS, RISKS, ROOT, choose, endTurn, hurryOn, litPlaces, look, measure, motionOver, nowOn, openComplaint, openDeal,
   openFolder, openGame as open, openRisk, passTurns, pieceId, playByAdvice, playToReport, readCard, resizeTo, seeStep, serve, sign, startParty, toFinalAudit, watchSteps,
   withSeed, writeFolders,
@@ -15,6 +15,7 @@ import {
 
 const DIR    = path.join(ROOT, 'shots');
 const SHOTS  = [[360, 740, true], [390, 844, true], [844, 390, true], [1280, 800, false]];
+const NARROW = [[320, 640, true], ...SHOTS];  // расписки: слов много, самый узкий телефон — тоже снимком
 const WIDTHS = [[320, 640, true], [360, 640, true], [740, 360, true], [800, 600, false], [768, 1024, true], [1920, 1080, false]];   // только замер
 const SEED   = 7;                           // партии на снимках всегда одни и те же
 
@@ -27,13 +28,13 @@ async function fits(game, name, width) {
   for (const what of await game.page.evaluate(measure)) problems.push(`${name}, ширина ${width}: ${what}`);
 }
 
-async function shoot(game, name) {
+async function shoot(game, name, sizes = SHOTS) {
   await game.page.evaluate(() => document.fonts.ready.then(() => null));
   for (const [width, height, mobile] of WIDTHS) {
     await resizeTo(game, width, height, mobile);
     await fits(game, name, width);
   }
-  for (const [width, height, mobile] of SHOTS) {
+  for (const [width, height, mobile] of sizes) {
     await resizeTo(game, width, height, mobile);
     await game.page.evaluate(() => window.scrollTo(0, 0));
     await fits(game, name, width);
@@ -58,12 +59,15 @@ async function shootHint(game, name) {
   console.log(`✓ ${name}`);
 }
 
-// Первая партия: подсказки по очереди. И «Правила» — свёрнутые и раскрытые.
+// Первая партия: подсказки по очереди. И «Что нового», и «Правила» — свёрнутые и раскрытые.
 async function firstParty(context, url) {
   const game = await open(context, withSeed(url, SEED));
+  await game.click('#news');
+  await shoot(game, 'news');
+  await game.click('#back');
   await game.click('#rules');
   await shoot(game, 'rules');
-  for (const id of ['map', 'actions', 'die', 'paths', 'end']) await game.click(`#rules-${id} summary`);
+  for (const id of ['map', 'actions', 'notes', 'die', 'paths', 'end']) await game.click(`#rules-${id} summary`);
   await shoot(game, 'rules-open');
   await game.click('#back');
   await startParty(game, 3);
@@ -95,14 +99,14 @@ async function field(game, bots) {
 }
 
 // Окно поверх поля: на снимке — целиком, даже если на телефоне оно прокручивается.
-async function shootWindow(game, name) {
+async function shootWindow(game, name, sizes = SHOTS) {
   await game.page.evaluate(() => document.fonts.ready.then(() => null));
   await sleep(600);                         // чемоданы доехали, кнопки ожили
   for (const [width, height, mobile] of [...WIDTHS, ...SHOTS]) {
     await resizeTo(game, width, height, mobile);
     await fits(game, name, width);
   }
-  for (const [width, height, mobile] of SHOTS) {
+  for (const [width, height, mobile] of sizes) {
     await resizeTo(game, width, height, mobile);
     const all = await game.page.evaluate(() => document.getElementById('window').scrollHeight + 40);
     await resizeTo(game, width, Math.max(height, all), mobile);
@@ -367,8 +371,8 @@ async function gallery(context, url) {
   await closePapers(game);
 }
 
-// Договор под расписку (?dogovor=1): условия на листе и в окне, без печати, просьба соседа и его
-// слово. Низкие телефоны, обычный и крупный шрифт — отдельными снимками.
+// Договор под расписку: условия на листе и в окне, без печати, просьба соседа и его слово.
+// Низкие телефоны, обычный и крупный шрифт — отдельными снимками.
 async function bargain(url) {
   const low = async (game, name, ids) => {
     for (const [width, height] of [[320, 568], [360, 640]]) {
@@ -388,7 +392,7 @@ async function bargain(url) {
     await resizeTo(game, 390, 844, true);
   };
   const start = async (what, options) => {
-    const { seed, bots, ...found } = BARGAINS[what](), game = await openGame(await browser.newContext(), withNotes(url, seed));
+    const { seed, bots, ...found } = BARGAINS[what](), game = await openGame(await browser.newContext(), withSeed(url, seed));
     await startParty(game, bots, options);
     return { game, ...found };
   };
@@ -401,7 +405,7 @@ async function bargain(url) {
   };
   await ask();
   await low(game, 'note-question', ['dealGo', 'noteGo']);
-  await shoot(game, 'note-question');
+  await shoot(game, 'note-question', NARROW);
   await game.click('#mapNo');
   await openDeal(game, move);
   await shootWindow(game, 'note-window');
@@ -438,13 +442,23 @@ async function bargain(url) {
   await look(asked.game, `place-d${asked.from}`);
   await shoot(asked.game, 'note-word');
   await closePapers(asked.game);
+
+  // Первая партия, первая просьба под расписку: подсказка — в окне, над ответами.
+  const { seed, bots } = BARGAINS.asked(), fresh = await open(await browser.newContext(), withSeed(url, seed));
+  await startParty(fresh, bots);
+  await endTurn(fresh);
+  while (!(await nowOn(fresh)).window) await hurryOn(fresh);
+  await fresh.see('#window [data-hint="note"]');
+  await low(fresh, 'hint-note', ['refuseIt', 'feeIt', 'acceptIt']);
+  await shootWindow(fresh, 'hint-note', NARROW);
+  await closePapers(fresh);
 }
 
 // Долг по расписке: листок и строка, участок кредитора, жетон подписи, вопрос конца хода,
 // «Взыскание», клеймо — и обманутый игрок. Кадры движения — подпись и порванный листок.
 async function owed(url) {
   const start = async (what, ...args) => {
-    const { seed, bots, ...found } = BARGAINS[what](...args), game = await openGame(await browser.newContext(), withNotes(url, seed));
+    const { seed, bots, ...found } = BARGAINS[what](...args), game = await openGame(await browser.newContext(), withSeed(url, seed));
     await startParty(game, bots);
     return { game, ...found };
   };
@@ -470,11 +484,11 @@ async function owed(url) {
     await resizeTo(game, 390, 844, true);
   };
 
-  // «Что на карте» с расписками: листок и клеймо.
-  const rules = await openGame(await browser.newContext(), withNotes(url, SEED));
+  // «Правила»: переселение под расписку и раздел о ней; листок и клеймо — на снимке rules-open.
+  const rules = await openGame(await browser.newContext(), withSeed(url, SEED));
   await rules.click('#rules');
-  await rules.click('#rules-map summary');
-  await shoot(rules, 'rules-notes');
+  for (const id of ['actions', 'notes']) await rules.click(`#rules-${id} summary`);
+  await shoot(rules, 'rules-notes', NARROW);
   await closePapers(rules);
 
   const window = await start('both');
@@ -484,7 +498,7 @@ async function owed(url) {
 
   const paid = await start('pay');
   await giveNote(paid.game, paid);
-  await shoot(paid.game, 'debt-field');
+  await shoot(paid.game, 'debt-field', NARROW);
   await low(paid.game, 'debt-field');
   await look(paid.game, `place-d${paid.move.to}`);
   await shoot(paid.game, 'debt-sheet');
@@ -515,7 +529,7 @@ async function owed(url) {
   await cheat.game.click('#endAnyway');
   await frames(cheat.game, 'debt-suit');
   await seeStep(cheat.game, 'penalty');
-  await shootWindow(cheat.game, 'penalty');
+  await shootWindow(cheat.game, 'penalty', NARROW);
   await cheat.game.click('#closeWindow');
   await toMyTurn(cheat.game);
   await look(cheat.game, 'place-d0');
@@ -534,8 +548,22 @@ async function owed(url) {
   while (!(await nowOn(wronged.game)).window) await hurryOn(wronged.game);
   await wronged.game.click('#acceptIt');
   await toMyTurn(wronged.game);
-  await shoot(wronged.game, 'debt-wronged');
+  await shoot(wronged.game, 'debt-wronged', NARROW);
   await closePapers(wronged.game);
+
+  // Обманул сам и был обманут: иски — в «Провалах» годового отчёта.
+  const mutual = await start('mutual');
+  await giveNote(mutual.game, mutual);
+  await askToEnd(mutual.game);
+  await sleep(520);
+  await mutual.game.click('#endAnyway');
+  await seeStep(mutual.game, 'penalty');
+  await mutual.game.click('#closeWindow');
+  await toMyTurn(mutual.game);
+  await passTurns(mutual.game, mutual.turns);
+  await playToReport(mutual.game);
+  await shoot(mutual.game, 'report-suits', NARROW);
+  await closePapers(mutual.game);
 }
 
 const part = process.argv[2];               // npm run shots -- dogovor: только договор под расписку
