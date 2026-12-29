@@ -30,10 +30,10 @@ function adviserSwitch(advice: AdviceMemory): HTMLElement {
   return node;
 }
 
-// open — раздел, ради которого открыли: он развёрнут. options — ответы развилок, с которыми
-// начинают партии здесь: их может менять адрес (main.ts).
-export function rulesScreen(hints: Hints, onBack: () => void, advice: AdviceMemory | null = null, open: string | null = null, options: Partial<Options> = {}): HTMLElement {
-  const sections = rulesText(NUMBERS, LADDERS, TABLES, { ...OPTIONS, ...options }).map((section) => {
+// open — раздел, ради которого открыли: он развёрнут. options — ответы развилок начатой партии;
+// её нет — с какими начнут новую.
+export function rulesScreen(hints: Hints, onBack: () => void, advice: AdviceMemory | null = null, open: string | null = null, options: Options = OPTIONS): HTMLElement {
+  const sections = rulesText(NUMBERS, LADDERS, TABLES, options).map((section) => {
     const node = section.folded
       ? el('details', 'rules-part', el('summary', '', section.title), ...body(section))
       : el('section', 'rules-part', el('h2', '', section.title), ...body(section));

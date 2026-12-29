@@ -48,7 +48,7 @@ export type Word = 'honest' | 'never' | 'gain';
 // Доля соседей, которые слова не держат; она же LIARS в tools/sim.py.
 export const LIARS = 0.5;
 
-// В партиях одних ботов нрав — от стиля: так посчитан tools/etalon-dogovor.json.
+// В партиях одних ботов нрав — от стиля: так посчитан tools/etalon.json.
 export const HONOR: Readonly<Record<BotStyle, Word>> = {
   paper: 'honest', risk: 'gain', trade: 'honest', faker: 'gain', careful: 'honest', mixed: 'gain', novice: 'gain',
 };

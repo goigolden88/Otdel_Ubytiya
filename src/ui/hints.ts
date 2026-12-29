@@ -15,7 +15,9 @@ import { specialsWords } from './rules-text.ts';
 import { chief, points } from './words.ts';
 
 export type HintId =
-  'extra' | 'sign' | 'zone' | 'door' | 'pennant' | 'special' | 'raid' | 'folders' | 'seal' | 'consent';
+  'extra' | 'sign' | 'zone' | 'door' | 'pennant' | 'special' | 'raid' | 'folders' | WindowHint;
+// …а эти — в окне: печать после броска, просьба соседа и просьба под расписку.
+export type WindowHint = 'seal' | 'consent' | 'note';
 
 // Самовывоз показывают, когда он уже берёт хоть столько дел; а он, выезд и приписка —
 // не с первого хода: всё разом не запомнить.
@@ -35,6 +37,7 @@ export const HINT_TEXTS: Readonly<Record<Exclude<HintId, 'door'>, string>> = {
   folders: 'Коснитесь своей земли: «Приписать» — баллы за бумагу. Но проверяют.',
   seal: 'Кубик брошен, а печать ещё меняет исход. Платить не обязательно.',
   consent: `Согласитесь — вам ${points(NUMBERS.hostGain)}, откажете — ничего не потеряете.`,
+  note: 'Расписка — обещание. Половина соседей держит слово.',
 };
 
 export const doorText = (who: string): string => `${who}: дверь закрывали — там может быть папка. Проверить — «Кляуза».`;
@@ -50,7 +53,7 @@ export function dueHint(g: Game, wants: (id: HintId) => boolean): Due | null {
   const due = (id: Exclude<HintId, 'door'>, target: string): Due => ({ id, target, text: HINT_TEXTS[id] });
 
   // Первое дело места: на тесном участке последние стоят за табличкой «+N».
-  const finders: Record<Exclude<HintId, 'seal' | 'consent'>, () => Due | null> = {
+  const finders: Record<Exclude<HintId, WindowHint>, () => Due | null> = {
     extra: () => (places[0]!.length ? due('extra', `piece-${places[0]![0]!.id}`) : null),
     sign: () => {
       const can = new Set(legalMoves(g).flatMap((m) => (m.kind === 'sign' ? [m.case] : [])));
@@ -92,7 +95,7 @@ export interface Guide {
   // Перед отрисовкой поля; null — сейчас не до подсказок, picked — выбран зверь и светятся места.
   frame(g: Game | null, picked: boolean): void;
   point(): void;                            // поле стоит — показать у цели
-  inWindow(id: 'seal' | 'consent'): HTMLElement[];
+  inWindow(...ids: WindowHint[]): HTMLElement[]; // первая из них, которую ещё не показывали
 }
 
 const GAP = 10, EDGE = 6;                   // от цели — место хвостику, от края экрана
@@ -152,9 +155,9 @@ export function hintGuide(screen: HTMLElement, memory: Hints | null): Guide {
       target.classList.add('hinted');
       stand(node, target);
     },
-    inWindow(id) {
-      if (!memory?.wants(id)) return [];
-      return [build(id, HINT_TEXTS[id], '', 'above')]; // подсвечивать нечего: кнопки — прямо под ней
+    inWindow(...ids) {
+      const id = ids.find((one) => memory?.wants(one));
+      return id ? [build(id, HINT_TEXTS[id], '', 'above')] : []; // подсвечивать нечего: кнопки — прямо под ней
     },
   };
 }

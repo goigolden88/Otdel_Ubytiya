@@ -4,6 +4,7 @@
 import type { Case, Game } from '../rules/types.ts';
 import { THICKNESS } from './case.ts';
 import { el, fill, within } from './dom.ts';
+import type { WindowHint } from './hints.ts';
 import { caseText, signed } from './words.ts';
 
 // Кнопка следующего окна встаёт под палец: второе быстрое нажатие её не нажмёт.
@@ -22,7 +23,7 @@ export interface Sheet {
   close(): void;
   step(): string | null;                    // какое окно открыто
   press(): void;                            // за игрока: ответ из совета, а если не спрашивают — закрыть
-  hint(id: 'seal' | 'consent'): HTMLElement[]; // подсказка первой партии, в панели окна
+  hint(...ids: WindowHint[]): HTMLElement[]; // подсказка первой партии, в панели окна: одна, первая из непоказанных
 }
 
 // Советчик в окне: его слова — сразу под заголовком, его знак — на кнопке ответа.

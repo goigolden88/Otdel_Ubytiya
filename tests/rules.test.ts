@@ -1,11 +1,16 @@
-// Правила по одному: docs/Правила.md, разделы 2–9, и края, где легко ошибиться.
+// Правила по одному: docs/Правила.md, разделы 2–9, и края, где легко ошибиться. Партии здесь — без
+// расписок: у них свои проверки (notes.test.ts), а эти правила в старой партии и в новой одни.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { EventRule, Move } from '../src/rules/types.ts';
-import { act, newGame } from '../src/rules/game.ts';
+import { act, newGame as start, type Setup } from '../src/rules/game.ts';
 import { legalMoves, whyNot } from '../src/rules/moves.ts';
 import { safeView, visibleLog } from '../src/rules/view.ts';
-import { added, END, LOOSE, lay, paper, play, until, withDie } from './table.ts';
+import { added, END, LOOSE, lay as table, paper, PLAIN, play, until, withDie } from './table.ts';
+
+const plain = <T extends Partial<Setup>>(setup: T): T => ({ ...setup, options: { ...PLAIN.options, ...setup.options } });
+const newGame = (setup: Setup) => start(plain(setup));
+const lay = (players: Setup['players'], change?: Parameters<typeof table>[1], setup: Partial<Setup> = {}) => table(players, change, plain(setup));
 
 const calm = (event: Extract<EventRule, { kind: 'calm' }>['event']): EventRule[] => [{ kind: 'calm', event, count: 8 }];
 const kinds = (g: Parameters<typeof legalMoves>[0]) => new Set(legalMoves(g).map((m) => m.kind));

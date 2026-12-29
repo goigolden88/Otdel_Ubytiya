@@ -1,7 +1,6 @@
 // Все числа правил — одной таблицей. Источник — docs/Правила.md; сверяются с
 // расчётом tools/etalon.json тестом tests/numbers.test.ts: поправил число здесь —
-// поправь в tools/sim.py и пересчитай эталон (npm run etalon). Числа расписки — с
-// tools/etalon-dogovor.json: в общий эталон они войдут вместе с включением.
+// поправь в tools/sim.py и пересчитай эталон (npm run etalon).
 
 export const NUMBERS = {
   // Участок и дела
@@ -57,7 +56,7 @@ export const NUMBERS = {
   hostGain: 1,
   hostPerQuarter: 1,
 
-  // Расписка (У-21, У-24): действует только с ключом OPTIONS.notes
+  // Расписка (У-21, У-24): в партиях, начатых до неё, выключена ключом options.notes
   noteCut: 0,                 // под расписку — вместо moveCut
   suitFee: 3,                 // иск: слово не сдержано
   suitGain: 1,                // …обманутому

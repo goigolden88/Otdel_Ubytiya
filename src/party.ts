@@ -32,7 +32,7 @@ export interface Decisions {
 const STYLES: readonly BotStyle[] = (Object.keys(BOTS) as BotStyle[]).filter((style) => style !== 'novice');
 
 // own — участок, который человек выбрал сам; null — какой выпадет. options — другие ответы
-// развилок на эту партию: расписки, пока их ключ выключен, включает адрес (main.ts).
+// развилок на эту партию: в игре не меняются, партию без расписок так заводят проверки.
 export function createParty(players: Players, seed: number, own: number | null = null, options: Partial<Options> = {}): Party {
   // Свой случай, не партийный: стили не сдвигают кубика. Первый квартал начинает человек.
   const styles = sample(createRandom(~seed), STYLES, players - 1);

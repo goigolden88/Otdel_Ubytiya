@@ -1,7 +1,6 @@
-// Серия партий одних ботов и её сверка с tools/etalon.json, а с расписками — с
-// tools/etalon-dogovor.json: общее для
-// npm run bots и короткой сверки в npm test. Случай здесь другой, чем в Python,
-// поэтому сверяются доли, а не партии.
+// Серия партий одних ботов и её сверка с tools/etalon.json: общее для npm run bots и
+// короткой сверки в npm test. Случай здесь другой, чем в Python, поэтому сверяются доли, а не
+// партии.
 import fs from 'node:fs';
 import type { BotStyle } from '../src/data/bots.ts';
 import type { Players } from '../src/data/tables.ts';
@@ -18,10 +17,7 @@ export interface EtalonTable {
 }
 
 export interface Etalon { games: number; tables: EtalonTable[] }
-const read = (file: string): Etalon => JSON.parse(fs.readFileSync(new URL(file, import.meta.url), 'utf8'));
-export const ETALON = read('./etalon.json');
-// Те же столы под правилами этапа 2: партии — с options.notes.
-export const DOGOVOR = read('./etalon-dogovor.json');
+export const ETALON: Etalon = JSON.parse(fs.readFileSync(new URL('./etalon.json', import.meta.url), 'utf8'));
 
 export const SEED = 7;
 
@@ -30,7 +26,7 @@ export const COUNTED = [
   'выслано', 'выезды', 'собрания', 'самовывозы', 'самовывозы удачные', 'переселением',
   'приписки', 'двери', 'в сейф', 'вскрыто сейфов', 'кляузы', 'жалобы на сейф', 'вымпелы',
 ] as const;
-// …и только с расписками.
+// …и расписки: их хватает не за всяким столом, и сверяются они иначе (compareNotes).
 export const NOTED = ['расписки', 'расписок исполнено', 'иски'] as const;
 export type Counted = (typeof COUNTED | typeof NOTED)[number];
 
@@ -41,13 +37,13 @@ export interface Series {
   perGame: Record<Counted, number>;
 }
 
-export function playBots(styles: readonly BotStyle[], seed: number, notes = false): Game {
-  let g = newGame({ players: styles.length as Players, seed, options: { notes } });
+export function playBots(styles: readonly BotStyle[], seed: number): Game {
+  let g = newGame({ players: styles.length as Players, seed });
   while (g.ask) g = act(g, botMove(g, styles[g.ask.seat]!));
   return g;
 }
 
-export function playSeries(table: readonly BotStyle[], games: number, notes = false, seed = SEED): Series {
+export function playSeries(table: readonly BotStyle[], games: number, seed = SEED): Series {
   const random = createRandom(seed);
   const wins: Partial<Record<BotStyle, number>> = {}, points: Partial<Record<BotStyle, number>> = {};
   const seats: Partial<Record<BotStyle, number>> = {};
@@ -59,7 +55,7 @@ export function playSeries(table: readonly BotStyle[], games: number, notes = fa
   }
   for (let i = 0; i < games; i++) {
     const styles = shuffle(random, table);
-    const g = playBots(styles, below(random, 2 ** 32), notes);
+    const g = playBots(styles, below(random, 2 ** 32));
     wins[styles[g.result!.winner]!]!++;
     styles.forEach((s, seat) => { points[s]! += g.districts[seat]!.points; });
     for (const e of g.log) {

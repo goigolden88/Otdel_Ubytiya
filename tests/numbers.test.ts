@@ -80,15 +80,14 @@ test('колоды: 14 спокойных и 10 рисковых событий,
   assert.equal(HABIT_IDS.length, 6);
 });
 
-// Расчёт с расписками — отдельный эталон: в общий они войдут, когда включатся.
-test('расписка: семь чисел и колода «Взыскание» — как в расчёте этапа 2', () => {
-  const dogovor = JSON.parse(fs.readFileSync(new URL('../tools/etalon-dogovor.json', import.meta.url), 'utf8')), D = dogovor.rules;
+test('расписка: ключ, семь чисел, клеймо и колода «Взыскание» — как в расчёте', () => {
+  assert.deepEqual([OPTIONS.notes, true, 0], [E.notes, E.brand, E.hand], 'расписки и клеймо есть и в игре, и в расчёте, карт на руке — ни там ни там');
   assert.deepEqual(
     [N.noteCut, N.suitFee, N.suitGain, N.suitLastFee, N.penaltyFee, N.penaltyGain, N.penaltyVetoQuarters],
-    [D.iou_cut, D.debt_fee, D.debt_gain, D.debt_last, D.card_fee, D.card_gain, D.card_veto]);
+    [E.iou_cut, E.debt_fee, E.debt_gain, E.debt_last, E.card_fee, E.card_gain, E.card_veto]);
   const names = { seal: 'seal', freeze: 'force', bonus: 'bonus' };
-  assert.deepEqual(PENALTIES.flatMap(({ kind, count }) => Array<string>(count).fill(names[kind])), dogovor.penalty);
-  assert.deepEqual([NOTE_PRICE, NOTE_GIFT, BRAND_PRICE, SUIT_FEAR], [D.k_price, D.k_give, D.k_brand, D.k_sly], 'во что боты ценят слово');
+  assert.deepEqual(PENALTIES.flatMap(({ kind, count }) => Array<string>(count).fill(names[kind])), etalon.penalty);
+  assert.deepEqual([NOTE_PRICE, NOTE_GIFT, BRAND_PRICE, SUIT_FEAR], [E.k_price, E.k_give, E.k_brand, E.k_sly], 'во что боты ценят слово');
   // Нрава стилей и доли тех, кто не платит, в эталоне нет — только в самом расчёте.
   const sim = fs.readFileSync(new URL('../tools/sim.py', import.meta.url), 'utf8');
   assert.equal(LIARS, Number(/^LIARS=([\d.]+)/m.exec(sim)![1]));

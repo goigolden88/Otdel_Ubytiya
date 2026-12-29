@@ -71,7 +71,7 @@ test('500 партий случайными ходами на каждый ст�
 test('одно зерно и те же ответы — одна партия; через JSON — та же; прежнее состояние цело', () => {
   for (const players of TABLES) {
     for (const seed of [3, 4, 5]) {
-      for (const [g, move] of states({ players, seed, options: { specialsPerTurn: seed === 4 ? Infinity : 1, notes: seed === 5 } })) {
+      for (const [g, move] of states({ players, seed, options: { specialsPerTurn: seed === 4 ? Infinity : 1, notes: seed !== 5 } })) {
         const saved: Game = JSON.parse(JSON.stringify(g));
         assert.deepEqual(saved, g);
         const after = act(freeze(g), move);   // правка замороженного — ошибка
@@ -104,9 +104,9 @@ function everyMove(g: Game): Move[] {
 test('legalMoves — ровно те ходы, которые act принимает', () => {
   const asked = new Set<string>(), notes = new Set<string>();
   for (const players of TABLES) {
-    // Половина партий — ботами: случайные игроки почти не копят папок. Последние — с расписками.
+    // Половина партий — ботами: случайные игроки почти не копят папок. Последние — без расписок.
     for (let seed = 20; seed < 32; seed++) {
-      for (const [g] of states({ players, seed, options: { notes: seed >= 28 } }, seed % 2 === 0 && seed < 28)) {
+      for (const [g] of states({ players, seed, options: { notes: seed < 28 } }, seed % 2 === 0)) {
         asked.add(g.ask!.kind);
         for (const m of legalMoves(g)) if (m.kind === 'repay' || (m.kind === 'move' && m.note)) notes.add(`${m.kind} ${g.rules.options.notes}`);
         const listed = legalMoves(g).map((m) => JSON.stringify(m)).sort();

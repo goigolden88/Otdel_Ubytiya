@@ -2,14 +2,17 @@
 // битую запись и закрытое хранилище, каждая подсказка — в свой момент.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { adviceMemory } from '../src/advice.ts';
 import { LADDERS, NUMBERS } from '../src/data/numbers.ts';
 import { OPTIONS, type Options } from '../src/data/options.ts';
+import { PENALTIES } from '../src/data/penalty.ts';
 import { TABLES, type Players, type Table } from '../src/data/tables.ts';
 import { hintMemory } from '../src/hints.ts';
-import { ME } from '../src/party.ts';
+import { createParty, ME } from '../src/party.ts';
 import type { Game, Numbers } from '../src/rules/types.ts';
 import { gameScreen, type FieldDoes } from '../src/ui/game.ts';
 import { dueHint, HINT_TEXTS, type HintId } from '../src/ui/hints.ts';
+import { rulesScreen } from '../src/ui/rules.ts';
 import { ladderWords, rulesText, specialsWords } from '../src/ui/rules-text.ts';
 import { installDom, show } from './dom.ts';
 import { END, lay, LOOSE, paper, play, withDie } from './table.ts';
@@ -22,7 +25,7 @@ const all = (sections: ReturnType<typeof rulesText>): string =>
   sections.flatMap((s) => [s.title, ...(s.items ?? []).flat(), ...s.lines, ...(s.rows ?? []).flat()]).join('\n');
 const text = (options: Partial<Options> = {}) => all(rulesText(NUMBERS, LADDERS, TABLES, { ...OPTIONS, ...options }));
 
-test('каждое число раздела «Правила» — из таблицы: своих чисел у текста нет', () => {
+for (const noted of [true, false]) test(`каждое число раздела «Правила» — из таблицы: своих чисел у текста нет${noted ? '' : '; без расписок о них ни слова'}`, () => {
   // Каждому числу таблиц — своё, ни на что не похожее: по тексту видно, откуда оно.
   let last = 100;
   const own = () => ++last;
@@ -32,21 +35,22 @@ test('каждое число раздела «Правила» — из таб�
   const tables = Object.fromEntries(Object.keys(TABLES).map((players) =>
     [players, { ...TABLES[Number(players) as Players], quarters: own() }])) as Record<number, Table>;
   const options: Options = {
-    ...OPTIONS, specialsPerTurn: own(), instantWin: { contracts: own(), pennants: own(), folders: own(), forced: own() },
+    ...OPTIONS, notes: noted, specialsPerTurn: own(), instantWin: { contracts: own(), pennants: own(), folders: own(), forced: own() },
   };
-  const shown = all(rulesText(numbers, ladders, tables, options)).match(/\d+/g)!.map(Number);
+  const now = all(rulesText(numbers, ladders, tables, options)), shown = now.match(/\d+/g)!.map(Number);
+  assert.equal(/расписк/i.test(now), noted);
   // Единица — не из таблиц: чистая 1, +1 за подпись и печать, цена действия.
   for (const n of shown) assert.ok(n === 1 || (n > 100 && n <= last), `число ${n} не из таблиц`);
   // …и в обратную сторону: всё, о чём правила говорят, в тексте есть. Чего не говорят —
   // раздача, толщина и числа карт событий: их человек видит на самих картах.
   const silent = ['bansPerDistrict', 'zoneShare', 'startCases', 'thicknessDraw', 'maxThickness', 'thickFrom', 'startSeals',
     'eventSeals', 'eventFewerActions', 'jubileeGain'];
-  // Расписки: пока ключ выключен, о них ни слова; включится — «Правила» обязаны назвать их числа.
+  // Числа расписки — только там, где она есть: в партии, начатой до неё, их быть не должно.
   const notes = ['noteCut', 'suitFee', 'suitGain', 'suitLastFee', 'penaltyFee', 'penaltyGain', 'penaltyVetoQuarters'];
   for (const [key, value] of Object.entries(numbers)) {
     if (silent.includes(key)) continue;
-    if (notes.includes(key) && !OPTIONS.notes) {
-      assert.ok(!shown.includes(value as number), `${key}: расписки выключены, а в «Правилах» они есть`);
+    if (notes.includes(key) && !noted) {
+      assert.ok(!shown.includes(value as number), `${key}: расписок нет, а в «Правилах» их число есть`);
       continue;
     }
     for (const n of typeof value === 'number' ? [value] : Object.values(value)) assert.ok(shown.includes(n as number), `нет числа ${key}`);
@@ -61,6 +65,25 @@ test('с нынешними таблицами — те же числа, что 
     '2, 6, 13, дальше по 15', 'вдвоём — 8, втроём — 7, вчетвером — 7, впятером — 6, вшестером — 6', 'по −3 за каждую']) {
     assert.ok(now.includes(words), words);
   }
+});
+
+test('расписка в «Правилах»: чем платят, срок, иск и три карты «Взыскания»; без ключа — ничего из этого', () => {
+  const now = text(), old = text({ notes: false });
+  for (const words of ['вам сразу баллы дела целиком, а не −2', 'Срок — конец вашего следующего хода', 'должнику −3 балла, соседу +1, карта «Взыскание» и клеймо до конца года',
+    'соседи-боты за любое переселение просят печать', 'вместо карты — ещё −1', 'Подпись по расписке', 'Расписку предпоследнего квартала закрывают в последнем',
+    ...PENALTIES.map(({ title }) => `Карта «${title}» — `)]) {
+    assert.ok(now.includes(words), words);
+    assert.ok(!old.includes(words), `${words} — а расписок нет`);
+  }
+  assert.doesNotMatch(old, /расписк|клейм|взыскани|(^|[^а-яё])иск([^а-яё]|$)/im);
+});
+
+test('«Правила» партии — по её ключу: начата без расписок — раздела о них нет', () => {
+  memoryStorage();
+  const page = (options?: Options) => show(rulesScreen(hintMemory(), () => {}, null, null, options)).html();
+  assert.match(page(), /rules-notes/);
+  assert.match(page(createParty(3, 1).game.rules.options), /rules-notes/);
+  assert.doesNotMatch(page(createParty(3, 1, null, { notes: false }).game.rules.options), /rules-notes|[Рр]асписк/);
 });
 
 test('другой ответ У-01 и У-02 — текст говорит о нём', () => {
@@ -85,12 +108,12 @@ function memoryStorage(start: Record<string, string> = {}) {
   storage({ get: () => ({ getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => { data.set(k, v); } }) });
   return data;
 }
-const IDS: HintId[] = ['extra', 'sign', 'zone', 'door', 'pennant', 'special', 'raid', 'folders', 'seal', 'consent'];
+const IDS: HintId[] = ['extra', 'sign', 'zone', 'door', 'pennant', 'special', 'raid', 'folders', 'seal', 'consent', 'note'];
 
 test('память: показанное не повторяется, вторая партия — без подсказок, вернуть можно', () => {
   const data = memoryStorage();
   const hints = hintMemory();
-  assert.ok(IDS.length === 10 && IDS.every(hints.wants) && hints.fresh() && !hints.restorable());
+  assert.ok(IDS.length === 11 && IDS.every(hints.wants) && hints.fresh() && !hints.restorable());
   hints.newParty();                          // первая партия: ещё ничего не показано
   assert.ok(hints.wants('extra'));
   hints.close('extra');
@@ -198,4 +221,27 @@ test('в окнах — о печати и о просьбе соседа; в ч
 
   memoryStorage();
   assert.ok(!field(play(g, END)).has('hint'));
+});
+
+test('просят под расписку: подсказка одна — о ней; о просьбе — в следующий раз, а с советчиком — ни одной', () => {
+  const before = play(lay(3, (t) => {
+    t.districts[1]!.open = [paper(5, 1)];
+    Object.assign(t.districts[ME]!, { bans: [...LOOSE], open: [paper(20, 2, 0, ['whistle', 'stock'])] });
+  }), END);
+  const noted = play(before, { kind: 'move', case: 5, to: ME, note: true }), usual = play(before, { kind: 'move', case: 5, to: ME });
+  assert.match(HINT_TEXTS.note, /^Расписка — обещание\. Половина соседей держит слово/);
+
+  const data = memoryStorage(), page = field(noted);
+  assert.equal(page.text('hint'), `${HINT_TEXTS.note}Без подсказок`);
+  assert.equal(page.html().match(/data-hint|"hint":/g)?.length, 1, 'подсказок в окне больше одной');
+  page.press('refuseIt');
+  assert.deepEqual(JSON.parse(data.get('ou_hints')!).seen, ['note']);
+  assert.equal(field(noted).text('hint'), HINT_TEXTS.consent, 'о расписке уже сказано');
+  assert.equal(field(usual).text('hint'), HINT_TEXTS.consent, 'обычная просьба — о расписке ни слова');
+
+  // Советчик включён — молчит, как остальные (quiet в main.ts).
+  memoryStorage();
+  const hints = hintMemory(), memory = adviceMemory(), quiet = { ...hints, wants: (id: string) => !memory.on() && hints.wants(id) };
+  memory.choose(true);
+  assert.ok(!show(gameScreen({ game: noted, styles: ['paper', 'paper'], read: noted.quarter }, NOTHING, quiet, undefined, memory)).has('hint'));
 });

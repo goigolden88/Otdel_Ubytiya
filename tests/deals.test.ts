@@ -16,7 +16,7 @@ import { conditions, moveOffers, moveTerms, neighbourWord, sendOffers, type Offe
 import { outcome, toMove } from '../src/ui/outcome.ts';
 import { protocol } from '../src/ui/protocol.ts';
 import { installDom, show } from './dom.ts';
-import { END, lay, LOOSE, paper, playToTurn, reply, STRICT, withDie } from './table.ts';
+import { END, lay, LOOSE, paper, PLAIN, playToTurn, reply, STRICT, withDie } from './table.ts';
 
 installDom();
 
@@ -24,14 +24,15 @@ const words = (g: Game): string => protocol(g).flatMap((b) => b.lines).join('\n'
 
 // ── Прошу я ──
 
-const party = (players: Players, change: (g: Game) => void = () => {}): Party => ({
+// Партия без расписок: договор, каким его доигрывают начатые до них. С расписками — ниже.
+const party =(players: Players, change: (g: Game) => void = () => {}): Party => ({
   styles: Array.from({ length: players - 1 }, (): BotStyle => 'paper'),
   game: lay(players, (g) => {
     g.districts[ME]!.open = [paper(1, 2), paper(2, 3)];
     g.zones[0] = [paper(3, 1)];
     g.districts[1]!.bans = [...LOOSE];
     change(g);
-  }),
+  }, PLAIN),
 });
 const offer = (p: Party, id: number, to: number) => {
   const { game } = p;
@@ -108,7 +109,7 @@ function asked(change: (g: Game) => void = () => {}, style: BotStyle = 'trade', 
     t.districts[ME]!.bans = [...LOOSE];
     t.districts[2]!.bans = [...STRICT];
     change(t);
-  });
+  }, PLAIN);
   // Дело кладём уже в его ход: новые карты ничего не меняют.
   const his = structuredClone(act(g, END));
   Object.assign(his.districts[1]!, { open: [paper(1, thickness)], bans: [...STRICT] });
@@ -180,7 +181,6 @@ test('просьба в последнем квартале: любой отве
 // ── Под расписку: прошу я ──
 
 const NOISY: [Habit, Habit] = ['whistle', 'stock']; // «лишний» там, где запреты LOOSE
-const ON = { options: { notes: true } };
 // Тот же стол, но с расписками, и у соседа слева открыто дело: подписывать у него есть что.
 const noted = (change: (g: Game) => void = () => {}, players: Players = 4): Party => ({
   styles: Array.from({ length: players - 1 }, (): BotStyle => 'paper'), read: 1,
@@ -188,7 +188,7 @@ const noted = (change: (g: Game) => void = () => {}, players: Players = 4): Part
     g.districts[ME]!.open = [paper(1, 2), paper(2, 3)];
     Object.assign(g.districts[1]!, { bans: [...LOOSE], open: [paper(10, 2, 0, NOISY)] });
     change(g);
-  }, ON),
+  }),
 });
 const said = (o: Offer) => conditions(o).map(({ label, gain, why }) => [label, gain, why]);
 const does: FieldDoes = { moved() {}, title() {}, protocol() {}, rules() {}, report() {}, ask() {}, answered() {} };
@@ -274,11 +274,11 @@ test('печати нет, а расписку возьмут: жетон не �
   assert.equal(p.game.districts[ME]!.points, 5);
 });
 
-test('300 партий с расписками: сколько на кнопке, столько и прибавилось, — и на листе, и в окне', () => {
+test('300 партий: сколько на кнопке, столько и прибавилось, — и на листе, и в окне', () => {
   const seen = { usual: 0, note: 0, planned: 0, sheet: 0, window: 0 }, whys = new Set<string>();
   const sumOn = (words: string): number => Number(/· ([+−]\d+)/.exec(words)![1]!.replace('−', '-'));
   for (let seed = 1; seed <= 300; seed++) {
-    const { styles, game } = createParty((2 + seed % 5) as Players, seed, null, ON.options);
+    const { styles, game } = createParty((2 + seed % 5) as Players, seed);
     let g = playToTurn(game, styles), given = false;
     while (!g.result) {
       let next: Game | null = null;
@@ -322,7 +322,7 @@ function askedNoted(change: (g: Game) => void = () => {}): Party {
   const g = lay(3, (t) => {
     Object.assign(t.districts[ME]!, { bans: [...LOOSE], open: [paper(20, 2, 0, NOISY)] });
     t.districts[2]!.bans = [...STRICT];
-  }, ON);
+  });
   const his = structuredClone(act(g, END));
   Object.assign(his.districts[1]!, { open: [paper(1, 3)], bans: [...STRICT] });
   his.zones = his.zones.map(() => []);
@@ -400,7 +400,7 @@ test('слово соседа — четыре вида; погасшая сам
 test('нрав соседей подменили — окно просьбы и лист участка те же до буквы', () => {
   let windows = 0, sheets = 0;
   for (let seed = 1; seed <= 20; seed++) {
-    const { styles, game } = createParty((3 + seed % 4) as Players, seed, null, ON.options);
+    const { styles, game } = createParty((3 + seed % 4) as Players, seed);
     let g = game;
     while (!g.result) {
       if (isMyTurn(g) && !g.turn!.signed || myConsentAsk(g)) { // листы — раз за ход
@@ -425,7 +425,7 @@ test('начатая партия доигрывается по своим пр�
     assert.equal(p.game.rules.options.notes, notes);
     assert.deepEqual(restoreParty(JSON.parse(JSON.stringify(p))), p);
   }
-  assert.deepEqual(createParty(4, 5, null, {}), createParty(4, 5));
+  assert.equal(createParty(4, 5).game.rules.options.notes, true, 'новая партия — с расписками');
 });
 
 // ── Самовывоз ──

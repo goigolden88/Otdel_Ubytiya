@@ -1,5 +1,5 @@
 // Расписка (У-21, У-24, У-25) по строкам задачи: обещать подпись, поставить её, не сдержать
-// слово. Правила включены ключом options.notes; без него их нет.
+// слово. В партии с выключенным ключом options.notes — начатой до расписок — их нет.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Habit } from '../src/data/habits.ts';
@@ -9,7 +9,7 @@ import { act, newGame, type Setup } from '../src/rules/game.ts';
 import { legalMoves, whyNot } from '../src/rules/moves.ts';
 import { below, createRandom } from '../src/rules/random.ts';
 import type { Game, LogEntry, Move } from '../src/rules/types.ts';
-import { added, END, lay, LOOSE, paper, play, until } from './table.ts';
+import { added, END, lay, LOOSE, paper, PLAIN, play, until } from './table.ts';
 
 type Change = (g: Game) => void;
 const NONE: Change = () => {};
@@ -115,7 +115,7 @@ test('3. когда расписки не взять: причина слова�
     ['ещё должен', table((t) => { seat(t, ME).owes = { to: OTHER, quarter: 2 }; }), ask(), plain(), /не погашена/],
     ['клеймо', table((t) => { seat(t, ME).branded = true; }), ask(), plain(), /клеймо/],
     ['конец года', table((t) => { t.quarter = t.rules.quarters; }), ask(), plain(), /последнем квартале/],
-    ['без ключа', table(NONE, {}), ask(), plain(), /расписок нет/],
+    ['без ключа', table(NONE, PLAIN), ask(), plain(), /расписок нет/],
   ];
   const said = new Set<string>();
   for (const [what, g, noted, usual, why] of cases) {

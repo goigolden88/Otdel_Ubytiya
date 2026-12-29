@@ -12,7 +12,7 @@ import { whyNot } from '../src/rules/moves.ts';
 import type { Game, Move } from '../src/rules/types.ts';
 import { account, ORDER } from '../src/ui/accounts.ts';
 import { debtors, debtWords, endQuestion, frozenTill, FROZEN, payable, penaltyOf, promised, suitWords, vetoReason } from '../src/ui/debt.ts';
-import { gameScreen, newView, type FieldDoes } from '../src/ui/game.ts';
+import { gameScreen, newView, SUIT_READ, type FieldDoes } from '../src/ui/game.ts';
 import { total } from '../src/ui/outcome.ts';
 import { protocol } from '../src/ui/protocol.ts';
 import { signed } from '../src/ui/words.ts';
@@ -294,6 +294,48 @@ test('последний квартал — без окна, строкой; с�
   }
 });
 
+// Ход Крота со сроком в нём: подписи он не поставит. last — он в квартале последний, и дальше —
+// рисковая карта нового.
+function cheated(last: boolean): Game {
+  const g = lay(4, () => {}, { ...card('freeze'), ...(last ? { events: [{ kind: 'risk', gain: 3, loss: 2, count: 8 }] } : {}) });
+  const his = structuredClone(act(g, END));
+  Object.assign(seat(his, HOST), { owes: { to: ME, quarter: his.quarter }, open: [] });
+  seat(his, ME).open = [paper(10, 2)];
+  Object.assign(his, { words: ['honest', 'never', 'honest', 'honest'], zones: his.zones.map(() => []), ...(last ? { queue: [] } : {}) });
+  return his;
+}
+
+test('обманул не последний передо мной: следующий сосед ждёт, пока строку об иске прочтут, — и после карты квартала тоже', () => {
+  const words = 'Крот: подписи нет — ему −3, вам +1. ', enough = SUIT_READ.look + SUIT_READ.letter * words.length;
+  assert.ok(enough > 2500 && enough < 5000, String(enough));
+  for (const last of [false, true]) {
+    const time = installClock(true);          // карта движется, как на телефоне
+    try {
+      const page = field(cheated(last)), said = () => page.text('turnLine').startsWith(words);
+      const wait = (seen: () => boolean) => {
+        for (let ms = 0; !seen(); ms += 50) {
+          assert.ok(ms < 10_000, `не дождались: ${page.text('turnLine')}`);
+          time.pass(50);
+        }
+      };
+      if (last) {                             // окно закрывает строку: её время — после ответа
+        wait(() => page.can('refuseRisk'));
+        time.pass(10_000);
+        page.press('refuseRisk');
+      }
+      wait(said);
+      const { game } = page.party;
+      let shown = 50;                         // первый шаг часов — тот, на котором строку увидели
+      for (; said() && shown < 60_000; shown += 50) time.pass(50);
+      assert.ok(shown >= enough && shown < enough + 1000, `строка держалась ${shown} мс`);
+      assert.notEqual(page.party.game, game, 'партия идёт дальше сама');
+      assert.ok(added(game, page.party.game).some((e) => e.kind === 'turn' && e.seat !== HOST));
+    } finally {
+      time.stop();
+    }
+  }
+});
+
 test('перезагрузка при открытом окне: иск один, партия идёт дальше', () => {
   const page = field(due());
   page.end();
@@ -387,7 +429,7 @@ test('200 партий с расписками: слагаемые годово�
   const styles = Object.keys(BOTS) as BotStyle[];
   let suits = 0;
   for (let seed = 1; seed <= 200; seed++) {
-    const g = playBots(Array.from({ length: 2 + seed % 5 }, (_, i) => styles[(seed + i * 3) % styles.length]!), seed, true);
+    const g = playBots(Array.from({ length: 2 + seed % 5 }, (_, i) => styles[(seed + i * 3) % styles.length]!), seed);
     for (let at = 0; at < g.players; at++) {
       const a = account(g, at);
       assert.equal(ORDER.reduce((sum, x) => sum + a[x], 0), seat(g, at).points, `зерно ${seed}, место ${at}`);
