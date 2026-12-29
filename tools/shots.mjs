@@ -470,6 +470,13 @@ async function owed(url) {
     await resizeTo(game, 390, 844, true);
   };
 
+  // «Что на карте» с расписками: листок и клеймо.
+  const rules = await openGame(await browser.newContext(), withNotes(url, SEED));
+  await rules.click('#rules');
+  await rules.click('#rules-map summary');
+  await shoot(rules, 'rules-notes');
+  await closePapers(rules);
+
   const window = await start('both');
   await openDeal(window.game, window.move);
   await low(window.game, 'note-window', () => window.game.page.evaluate((id) => { document.getElementById(id).scrollIntoView({ block: 'center' }); }, `note-${window.move.to}`));

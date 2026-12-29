@@ -2203,9 +2203,10 @@ async function watching(browser, address, whole) {
 // ---------- Прогон ----------
 
 async function run(browser, url) {
-  await bargains(browser, url);
-  if (process.argv[2] === 'dogovor') return; // npm run smoke -- dogovor: только эта сцена
-  for (const [name, address] of [['сайт', url], ['веб-файл', pathToFileURL(web).href]]) {
+  const part = process.argv[2];             // npm run smoke -- dogovor: только эта сцена; -- web: только игра одним файлом
+  if (part !== 'web') await bargains(browser, url);
+  if (part === 'dogovor') return;
+  for (const [name, address] of [['сайт', url], ['веб-файл', pathToFileURL(web).href]].slice(part === 'web' ? 1 : 0)) {
     console.log(`— ${name}`);
     game = await openGame(await browser.newContext(), withSeed(address, SEED));
     await newGame();
