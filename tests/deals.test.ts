@@ -25,7 +25,7 @@ const words = (g: Game): string => protocol(g).flatMap((b) => b.lines).join('\n'
 // ── Прошу я ──
 
 // Партия без расписок: договор, каким его доигрывают начатые до них. С расписками — ниже.
-const party =(players: Players, change: (g: Game) => void = () => {}): Party => ({
+const party = (players: Players, change: (g: Game) => void = () => {}): Party => ({
   styles: Array.from({ length: players - 1 }, (): BotStyle => 'paper'),
   game: lay(players, (g) => {
     g.districts[ME]!.open = [paper(1, 2), paper(2, 3)];

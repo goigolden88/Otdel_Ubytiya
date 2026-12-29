@@ -187,7 +187,7 @@ both('200 партий на столах 2–6: совет есть на каж�
     kept += log.filter((e) => e.kind === 'repaid' && e.seat === ME).length;
   }
   assert.equal(kept > 20, notes, `обещанных подписей — ${kept}`);
-  assert.deepEqual([...asked].sort(),['auditSeal', 'consent', ...(notes ? ['consent note'] : []), 'risk', 'rollSeal roll', 'rollSeal safe', 'turn']);
+  assert.deepEqual([...asked].sort(), ['auditSeal', 'consent', ...(notes ? ['consent note'] : []), 'risk', 'rollSeal roll', 'rollSeal safe', 'turn']);
   for (const kind of ['sign', 'force', 'meeting', 'raid', 'move', 'folder', 'door', 'complaint', 'end', ...(notes ? ['note', 'repay'] : [])]) assert.ok(advised.has(kind), `ни разу не посоветовал ${kind}`);
 });
 

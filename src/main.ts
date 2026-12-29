@@ -47,7 +47,7 @@ function takeSeed(): number {
 function start({ players, own, adviser, watch }: Start): void {
   advice.choose(adviser);
   hints.newParty();
-  party = { ...createParty(players, takeSeed(), own),...(watch ? { watch } : {}) };
+  party = { ...createParty(players, takeSeed(), own), ...(watch ? { watch } : {}) };
   Object.assign(view, { paused: false, pace: 0, fresh: true });
   save(party);
   open('game', true);
