@@ -1,6 +1,7 @@
 // Развилки, которые решил человек (docs/05-Решения.md, У-01, У-02, У-05): другой ответ
-// меняет одну строку здесь. Здесь же ключ расписок (У-21). Удача (У-04) живёт в events.ts —
-// это число рисковых карт, приписки (У-03) — в numbers.ts.
+// меняет одну строку здесь. Здесь же ключ расписок (У-21): партии, начатые до них, доигрываются
+// с выключенным. Удача (У-04) живёт в events.ts — это число рисковых карт, приписки (У-03) — в
+// numbers.ts.
 
 // Победа сразу за выполненный путь. Второй вариант У-01 — например { contracts: 5 }.
 export interface InstantWin {
@@ -14,12 +15,12 @@ export interface Options {
   instantWin: InstantWin | null;            // У-01: null — побеждает общий годовой отчёт
   specialsPerTurn: number;                  // У-02: Infinity — особых действий без предела
   courtHero: { name: string; role: string } | null; // У-05: null — безликий суд
-  notes: boolean;                           // У-21: расписки; false, пока этап 2 не готов целиком
+  notes: boolean;                           // У-21: расписки; false — игра этапа 1
 }
 
 export const OPTIONS: Options = {
   instantWin: null,
   specialsPerTurn: 1,
   courtHero: { name: 'гр. Зайцева', role: 'активистка и юрист, дел не проигрывает' },
-  notes: false,
+  notes: true,
 };

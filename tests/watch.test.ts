@@ -20,7 +20,7 @@ import { reportScreen } from '../src/ui/report.ts';
 import { FRESH_MS, PACES, STEP_GUARD_MS } from '../src/ui/watch.ts';
 import { place } from '../src/ui/words.ts';
 import { hide, installClock, installDom, listeners, show } from './dom.ts';
-import { withNotes } from './table.ts';
+import { withoutNotes } from './table.ts';
 
 installDom();
 let clock: ReturnType<typeof installClock>;
@@ -69,7 +69,8 @@ function step(party: Party): number {
 }
 const watching = (players: Players, seed: number): Party => ({ ...createParty(players, seed), watch: true });
 
-test('партия сама доходит до отчёта, и она — та же, что ходы по совету подряд; всё сделанное было показано', () => {
+test('партия сама доходит до отчёта, и она — та же, что ходы по совету подряд; всё сделанное было показано, и расписки тоже', () => {
+  const met = new Set<string>();
   for (const players of TABLE_SIZES) {
     for (const seed of [1, 2, 3]) {
       memoryStorage();
@@ -92,31 +93,27 @@ test('партия сама доходит до отчёта, и она — та
       const end = page.html();
       clock.pass(MINUTE);
       assert.equal(page.html(), end);
-    }
-  }
-});
-
-test('с расписками — тоже до отчёта и тем же счётом: советчик предлагает расписку, отвечает на неё и платит', () => {
-  const met = new Set<string>();
-  withNotes(() => {
-    for (const players of TABLE_SIZES) {
-      for (const seed of [1, 2, 3]) {
-        memoryStorage();
-        const party = watching(players, seed), expected = toEnd(party);
-        open(party, { pace: 1 });
-        for (let steps = 0; !party.game.result; steps++) {
-          clock.pass(400);
-          assert.ok(steps < 50_000, `партия стоит: ${JSON.stringify(party.game.ask)}`);
-        }
-        assert.deepEqual(party.game, expected, `за столом ${players}, зерно ${seed}`);
-        for (const e of expected.log) {
-          if (e.kind === 'moved' && e.note) met.add(e.seat === ME ? 'дал' : e.to === ME ? 'взял' : '');
-          else if (e.kind === 'repaid' && e.seat === ME) met.add('заплатил');
-        }
+      for (const e of expected.log) {
+        if (e.kind === 'moved' && e.note) met.add(e.seat === ME ? 'дал' : e.to === ME ? 'взял' : '');
+        else if (e.kind === 'repaid' && e.seat === ME) met.add('заплатил');
       }
     }
-  });
-  for (const what of ['дал', 'взял', 'заплатил']) assert.ok(met.has(what), what);
+  }
+  for (const what of ['дал', 'взял', 'заплатил']) assert.ok(met.has(what), `расписку советчик ни разу не ${what}`);
+});
+
+test('партию, начатую до расписок, наблюдение доигрывает тоже — и без них', () => {
+  for (const players of TABLE_SIZES) {
+    memoryStorage();
+    const party = withoutNotes(() => watching(players, 1)), expected = toEnd(party);
+    open(party, { pace: 1 });
+    for (let steps = 0; !party.game.result; steps++) {
+      clock.pass(400);
+      assert.ok(steps < 50_000, `партия стоит: ${JSON.stringify(party.game.ask)}`);
+    }
+    assert.deepEqual(party.game, expected, `за столом ${players}`);
+    assert.ok(!expected.log.some((e) => e.kind === 'moved' && e.note));
+  }
 });
 
 // ── «Играть самому» на каждом вопросе ──
@@ -260,6 +257,7 @@ test('сосед сходил — сперва о нём, и времени на
     step(party);
     if (isMyTurn(party.game) && !cardWaits(party)) {
       assert.ok(!page.has('advice') && !page.has('window'), 'о соседе ещё не прочли');
+      assert.match(page.text('turnLine'), /(^| )Дальше — ваш ход$/);
       const letters = protocol(party.game).at(-2)!.lines.join('').length;
       let ms = 0;
       for (; !page.has('advice'); ms += 100) clock.pass(100);
@@ -312,7 +310,7 @@ test('читалке — сам ход, и один раз: пауза и кас
   assert.equal(page.text('watchSaid'), '');
 });
 
-// Те же вопросы с расписками: ключ пока выключен (У-21), а слова советчика уже есть.
+// …и о расписках: советчик говорит о них теми же словами о себе.
 const NOTED: Spots = {
   'под расписку': { at: ({ game: g }) => { const move = isMyTurn(g) && moveOf(g); return move && move.kind === 'move' && move.note === true; } },
   'подпись по расписке': { at: ({ game: g }) => isMyTurn(g) && moveOf(g).kind === 'repay' },
@@ -321,7 +319,7 @@ const NOTED: Spots = {
 
 test('советчик говорит о себе, а «решаете вы» — только человеку и только если есть из чего', () => {
   const asks = /[А-Яа-яё]+(?:йте|ьте|ите|итесь|йтесь|ьтесь)(?![а-яё])/;
-  for (const [name, found] of [...spots(), ...withNotes(() => spots(NOTED))]) {
+  for (const [name, found] of spots(NOTED)) {
     memoryStorage();
     const party: Party = { ...structuredClone(found), watch: true }, { page } = open(party, { paused: true });
     const said = page.text('advice') + page.text('windowAdvice');

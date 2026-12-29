@@ -24,20 +24,21 @@ import { rulesScreen } from '../src/ui/rules.ts';
 import { rulesText } from '../src/ui/rules-text.ts';
 import { el } from '../src/ui/dom.ts';
 import { installDom, show } from './dom.ts';
-import { added, END, lay, LOOSE, paper, play, withDie, withNotes } from './table.ts';
+import { added, END, lay, LOOSE, paper, PLAIN, play, withDie, withoutNotes } from './table.ts';
 
 installDom();
 const TABLE_SIZES = [2, 3, 4, 5, 6] as const satisfies readonly Players[];
 const NOTHING: ReadonlySet<string> = new Set();
-// Обещание советчика — одно и то же и без расписок, и с ними.
+// Обещание советчика — одно и то же и с расписками, и без них: старые партии ещё доигрывают.
 function both(name: string, run: (notes: boolean) => void): void {
-  test(name, () => run(false));
-  test(`${name} — и с расписками`, () => withNotes(() => run(true)));
+  test(name, () => run(true));
+  test(`${name} — и без расписок`, () => withoutNotes(() => run(false)));
 }
 
 // ── Бот остался прежним ──
 
-// Каждый ход и итог 100 партий: снято до того, как оценка стала списком слагаемых.
+// Каждый ход и итог 100 партий: снято до того, как оценка стала списком слагаемых, и до расписок.
+// Поэтому партии здесь — без них: так же идёт и та, что начата до обновления.
 const PRINTS: Readonly<Record<number, [number, string]>> = {
   2: [7170, '2eca818618a5dcb3'], 3: [9804, '7406384552fe8940'], 4: [13066, 'd26f7ea45411b0b2'],
   5: [14102, 'ae45e7cc0ef00903'], 6: [16958, 'b22e87de3e23e7b1'],
@@ -49,7 +50,7 @@ test('боты ходят в точности как до советчика', (
     const print = createHash('sha256');
     let moves = 0;
     for (let seed = 0; seed < 100; seed++) {
-      let g = newGame({ players, seed });
+      let g = newGame({ players, seed, ...PLAIN });
       while (g.ask) {
         const move = botMove(g, styles[(g.ask.seat + seed) % styles.length]!);
         print.update(JSON.stringify(move));
@@ -75,7 +76,7 @@ test('каждый ход боты ценят в точности как до с
     const print = createHash('sha256');
     let count = 0;
     for (let seed = 0; seed < 20; seed++) {
-      let g = newGame({ players, seed });
+      let g = newGame({ players, seed, ...PLAIN });
       while (g.ask) {
         const score = g.ask.kind === 'turn' ? scorer(g, g.ask.seat, BOTS.mixed) : null;
         for (const move of score ? legalMoves(g) : []) {
@@ -154,10 +155,11 @@ function expected(g: Game, move: Move): number[] {
   }
 }
 
-both('200 партий на столах 2–6: совет есть на каждом вопросе, ход допустим, слова в пределе, числа — из правил', (notes) => {
+both('200 партий на столах 2–6: совет есть на каждом вопросе, ход допустим, слова в пределе, числа — из правил, слово держит', (notes) => {
   const asked = new Set<string>(), advised = new Set<string>();
+  let kept = 0;
   for (let seed = 0; seed < 200; seed++) {
-    eachAsk(TABLE_SIZES[seed % 5]!, seed, (g, advice) => {
+    const { log } = eachAsk(TABLE_SIZES[seed % 5]!, seed, (g, advice) => {
       asked.add(g.ask!.kind === 'rollSeal' ? `rollSeal ${g.ask!.roll.for === 'safe' ? 'safe' : 'roll'}` : g.ask!.kind === 'consent' && g.ask!.note ? 'consent note' : g.ask!.kind);
       advised.add(advice.move.kind === 'move' && advice.move.note ? 'note' : advice.move.kind);
       const may = legalMoves(g), text = adviceText(g, advice), about = `зерно ${seed}, ${JSON.stringify(advice.move)}`;
@@ -180,7 +182,11 @@ both('200 партий на столах 2–6: совет есть на каж�
       }
       if (g.ask!.kind === 'auditSeal') assert.ok(said.includes(auditLoss(district(g, ME).folders)), text.why);
     });
+    // Кто ходит только по советам, обещанную подпись ставит всегда.
+    if (seed % 2 === 0) assert.ok(!log.some((e) => e.kind === 'sued' && e.seat === ME), `иск к тому, кто слушал советчика, зерно ${seed}`);
+    kept += log.filter((e) => e.kind === 'repaid' && e.seat === ME).length;
   }
+  assert.equal(kept > 20, notes, `обещанных подписей — ${kept}`);
   assert.deepEqual([...asked].sort(), ['auditSeal', 'consent', ...(notes ? ['consent note'] : []), 'risk', 'rollSeal roll', 'rollSeal safe', 'turn']);
   for (const kind of ['sign', 'force', 'meeting', 'raid', 'move', 'folder', 'door', 'complaint', 'end', ...(notes ? ['note', 'repay'] : [])]) assert.ok(advised.has(kind), `ни разу не посоветовал ${kind}`);
 });
@@ -315,9 +321,17 @@ test('личный план: где он назван — там и сказан
   assert.ok(named > 20, String(named));
 });
 
-test('«Подробнее» ведёт в раздел, который в «Правилах» есть', () => {
-  const g = eachAsk(4, 3, () => {}), ids = new Set(rulesText(g.rules.numbers, g.rules.ladders, {}, g.rules.options).map(({ id }) => id));
-  for (let seed = 0; seed < 20; seed++) eachAsk(4, seed, (now, advice) => assert.ok(ids.has(adviceText(now, advice).rules)));
+both('«Подробнее» ведёт в раздел, который в «Правилах» есть; о расписке — в её раздел', (notes) => {
+  const g = eachAsk(4, 3, () => {}), ids = new Set(rulesText(g.rules.numbers, g.rules.ladders, {}, g.rules.options).map(({ id }) => id)), led = new Set<string>();
+  for (let seed = 0; seed < 20; seed++) {
+    eachAsk(4, seed, (now, advice) => {
+      const { rules } = adviceText(now, advice), { move } = advice;
+      assert.ok(ids.has(rules), rules);
+      assert.equal(rules === 'notes', move.kind === 'repay' || move.kind === 'move' && move.note === true || now.ask!.kind === 'consent' && now.ask!.note === true);
+      led.add(rules);
+    });
+  }
+  assert.equal(led.has('notes'), notes);
 });
 
 both('чужих тайн советчик не знает: подменили планы, сейфы, колоды и случай — совет тот же', () => {
@@ -457,12 +471,6 @@ both('знак ведёт к ходу: касаясь только его, до�
       }
       const advice = advise(g, NOTHING)!, { page, party: mine } = field(g);
       assert.match(page.text('advice'), /Советчик/);
-      // Поставить обещанную подпись рукой пока нечем: знак — у участка того, кому должен.
-      if (advice.move.kind === 'repay') {
-        assert.equal(marked(page), `place-d${district(g, ME).owes!.to}`);
-        g = playOn(act(g, advice.move), party.styles);
-        continue;
-      }
       for (let taps = 0; mine.game === g && !page.has('window'); taps++) {
         const at = marked(page);
         assert.ok(at && taps < 7, `тупик: ${JSON.stringify(advice.move)}, знак ${at}, зерно ${seed}`);
@@ -475,7 +483,7 @@ both('знак ведёт к ходу: касаясь только его, до�
       g = playOn(act(g, advice.move), party.styles);
     }
   }
-  for (const kind of ['sign', 'force', 'meeting', 'raid', 'move', 'folder', 'end', ...(notes ? ['note'] : [])]) assert.ok(reached.has(kind), kind);
+  for (const kind of ['sign', 'force', 'meeting', 'raid', 'move', 'folder', 'end', ...(notes ? ['note', 'repay'] : [])]) assert.ok(reached.has(kind), kind);
 });
 
 const table = (): Game => lay(4, (g) => {

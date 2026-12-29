@@ -385,7 +385,7 @@ export const hisWords = (words: string): string => words.replace(/[А-ЯЁа-я�
 // ── Всё вместе ──
 
 const RULES: Partial<Record<Move['kind'], string>> = {
-  end: 'turn', force: 'die', meeting: 'die', raid: 'die', risk: 'die', seal: 'die', folder: 'paths', door: 'paths', complaint: 'paths',
+  end: 'turn', force: 'die', meeting: 'die', raid: 'die', risk: 'die', seal: 'die', folder: 'paths', door: 'paths', complaint: 'paths', repay: 'notes',
 };
 
 export function adviceText(g: Game, advice: Advice): AdviceText {
@@ -398,7 +398,7 @@ export function adviceText(g: Game, advice: Advice): AdviceText {
     untried: advice.untried && untriedWords(g, advice.untried),
     // О том же действии — один раз: «ещё не пробовали» уже назвало его.
     instead: advice.instead && move.kind !== 'end' && advice.instead.move.kind !== advice.untried?.move.kind ? insteadWords(g, advice, advice.instead) : null,
-    rules: g.ask!.kind === 'auditSeal' ? 'paths' : RULES[move.kind] ?? 'actions',
+    rules: g.ask!.kind === 'auditSeal' ? 'paths' : isNoted(g) || move.kind === 'move' && move.note ? 'notes' : RULES[move.kind] ?? 'actions',
   };
 }
 

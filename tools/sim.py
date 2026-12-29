@@ -1,18 +1,20 @@
 # «Отдел убытия» — расчёт правил, эталон чисел (docs/Правила.md): карты дел, действия, кубик, события, суд, четыре пути к победе.
 #   python3 tools/sim.py            — все таблицы, около минуты
 #   python3 tools/sim.py --etalon   — tools/etalon.json, с ним сверяются правила игры (npm run etalon)
-#   python3 tools/sim.py --etalon dogovor — tools/etalon-dogovor.json: тот же эталон под правилами этапа 2, пока они не включены в игре
-#   python3 tools/sim.py --dogovor tables|tactics|hosts|party|hand [партий]  — этап 2: расписки, иск, «Взыскание», карты на руке (docs/замыслы/Договор-и-обман.md)
-# Правила здесь те же, что в игре. Ключ notes — расписки этапа 2, выключен: числа этапа 2 живут в DEALS, а не в P. Первая версия, по концепту, — в репо Штаба.
+#   python3 tools/sim.py --dogovor tables|tactics|hosts|party|hand [партий]  — этап 2: расписки, иск, «Взыскание», карты на руке (docs/замыслы/Договор-и-обман.md); tables — было без расписок и стало с ними
+# Правила здесь те же, что в игре. Ключ notes — расписки (У-21): включён, без него — игра этапа 1. Ключ hand — карты на руке, в игре их ещё нет: выключен. Первая версия, по концепту, — в репо Штаба.
 import json, multiprocessing, os, random, collections, sys, time
 HAB=6
 P=dict(bans=2, ap=3, cards=2, zone_share=.45, zone_cap=2, start=2, seal0=1, seal_inc=1, seal_cap=4, seal_end=1, end_seals=3, max_seals=1,
        val={1:2,2:3,3:5}, thick=(1,2,2,3,3), need=5, meet_need=4, raid_need=6, raid_signs=3, raid_fee=3, raid_ap=2, raid_cut=1, raid_val=2, raid_thick=1, plan_need=2, plan_bonus=3, force_plus=3, court_fee=1, veto=1, veto_lost=2, cons_fee=1, cons_fee2=2, cons_ap=1, jub=1, ev_seal=1, ev_cut=1,
        move_val=1, move_cut=2, host_gain=1, host_cap=1, left=1, pen=True, fakes=True, stop=1, meet_max=2, meet_thick=2,
        step=(2,6,13,15,15), pen_step=(0,3,5,7,8), move_step=(1,1,3,3,2), found_fee=1, hunter=2, hunter_fee=1, aud=6, aud_sure=6, safe_cap=3, safe_ap=1, safe_need=5, safe_fee=3, safe_gain=3, sorry=1, k_bluff=.45, k_doubt=.1, k_loss=.3, slack=1,
-       special=1, rotate=True, notes=False, deck=True, goal='points', dice=True, events=True, counter=True,
-       quarters={2:8,3:7,4:7,5:6,6:6}, zones={2:2,3:3,4:3,5:4,6:5}, auto={2:1})
-# k_… — привычки ботов, а не правила: как часто за дверью пусто, как часто пусто за чужой, по их мнению, и какая доля расчётной потери от проверок их пугает
+       special=1, rotate=True, notes=True, deck=True, goal='points', dice=True, events=True, counter=True,
+       quarters={2:8,3:7,4:7,5:6,6:6}, zones={2:2,3:3,4:3,5:4,6:5}, auto={2:1},
+       iou_cut=0, debt_fee=3, debt_gain=1, debt_last=1, card_fee=1, card_gain=1, card_veto=1, brand=True, hand=0, k_brand=.3, k_price=1, k_give=2, k_sly=.6)
+# Последняя строка P — расписки. Переселить под расписку — баллы дела −iou_cut вместо −move_cut и без печати, а за должником подпись на деле хозяина до конца следующего хода. debt_… — иск; card_… — «Взыскание»,
+# debt_last — вместо него в последнем квартале; brand — с клеймом расписок не берут, а печать за переселение просят всегда; hand — карт на руку за партию
+# k_… — привычки ботов, а не правила: как часто за дверью пусто, как часто пусто за чужой, по их мнению, какая доля расчётной потери от проверок их пугает и во что они ценят расписку и клеймо
 # что бот делает сам (хозяином при переселении соглашается быть любой); margin — запас выгоды, без которого не бросает
 A=lambda *a,margin=0,**k:dict(does=set(a),margin=margin,love=k)       # love — верность своему пути
 BOTS=dict(paper=A('sign','send','audit'), risk=A('sign','force','meet','raid','event','audit',margin=-.3,force=2,meet=1,raid=3), trade=A('sign','move','event','send','audit',margin=.5,move=4), faker=A('sign','fake','event','audit',margin=.5,fake=9),
@@ -29,9 +31,6 @@ BOTS['loner']=dict(BOTS['mixed'],does=BOTS['mixed']['does']-{'move'})
 SLIP=dict(novice=.5,blind=1)                             # доля ходов наугад
 RUS=dict(paper='бумажный',risk='рисковый',trade='торговец',faker='приписчик',careful='осторожный',mixed='смешанный',novice='новичок',blind='наугад',
          honest='честный',cheat='кидала',late='кидала под конец',sly='себе на уме',debtor='вечный должник',fox='хитрый должник',fox_trade='торговец-хитрец',debtor_trade='торговец-должник',honest_trade='честный торговец',cheat_trade='торговец-кидала',late_trade='торговец-кидала под конец',sly_trade='торговец себе на уме',shark='акула',soft='добряк',loner='одиночка')
-# Числа этапа 2. Переселить под расписку — баллы дела −iou_cut вместо −move_cut и без печати, а за должником подпись на деле хозяина до конца следующего хода. debt_… — иск; card_… — «Взыскание»,
-# debt_last — вместо него в последнем квартале; brand — с клеймом расписок не берут, а печать за переселение просят всегда; hand — карт на руку за партию. k_… — привычки ботов
-DEALS=dict(notes=True, iou_cut=0, debt_fee=3, debt_gain=1, debt_last=1, card_fee=1, card_gain=1, card_veto=1, brand=True, hand=0, k_brand=.3, k_price=1, k_give=2, k_sly=.6)
 PENALTY=['seal','force','bonus']                         # «Взыскание»: печать (нет — балл), вето на выезды и сборы, премия обманутому
 HAND=['back','trip','check']                             # «Задним числом», «Командировка», «Справка о справке»
 
@@ -314,31 +313,29 @@ def run(st,N=500,P=P,label='',full=False,quiet=False,seed=7):
     if quiet: return r,{k:pt[k]/N/c[k] for k in c},S,{k:{b:round(v/N/c[k],1) for (a,b),v in src.items() if a==k} for k in c}
     print(f"{label or n}: честная доля {1/n:.0%} | "+', '.join(f"{RUS[k]}{'×%d'%c[k] if c[k]>1 else ''} {r[k]:.0%} ({pt[k]/N/c[k]:.0f} б.)" for k in c))
     if full:
-        sec=S['ходы']/N*15+S['действия']/N*9+S['броски']/N*6+S['переселением']/N*15+P['quarters'][n]*30
         print('   места:',' '.join(f'{x/N:.0%}' for x in seat),'| за партию:',', '.join(f'{k} {v/N:.1f}' for k,v in S.items()))
-        print('   откуда баллы:',', '.join(f"{k} {sum(v for (a,b),v in src.items() if b==k)/S['сумма']:.0%}" for k in dict.fromkeys(b for a,b in src)),f'| длина ≈ {sec/60:.0f} мин')
+        print('   откуда баллы:',', '.join(f"{k} {sum(v for (a,b),v in src.items() if b==k)/S['сумма']:.0%}" for k in dict.fromkeys(b for a,b in src)),f'| длина ≈ {minutes(S,n,N):.0f} мин')
     return r,S,seat
 
-def quiet_run(st,N,D=None): return run(st,N=N,P=dict(P,**D) if D else P,quiet=True)      # отдельной функцией: столы считаются параллельно
+def deal_run(st,N,D,seed): return run(st,N=N,P=dict(P,**D),quiet=True,seed=seed)         # отдельной функцией: столы считаются параллельно; D — чем правила отличаются от P
+def minutes(S,n,N): return (S['ходы']*15+S['действия']*9+S['броски']*6+S['переселением']*15+S['расписки']*6+S['иски']*10+sum(S['карта: '+k] for k in HAND)*8)/N/60+P['quarters'][n]/2
 
-# Эталон первого этапа: расписок ещё нет, события — колодой. Числа правил и доли побед — одним файлом.
-def etalon(N=6000,D=None):                              # D — числа этапа 2: тогда файл другой, etalon-dogovor.json
+# Эталон: числа правил, колоды и доли побед — одним файлом. С ним сверяется игра.
+def etalon(N=6000):
     F=['paper','risk','trade','faker']; M='mixed'
     tables=[F,F+[M],F+[M,M],F+[M,'careful'],F[:3],['paper','risk','faker'],['paper','trade','faker'],['risk','trade','faker'],['paper','risk'],['paper','trade'],['paper','faker'],['risk','trade'],['risk','faker'],['trade','faker'],
             [M,'novice'],[M,'novice','novice','novice'],['paper',M,M,M],['trade',M,M,M]]+[[M]*n for n in range(2,7)]
     out=[]
-    with multiprocessing.Pool() as pool: done=pool.starmap(quiet_run,[(st,N,D) for st in tables])
+    with multiprocessing.Pool() as pool: done=pool.starmap(deal_run,[(st,N,{},7) for st in tables])
     for st,(wins,pts,S,_) in zip(tables,done):
         out.append(dict(bots=st,wins={k:round(v,3) for k,v in wins.items()},points={k:round(v,1) for k,v in pts.items()},
-                        perGame={RU:round(S[RU]/N,2) for RU in ('выслано','бумагой','выезды','собранием','переселением','приписки','поймано приписок','собрания','самовывозы','самовывозы удачные','самовывозом','двери','в сейф','вскрыто сейфов','кляузы','жалобы на сейф','вымпелы','суды','переслано соседу','ввязались')+(('расписки','расписок исполнено','подписывать нечего','иски') if D else ())}))
+                        perGame={RU:round(S[RU]/N,2) for RU in ('выслано','бумагой','выезды','собранием','переселением','приписки','поймано приписок','собрания','самовывозы','самовывозы удачные','самовывозом','двери','в сейф','вскрыто сейфов','кляузы','жалобы на сейф','вымпелы','суды','переслано соседу','ввязались','расписки','расписок исполнено','подписывать нечего','иски')}))
         print(out[-1]['bots'],out[-1]['wins'],flush=True)
-    data=dict(games=N,rules=dict(P,**(D or {})),events=dict(collections.Counter(map(str,EVENTS))),consequences=dict(collections.Counter(CONS)),court=COURT,**(dict(penalty=PENALTY) if D else {}),tables=out)
-    path=os.path.join(os.path.dirname(os.path.abspath(__file__)),'etalon-dogovor.json' if D else 'etalon.json')
+    data=dict(games=N,rules=P,events=dict(collections.Counter(map(str,EVENTS))),consequences=dict(collections.Counter(CONS)),court=COURT,penalty=PENALTY,tables=out)
+    path=os.path.join(os.path.dirname(os.path.abspath(__file__)),'etalon.json')
     with open(path,'w',encoding='utf-8',newline='\n') as f: json.dump(data,f,ensure_ascii=False,indent=1); f.write('\n')
 
-# Этап 2: те же столы под новыми правилами и простые тактики — слово держать или нет — против одних смешанных.
-def deal_run(st,N,D,seed): return run(st,N=N,P=dict(P,**D) if D else P,quiet=True,seed=seed)
-def minutes(S,n,N): return (S['ходы']*15+S['действия']*9+S['броски']*6+S['переселением']*15+S['расписки']*6+S['иски']*10+sum(S['карта: '+k] for k in HAND)*8)/N/60+P['quarters'][n]/2
+# Этап 2: те же столы без расписок и с ними и простые тактики — слово держать или нет — против одних смешанных.
 # Стол, как в игре: игрок (смешанный, слово держит) и соседи случайных стилей; нрав соседа — не от стиля, а по жребию: LIARS — доля кидал, остальные платят.
 LIARS=.5
 def party(n,N,seed,me='honest',liars=LIARS):
@@ -346,26 +343,27 @@ def party(n,N,seed,me='honest',liars=LIARS):
     for k in styles:
         for h in ('honest','never'): BOTS[k+' '+h]=BOTS[k]; HONOR[k+' '+h]=h
     for _ in range(N):
-        st=[me]+[k+(' never' if rng.random()<liars else ' honest') for k in rng.sample(styles,n-1)]; a,_,x,_=game(st,rng,dict(P,**DEALS)); w+=a==0
+        st=[me]+[k+(' never' if rng.random()<liars else ' honest') for k in rng.sample(styles,n-1)]; a,_,x,_=game(st,rng); w+=a==0
         for name,k in (('взял',f'взял расписку {me}'),('дал',f'дал расписку {me}'),('обманут',f'обманут {me}'),('исков за столом','иски')): S[name]+=x[k]; S['партий, где '+name]+=x[k]>0
     return f"{n} участников, зерно {seed}, {RUS[me]}: побед {w/N:.0%} | "+', '.join(f'{k} {v/N:.2f}' for k,v in S.items())
 def dogovor(N,part):
-    F=['paper','risk','trade','faker']; M='mixed'; seeds=(7,11); G=dict(DEALS,hand=2)
-    def table(jobs):                                    # (подпись, стол, числа): доли — по двум зёрнам
+    F=['paper','risk','trade','faker']; M='mixed'; seeds=(7,11); before=dict(notes=False); now={}; cards=dict(hand=2)
+    def table(jobs):                                    # (подпись, стол, чем правила отличаются): доли — по двум зёрнам
         with multiprocessing.Pool(2) as pool: done=pool.starmap(deal_run,[(st,N,D,seed) for _,st,D in jobs for seed in seeds],chunksize=1)
         for (name,st,D),a,b in zip(jobs,done[::2],done[1::2]):
             S=a[2]; print(f"{name}: "+', '.join(f"{RUS[k]} {a[0][k]*100:.0f}/{b[0][k]*100:.0f}" for k in dict.fromkeys(st))+f" | {minutes(S,len(st),N):.1f} мин; "+', '.join(f"{k} {S[k]/N:.2f}" for k in ('переселением','расписки','расписок исполнено','подписывать нечего','иски','карта: back','карта: trip','карта: check') if S[k]),flush=True)
     tables=[F,F+[M],F+[M,M],F[:3],['paper','risk','faker'],['paper','trade','faker'],['risk','trade','faker'],['paper','trade'],['risk','trade'],['trade','faker'],[M,'novice']]+[[M]*n for n in range(2,7)]
-    if part=='tables': table([(w,st,D) for st in tables for w,D in (('было ',{}),('стало',DEALS))])
+    if part=='tables': table([(w,st,D) for st in tables for w,D in (('было ',before),('стало',now))])
     for name,who in (('tactics',('honest','cheat','late','debtor','fox')),('hosts',('shark','soft','loner','cheat_trade'))):
-        if part==name: table([(f'{n}, честная {100/n:.0f}',[x]+[M]*(n-1),DEALS) for x in who for n in range(2,7)])
+        if part==name: table([(f'{n}, честная {100/n:.0f}',[x]+[M]*(n-1),now) for x in who for n in range(2,7)])
     if part=='party':
         with multiprocessing.Pool(2) as pool:
             for line in pool.starmap(party,[(n,N,seed,me) for me in ('honest','cheat') for n in range(2,7) for seed in seeds],chunksize=1): print(line)
-    if part=='hand': table([('карты',st,G) for st in (F,F+[M,M],F[:3],[M,'novice'],[M]*4)])
+    if part=='hand': table([('карты',st,cards) for st in (F,F+[M,M],F[:3],[M,'novice'],[M]*4)])
 
-if __name__=='__main__' and '--dogovor' in sys.argv: dogovor(int(sys.argv[3]) if len(sys.argv)>3 else 3000,sys.argv[2] if len(sys.argv)>2 else 'tables')
-elif __name__=='__main__' and '--etalon' in sys.argv: etalon(D=DEALS if 'dogovor' in sys.argv else None)
+if __name__=='__main__' and '--dogovor' in sys.argv:
+    part,N,*_=sys.argv[sys.argv.index('--dogovor')+1:]+[None]*2; dogovor(int(N or 3000),part or 'tables')
+elif __name__=='__main__' and '--etalon' in sys.argv: etalon()
 elif __name__=='__main__':
     t0=time.time(); M='mixed'; F=['paper','risk','trade','faker']; mix=lambda **k:dict(P,**k)
     print('== Четыре пути за одним столом'); run(F,N=2000,full=True)

@@ -16,7 +16,7 @@ import { gameScreen, type FieldDoes } from '../src/ui/game.ts';
 import { lastTurn, story } from '../src/ui/map/story.ts';
 import { caseText } from '../src/ui/words.ts';
 import { installDom, show } from './dom.ts';
-import { END, lay, LOOSE, paper, play, playToTurn, reply, withDie } from './table.ts';
+import { END, lay, LOOSE, paper, PLAIN, play, playToTurn, reply, withDie } from './table.ts';
 
 installDom();
 const STYLES: BotStyle[] = ['paper', 'paper', 'paper'];
@@ -55,8 +55,9 @@ test('подпись: касание выбирает зверя, второе �
   assert.ok(!page.asked());
 });
 
+// Условие одно — партия без расписок; два условия на листе — в deals.test.ts.
 test('переселить: касание жетона — ход, касание участка — только навести; за печать — сперва вопрос, «Не сейчас» ничего не тратит', () => {
-  const g = lay(4, (t) => { t.districts[ME]!.open = [paper(1, 1), paper(2, 3)]; t.districts[1]!.bans = [...LOOSE]; });
+  const g = lay(4, (t) => { t.districts[ME]!.open = [paper(1, 1), paper(2, 3)]; t.districts[1]!.bans = [...LOOSE]; }, PLAIN);
   const free = field(g);
   free.press('piece-1');
   free.press('place-d1');
@@ -210,24 +211,31 @@ test('собрание: выбранное на карте второй раз �
   assert.match(page.text('window'), new RegExp(caseText(g, many[7]!).name));
 });
 
-test('число на жетоне — ровно столько баллов и прибавится, с личным планом тоже', () => {
-  let seen = 0, planned = 0;
+test('число на жетоне — ровно столько баллов и прибавится, с личным планом и под расписку тоже', () => {
+  let seen = 0, planned = 0, noted = 0;
   for (let seed = 1; seed <= 60; seed++) {
     const { styles, ...rest } = createParty((2 + seed % 5) as Players, seed);
     let g = playToTurn(rest.game, styles);
     while (!g.result) {
-      for (const [spot, list] of workplaces(g, ME).entries()) for (const c of list) {
-        const now: Party = { game: g, styles, read: g.quarter }, does: AimDoes = {
-          sign: (id) => { after = act(g, { kind: 'sign', case: id }); }, deal: (kind, id, offer) => { after = playOn(act(g, { kind, case: id, to: offer.to }), styles); },
+      // Без печати жетон толстого дела — о расписке: число на нём тоже её.
+      const poor: Game = { ...g, districts: g.districts.map((d, seat) => (seat === ME ? { ...d, seals: 0 } : d)) };
+      for (const from of [g, poor]) for (const [spot, list] of workplaces(from, ME).entries()) for (const c of list) {
+        const now: Party = { game: from, styles, read: from.quarter }, does: AimDoes = {
+          sign: (id) => { after = act(from, { kind: 'sign', case: id }); },
+          deal: (kind, id, offer) => {
+            const note = kind === 'move' && offer.usual.why !== null;
+            noted += Number(note);
+            after = playOn(act(from, { kind, case: id, to: offer.to, ...(note ? { note } : {}) }), styles);
+          },
           repay() {}, force() {}, meeting() {}, raid() {}, folder() {}, complaint() {},
         };
-        let after = g;
+        let after = from;
         const found = aims(now, { place: spot ? { zone: spot - 1 } : { seat: ME }, case: c.id }, null, does);
         for (const aim of [found.sign, ...found.seats.values()]) {
           if (!aim || aim.why) continue;
-          after = g;
+          after = from;
           aim.run();
-          const got = after.districts[ME]!.points - g.districts[ME]!.points, told = Number(/[+−]\d+/.exec(aim.words)?.[0].replace('−', '-') ?? 0);
+          const got = after.districts[ME]!.points - from.districts[ME]!.points, told = Number(/[+−]\d+/.exec(aim.words)?.[0].replace('−', '-') ?? 0);
           assert.equal(told, got, `зерно ${seed}, квартал ${g.quarter}: «${aim.words}»`);
           seen++;
           if (after.log.slice(g.log.length).some((e) => e.kind === 'planDone' && e.seat === ME)) planned++;
@@ -236,7 +244,7 @@ test('число на жетоне — ровно столько баллов и
       g = playToTurn(act(g, legalMoves(g).find((m) => m.kind === 'sign') ?? END), styles);
     }
   }
-  assert.ok(seen > 1000 && planned > 30, `жетонов ${seen}, с планом ${planned}`);
+  assert.ok(seen > 1000 && planned > 30 && noted > 50, `жетонов ${seen}, с планом ${planned}, под расписку ${noted}`);
 });
 
 test('что светится, то и можно: на каждом ходу партии — ровно ходы правил', () => {
@@ -296,11 +304,11 @@ test('рассказ о ходе: кто, что и куда — по поряд
 });
 
 test('подпись по расписке, расписка погасла и иск: у каждой записи — свой шаг, отъезд — с участка кредитора', () => {
-  const noted = { options: { notes: true } }, HOST = 1;
+  const HOST = 1;
   const g = lay(4, (t) => {
     Object.assign(t.districts[ME]!, { open: [paper(1, 1)], owes: { to: HOST, quarter: 1 } });
     Object.assign(t.districts[HOST]!, { bans: [...LOOSE], open: [paper(10, 1, 0, ['whistle', 'stock']), paper(11, 2, 0, ['whistle', 'stock'])] });
-  }, noted);
+  });
   const own = (after: Game, before = g) => story(before, after).filter((s) => s.actor === ME);
   assert.deepEqual(own(play(g, { kind: 'repay', case: 11 })).map((s) => s.kind), ['repay']);
   const [paid, gone] = own(play(g, { kind: 'repay', case: 10 }));
@@ -308,11 +316,11 @@ test('подпись по расписке, расписка погасла и �
   assert.ok(gone?.kind === 'leave' && gone.case.id === 10 && 'seat' in gone.at && gone.at.seat === HOST, 'уезжает не оттуда');
   const suit = own(play(g, END)).find((s) => s.kind === 'suit');
   assert.ok(suit?.kind === 'suit' && suit.seat === ME && suit.to === HOST);
-  const idle = lay(4, (t) => { t.districts[ME]!.owes = { to: HOST, quarter: 1 }; }, noted);
+  const idle = lay(4, (t) => { t.districts[ME]!.owes = { to: HOST, quarter: 1 }; });
   assert.ok(own(play(idle, END), idle).some((s) => s.kind === 'void'));
 });
 
-for (const notes of [false, true]) test(`рассказ сходится с картой: приехавшие и убывшие — те же дела, что в состоянии${notes ? ', и с расписками' : ''}`, () => {
+for (const notes of [true, false]) test(`рассказ сходится с картой: приехавшие и убывшие — те же дела, что в состоянии${notes ? '' : ', и без расписок'}`, () => {
   const met = { repaid: 0, noteVoid: 0, sued: 0 };
   for (let seed = 1; seed <= 60; seed++) {
     const { game, styles } = createParty((2 + seed % 5) as Players, seed, null, { notes });

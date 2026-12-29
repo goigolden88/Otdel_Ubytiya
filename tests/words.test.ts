@@ -1,5 +1,5 @@
 // Слово соседа (У-22, У-25): кому какой нрав достался, как с ним ходят боты, и что знает о нём
-// игрок. Правила расписки — в notes.test.ts, сверка с расчётом — npm run bots -- --dogovor.
+// игрок. Правила расписки — в notes.test.ts, сверка с расчётом — npm run bots.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { BOTS, type BotStyle, type Word } from '../src/data/bots.ts';
@@ -15,7 +15,7 @@ import { district } from '../src/rules/state.ts';
 import type { Game, LogEntry, Move } from '../src/rules/types.ts';
 import { adviceText, hisWords, LINE_LIMIT, TITLE_LIMIT } from '../src/ui/advice-words.ts';
 import { protocol } from '../src/ui/protocol.ts';
-import { added, END, lay, LOOSE, paper, play, STRICT, until, withNotes } from './table.ts';
+import { added, END, lay, LOOSE, paper, play, STRICT, until } from './table.ts';
 
 const TABLE_SIZES = [2, 3, 4, 5, 6] as const satisfies readonly Players[];
 const NOTHING: ReadonlySet<string> = new Set();
@@ -198,20 +198,18 @@ function follow({ game, styles }: Party, look: (g: Game, advice: Advice) => void
 test('2000 партий: советчика обманывают в 20–30 %, сам он и «платит» не обманывают никого', (t) => {
   const games = 500;
   let cheated = 0, given = 0, taken = 0, suits = 0;
-  withNotes(() => {
-    for (const players of LIAR_TABLES) {
-      for (let seed = 0; seed < games; seed++) {
-        const party = createParty(players, seed), end = follow(party), about = `за столом ${players}, зерно ${seed}`;
-        const sued = end.log.flatMap((e) => (e.kind === 'sued' ? [e] : []));
-        for (const e of sued) assert.equal(party.game.words![e.seat], 'never', `слово нарушил тот, кто держит: место ${e.seat}, ${about}`);
-        for (const e of end.log) if (e.kind === 'repaid') assert.equal(party.game.words![e.seat], 'honest', about);
-        cheated += sued.some((e) => e.to === ME) ? 1 : 0;
-        suits += sued.length;
-        given += end.log.some((e) => e.kind === 'moved' && e.note && e.seat === ME) ? 1 : 0;
-        taken += end.log.some((e) => e.kind === 'moved' && e.note && e.to === ME) ? 1 : 0;
-      }
+  for (const players of LIAR_TABLES) {
+    for (let seed = 0; seed < games; seed++) {
+      const party = createParty(players, seed), end = follow(party), about = `за столом ${players}, зерно ${seed}`;
+      const sued = end.log.flatMap((e) => (e.kind === 'sued' ? [e] : []));
+      for (const e of sued) assert.equal(party.game.words![e.seat], 'never', `слово нарушил тот, кто держит: место ${e.seat}, ${about}`);
+      for (const e of end.log) if (e.kind === 'repaid') assert.equal(party.game.words![e.seat], 'honest', about);
+      cheated += sued.some((e) => e.to === ME) ? 1 : 0;
+      suits += sued.length;
+      given += end.log.some((e) => e.kind === 'moved' && e.note && e.seat === ME) ? 1 : 0;
+      taken += end.log.some((e) => e.kind === 'moved' && e.note && e.to === ME) ? 1 : 0;
     }
-  });
+  }
   const all = games * LIAR_TABLES.length, share = cheated / all;
   t.diagnostic(`партий ${all}: обманут в ${(100 * share).toFixed(1)} %, дал расписку в ${(100 * given / all).toFixed(0)} %, взял — в ${(100 * taken / all).toFixed(0)} %, исков за партию — ${(suits / all).toFixed(2)}`);
   assert.ok(share >= 0.2 && share <= 0.3, `обманут в ${(100 * share).toFixed(1)} % партий`);
@@ -220,20 +218,18 @@ test('2000 партий: советчика обманывают в 20–30 %, �
 
 test('советчик: должен — первой обещанная подпись; вдвоём расписку не предлагает', () => {
   let due = 0;
-  withNotes(() => {
-    for (const players of TABLE_SIZES) {
-      for (let seed = 0; seed < 60; seed++) {
-        follow(createParty(players, seed), (g, advice) => {
-          const offers = [advice, advice.instead, advice.untried].filter((one) => one?.move.kind === 'move' && one.move.note);
-          if (players === 2) assert.equal(offers.length, 0, `вдвоём, зерно ${seed}`);
-          const { owes } = district(g, ME);
-          if (g.ask!.kind !== 'turn' || !owes || owes.quarter > g.quarter || !legalMoves(g).some((move) => move.kind === 'repay')) return;
-          assert.equal(advice.move.kind, 'repay', `за столом ${players}, зерно ${seed}, квартал ${g.quarter}`);
-          due++;
-        });
-      }
+  for (const players of TABLE_SIZES) {
+    for (let seed = 0; seed < 60; seed++) {
+      follow(createParty(players, seed), (g, advice) => {
+        const offers = [advice, advice.instead, advice.untried].filter((one) => one?.move.kind === 'move' && one.move.note);
+        if (players === 2) assert.equal(offers.length, 0, `вдвоём, зерно ${seed}`);
+        const { owes } = district(g, ME);
+        if (g.ask!.kind !== 'turn' || !owes || owes.quarter > g.quarter || !legalMoves(g).some((move) => move.kind === 'repay')) return;
+        assert.equal(advice.move.kind, 'repay', `за столом ${players}, зерно ${seed}, квартал ${g.quarter}`);
+        due++;
+      });
     }
-  });
+  }
   assert.ok(due > 200, String(due));
 });
 
@@ -241,23 +237,21 @@ test('советчик: должен — первой обещанная под�
 
 test('нрав соседей подменили — совет, слова, протокол и цена соседа те же до буквы', () => {
   let checked = 0, noted = 0;
-  withNotes(() => {
-    for (let seed = 0; seed < 60; seed++) {
-      follow(createParty(TABLE_SIZES[seed % 5]!, seed), (g, advice) => {
-        const { words: _, ...none } = g, said = JSON.stringify([advice, adviceText(g, advice), protocol(g)]);
-        const flipped = g.words!.map((word, seat): Word => (seat === ME || word === 'never' ? 'honest' : 'never'));
-        for (const other of [{ ...g, words: flipped }, { ...g, words: g.words!.map((): Word => 'never') }, none] as Game[]) {
-          const blind = advise(other, NOTHING)!;
-          assert.equal(JSON.stringify([blind, adviceText(other, blind), protocol(other)]), said, `зерно ${seed}, квартал ${g.quarter}`);
-          for (const [from, d] of g.districts.entries()) {
-            for (const c of d.open) for (const host of g.districts.keys()) if (host !== from) assert.equal(asksFee(other, from, host, c), asksFee(g, from, host, c));
-          }
+  for (let seed = 0; seed < 60; seed++) {
+    follow(createParty(TABLE_SIZES[seed % 5]!, seed), (g, advice) => {
+      const { words: _, ...none } = g, said = JSON.stringify([advice, adviceText(g, advice), protocol(g)]);
+      const flipped = g.words!.map((word, seat): Word => (seat === ME || word === 'never' ? 'honest' : 'never'));
+      for (const other of [{ ...g, words: flipped }, { ...g, words: g.words!.map((): Word => 'never') }, none] as Game[]) {
+        const blind = advise(other, NOTHING)!;
+        assert.equal(JSON.stringify([blind, adviceText(other, blind), protocol(other)]), said, `зерно ${seed}, квартал ${g.quarter}`);
+        for (const [from, d] of g.districts.entries()) {
+          for (const c of d.open) for (const host of g.districts.keys()) if (host !== from) assert.equal(asksFee(other, from, host, c), asksFee(g, from, host, c));
         }
-        checked++;
-        noted += g.ask!.kind === 'consent' && g.ask!.note ? 1 : 0;
-      });
-    }
-  });
+      }
+      checked++;
+      noted += g.ask!.kind === 'consent' && g.ask!.note ? 1 : 0;
+    });
+  }
   assert.ok(checked > 1000 && noted > 10, `${checked}, ${noted}`);
 });
 
@@ -309,16 +303,14 @@ test('совет словами: под расписку, подпись по р
 
 test('в партиях с расписками слова в пределе, а в наблюдении нет приказов', () => {
   const met = new Set<string>();
-  withNotes(() => {
-    for (let seed = 0; seed < 300; seed++) {
-      follow(createParty(TABLE_SIZES[seed % 5]!, seed), (g, advice) => {
-        const { move } = advice;
-        met.add(move.kind === 'move' && move.note ? 'note' : g.ask!.kind === 'consent' && g.ask!.note ? 'consent' : move.kind);
-        fits(g, advice);
-        if (advice.untried) fits(g, { ...advice.untried, instead: null, untried: null }); // проба — такой же совет, когда её выбрали
-      });
-    }
-  });
+  for (let seed = 0; seed < 300; seed++) {
+    follow(createParty(TABLE_SIZES[seed % 5]!, seed), (g, advice) => {
+      const { move } = advice;
+      met.add(move.kind === 'move' && move.note ? 'note' : g.ask!.kind === 'consent' && g.ask!.note ? 'consent' : move.kind);
+      fits(g, advice);
+      if (advice.untried) fits(g, { ...advice.untried, instead: null, untried: null }); // проба — такой же совет, когда её выбрали
+    });
+  }
   for (const kind of ['note', 'repay', 'consent']) assert.ok(met.has(kind), kind);
 });
 

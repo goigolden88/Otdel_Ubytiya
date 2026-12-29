@@ -9,7 +9,7 @@ import { RISK_TEXTS } from '../data/risk.ts';
 import type { AdviceMemory } from '../advice.ts';
 import type { Hints } from '../hints.ts';
 import {
-  cardWaits, decided, ME, isMyTurn, myAuditAsk, myRiskAsk, mySafeAsk, mySealAsk, openQuarter, playOn, playToMe, waitsForMe,
+  cardWaits, decided, ME, isMyTurn, myAuditAsk, myConsentAsk, myRiskAsk, mySafeAsk, mySealAsk, openQuarter, playOn, playToMe, waitsForMe,
   type Party,
 } from '../party.ts';
 import { act } from '../rules/game.ts';
@@ -42,6 +42,8 @@ import { caseText, chief, departure, isAutomat, place, signed } from './words.ts
 
 const PAUSE_MS = 1400;                      // между ходами ботов
 const AFTER_MS = 800;                       // …когда ход показали движением
+// Обманули меня — об этом говорит одна строка, окна нет: следующий сосед ждёт, пока её прочтут.
+export const SUIT_READ = { look: 1500, letter: 45 };
 // «Закончить ход» встаёт на место «Дальше»: второе быстрое нажатие не должно съесть ход.
 const GUARD_MS = 500;
 // Второе касание того же места подряд — палец дрогнул: ответ на первое ещё не прочитан.
@@ -389,7 +391,7 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
       window.clearTimeout(timer);
       timer = window.setTimeout(() => {
         if (screen.isConnected && !paused()) next(); // экран сменился — эта пауза больше ничья
-      }, stirred ? AFTER_MS : PAUSE_MS);
+      }, wronged ? SUIT_READ.look + SUIT_READ.letter * wronged.length : stirred ? AFTER_MS : PAUSE_MS);
     });
   }
 
@@ -693,7 +695,7 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
       return;
     }
     if (reading) {
-      tell(`${rest}${wronged || replied || mover}Дальше —${cardWaits(party) ? 'карта квартала' : isMyTurn(g) ? 'ваш ход' : 'вопрос вашему участку'}`);
+      tell(`${rest}${wronged || replied || mover}Дальше — ${cardWaits(party) ? 'карта квартала' : isMyTurn(g) ? 'ваш ход' : 'вопрос вашему участку'}`);
       return;
     }
     if (waitsForMe(g) && !isMyTurn(g)) {    // ответ — в окне поверх поля
@@ -729,7 +731,9 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
     if (steps.length) refused = pointed = null;
     if (g !== shown) {
       mover = moverWords(shown, g);
-      wronged = suitWords(g, g.log.slice(shown.log.length));
+      // Окно новой карты квартала закрывало строку: ответ в нём её не стирает — её ещё не прочли.
+      const suits = suitWords(g, g.log.slice(shown.log.length));
+      if (suits || !waitsForMe(shown) || isMyTurn(shown) || myConsentAsk(shown)) wronged = suits;
       // Ход сделан, а следующий совет — о другом: его надо видеть целиком, с «почему».
       if (helper.on() && isMyTurn(g) && !helper.about(g, chosen)) chosen = { place: null, case: null };
     }

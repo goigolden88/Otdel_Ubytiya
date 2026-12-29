@@ -139,7 +139,7 @@ export function dealWindow(party: Party, sheet: Sheet, does: DealDoes): DealWind
       el('p', '', `Сейчас у соседа: договоров — ${rival.contracts}, печатей — ${rival.seals}, баллов — ${count(rival.points)}`),
       el('p', 'small', !rival.seals ? 'Попросите печать — сделки не будет: у соседа её нет'
         : `${seal}${me.seals < maxSeals ? '' : `. Печатей у вас ${me.seals}, больше не хранят: ещё одна пропадёт`}`),
-      el('div', 'bar', ...sheet.hint('consent'), answers));
+      el('div', 'bar', ...sheet.hint(...(noted ? ['note', 'consent'] as const : ['consent'] as const)), answers));
   }
 
   return { open, resume };

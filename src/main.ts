@@ -7,7 +7,6 @@ import { adviceMemory } from './advice.ts';
 import { hintMemory, type Hints } from './hints.ts';
 import { markNews, seenNews, unseen } from './news.ts';
 import { NEWS } from './data/news.ts';
-import type { Options } from './data/options.ts';
 import { createParty, restoreParty, type Party } from './party.ts';
 import { erase, load, save } from './save.ts';
 import { fill } from './ui/dom.ts';
@@ -35,11 +34,8 @@ const view = newView();                     // каким оставили по�
 let section: string | null = null;          // раздел «Правил», который открыл советчик
 
 // Прогон и разбор ошибок задают зерно в адресе: ?seed=7, следующая партия — 8.
-const address = new URLSearchParams(location.search), givenSeed = address.get('seed');
+const givenSeed = new URLSearchParams(location.search).get('seed');
 let nextSeed = givenSeed && /^\d+$/.test(givenSeed) ? Number(givenSeed) >>> 0 : null;
-// ?dogovor=1 — новые партии с расписками, пока ключ OPTIONS.notes выключен. Начатая
-// доигрывается по своим правилам: они лежат в самой партии.
-const rules: Partial<Options> = address.get('dogovor') === '1' ? { notes: true } : {};
 
 function takeSeed(): number {
   return nextSeed === null ? Math.floor(Math.random() * 2 ** 32) : nextSeed++;
@@ -51,7 +47,7 @@ function takeSeed(): number {
 function start({ players, own, adviser, watch }: Start): void {
   advice.choose(adviser);
   hints.newParty();
-  party = { ...createParty(players, takeSeed(), own, rules), ...(watch ? { watch } : {}) };
+  party = { ...createParty(players, takeSeed(), own), ...(watch ? { watch } : {}) };
   Object.assign(view, { paused: false, pace: 0, fresh: true });
   save(party);
   open('game', true);
@@ -92,7 +88,8 @@ function build(screen: Screen): HTMLElement {
     const { game, watch = false, decisions } = report;
     return reportScreen(game, () => start({ players: game.players, own: null, adviser: advice.on(), watch }), toTitle, decisions);
   }
-  if (screen === 'rules') return rulesScreen(hints, back, advice, section, rules);
+  // Начатая партия доигрывается по своим правилам (без расписок, если начата до них) — о них и речь.
+  if (screen === 'rules') return rulesScreen(hints, back, advice, section, party?.game.rules.options);
   if (screen === 'news') {
     const fresh = unseen(NEWS, seenNews());
     markNews(NEWS);

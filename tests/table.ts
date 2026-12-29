@@ -45,10 +45,11 @@ export function withDie(g: Game, move: Move, die: number, wanted: (after: Game) 
     after.log.slice(g.log.length).some((e) => (e.kind === 'roll' || e.kind === 'audit') && e.die === die) && wanted(after));
 }
 
-// Партии, созданные внутри, — с расписками: сам ключ пока выключен (У-21).
-export function withNotes<T>(run: () => T): T {
+// Партии, созданные внутри, — без расписок: такие доигрывают те, кто начал до них (У-21).
+export const PLAIN = { options: { notes: false } };
+export function withoutNotes<T>(run: () => T): T {
   const was = OPTIONS.notes;
-  OPTIONS.notes = true;
+  OPTIONS.notes = false;
   try {
     return run();
   } finally {

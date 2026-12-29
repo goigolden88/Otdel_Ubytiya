@@ -18,7 +18,7 @@ export const ARTICLES: Readonly<Record<Article, { label: string; what: string; p
     text: 'Делали только то, что просили. Комиссия растеряна.' },
   other: { label: 'Прочее', what: 'печати, удача, чужие промахи', path: 'Всего понемногу',
     text: 'Статья «Прочее» — главная. Так и запишем: в прочее.' },
-  failures: { label: 'Провалы', what: 'суды, проверки, открытые дела', path: '',
+  failures: { label: 'Провалы', what: 'суды, иски, проверки, открытые дела', path: '',
     text: '' },
 };
 
