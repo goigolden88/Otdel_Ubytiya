@@ -7,6 +7,7 @@ import { createParty, isMyTurn, ME } from '../src/party.ts';
 import { BEASTS, beastOf } from '../src/ui/beasts.ts';
 import { launch, sleep } from './browser.mjs';
 import {
+  BARGAINS, choiceFaults, largeType, withNotes,
   DEALS, PAPERS, QUARTERS, RISKS, ROOT, choose, endTurn, hurryOn, litPlaces, look, measure, motionOver, nowOn, openComplaint, openDeal,
   openFolder, openGame as open, openRisk, passTurns, pieceId, playByAdvice, playToReport, readCard, resizeTo, seeStep, serve, sign, startParty, toFinalAudit, watchSteps,
   withSeed, writeFolders,
@@ -366,12 +367,83 @@ async function gallery(context, url) {
   await closePapers(game);
 }
 
+// Договор под расписку (?dogovor=1): условия на листе и в окне, без печати, просьба соседа и его
+// слово. Низкие телефоны, обычный и крупный шрифт — отдельными снимками.
+async function bargain(url) {
+  const low = async (game, name, ids) => {
+    for (const [width, height] of [[320, 568], [360, 640]]) {
+      await resizeTo(game, width, height);
+      for (const large of [false, true]) {
+        await largeType(game, large);
+        if (ids.includes('noteGo')) {        // размер меняют до вопроса, а не под ним
+          await game.click('#mapNo');
+          await game.click(`#go-move-${await game.page.evaluate(() => document.querySelector('[id^="go-move-"]').id.slice(8))}`);
+          await game.see('#asked');
+        }
+        for (const what of await game.page.evaluate(choiceFaults, ids)) problems.push(`${name}, ширина ${width}${large ? ', крупный шрифт' : ''}: ${what}`);
+        await game.page.screenshot(path.join(DIR, `${name}-low-${width}${large ? '-large' : ''}.png`));
+      }
+      await largeType(game, false);
+    }
+    await resizeTo(game, 390, 844, true);
+  };
+  const start = async (what, options) => {
+    const { seed, bots, ...found } = BARGAINS[what](), game = await openGame(await browser.newContext(), withNotes(url, seed));
+    await startParty(game, bots, options);
+    return { game, ...found };
+  };
+
+  const { game, move } = await start('both');
+  const ask = async () => {
+    await choose(game, move.case);
+    await game.click(`#go-move-${move.to}`);
+    await game.see('#asked');
+  };
+  await ask();
+  await low(game, 'note-question', ['dealGo', 'noteGo']);
+  await shoot(game, 'note-question');
+  await game.click('#mapNo');
+  await openDeal(game, move);
+  await shootWindow(game, 'note-window');
+  await game.click('#notNow');
+  await game.page.evaluate(() => {
+    const record = JSON.parse(localStorage.getItem('ou_game'));
+    record.value.game.districts[0].seals = 0;
+    localStorage.setItem('ou_game', JSON.stringify(record));
+  });
+  await game.page.reload();
+  await game.see('#yard-0');
+  await choose(game, move.case);
+  await shoot(game, 'note-pill');
+  await ask();
+  await low(game, 'note-no-seal', ['dealGo', 'noteGo']);
+  await game.click('#noteGo');
+  await sleep(1200);
+  await shoot(game, 'note-given');
+  await closePapers(game);
+
+  const helped = await start('both', { adviser: true });
+  await choose(helped.game, helped.move.case);
+  await helped.game.click(`#go-move-${helped.move.to}`);
+  await low(helped.game, 'note-adviser', ['adviceLine', 'dealGo', 'noteGo']);
+  await closePapers(helped.game);
+
+  const asked = await start('asked');
+  await endTurn(asked.game);
+  while (!(await nowOn(asked.game)).window) await hurryOn(asked.game);
+  await seeStep(asked.game, 'consent');
+  await low(asked.game, 'note-asked', ['refuseIt', 'feeIt', 'acceptIt']);
+  await shootWindow(asked.game, 'note-asked');
+  await asked.game.click('#acceptIt');
+  await look(asked.game, `place-d${asked.from}`);
+  await shoot(asked.game, 'note-word');
+  await closePapers(asked.game);
+}
+
+const part = process.argv[2];                // npm run shots -- dogovor: только договор под расписку
 let server, browser;
-try {
-  fs.rmSync(DIR, { recursive: true, force: true });
-  fs.mkdirSync(DIR, { recursive: true });
-  server  = await serve();
-  browser = await launch();
+
+async function everything() {
   const game = await openGame(await browser.newContext(), withSeed(server.url, SEED));
 
   await shoot(game, 'title');
@@ -450,7 +522,15 @@ try {
   }
   await complaint(await browser.newContext(), server.url, PAPERS.onSafe(), 'check-safe');
   await defence(await browser.newContext(), server.url);
+}
 
+try {
+  fs.rmSync(DIR, { recursive: true, force: true });
+  fs.mkdirSync(DIR, { recursive: true });
+  server  = await serve();
+  browser = await launch();
+  if (part !== 'dogovor') await everything();
+  await bargain(server.url);
   if (problems.length) throw new Error(`снимки готовы, но:\n  ${problems.join('\n  ')}`);
   console.log('\n✓ Снимки — в shots/');
 } catch (e) {

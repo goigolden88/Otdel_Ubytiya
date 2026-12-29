@@ -9,6 +9,7 @@ import { ladderTotal } from '../rules/ladder.ts';
 import { caseValue, district, isLawful, isVetoed, jubileeValue, neighbours } from '../rules/state.ts';
 import type { Case, Game } from '../rules/types.ts';
 import { safeView } from '../rules/view.ts';
+import { bargain, type Choice } from './bargain.ts';
 import { beastPicture, chiefPicture } from './beasts.ts';
 import { goneCard, THICKNESS, type Gone } from './case.ts';
 import { button, el } from './dom.ts';
@@ -17,15 +18,21 @@ import { casesAt, placeName, samePlace } from './map/board.ts';
 import { actPicture, habitPicture, seatPicture, zonePicture, type ActIcon } from './map/pictures.ts';
 import type { PlaceId } from './map/story.ts';
 import { arrivals, blockRows, protocol, recent } from './protocol.ts';
-import { planBonus } from './offers.ts';
+import { neighbourWord, planBonus } from './offers.ts';
 import type { Papers } from './papers.ts';
 import type { Traces } from './quarter.ts';
 import { caseText, chief, count, faceOf, isAutomat, place, side, signed, until } from './words.ts';
 
 export interface Act { id: string; icon: ActIcon; label: string; note?: string; why: string | null; main?: boolean; open?: boolean; run(): void }
 
-// Вопрос о ходе, который начали на карте.
-export interface Asked { title: string; lines: readonly string[]; yes: { id: string; label: string; off: boolean; run(): void }; no(): void }
+// Вопрос о ходе, который начали на карте: согласиться или выбрать условие; means — что значит
+// расписка, если её дать можно.
+export interface Asked {
+  title: string;
+  lines: readonly string[];
+  yes: { id: string; label: string; off: boolean; run(): void } | { choices: readonly Choice[]; means: string | null };
+  no(): void;
+}
 
 export interface Look {
   chosen: Chosen;
@@ -60,10 +67,15 @@ function pointing(words: string): HTMLElement {
 }
 
 function question({ title, lines, yes, no }: Asked): HTMLElement[] {
-  const go = button(yes.id, yes.label, 'main', yes.run);
-  go.disabled = yes.off;
-  const node = el('div', 'asked', el('h2', '', title), ...lines.map((line) => el('p', '', line)),
-    el('div', 'bar-buttons', button('mapNo', 'Не сейчас', 'plain', no), go));
+  const node = el('div', 'asked', el('h2', '', title)), words = lines.map((line) => el('p', '', line)), later = button('mapNo', 'Не сейчас', 'plain', no);
+  if ('choices' in yes) {
+    // Лист низкий: сперва кнопки, подробности — под ними.
+    node.append(bargain(yes.choices), ...(yes.means ? [el('p', 'small means', yes.means)] : []), ...words, later);
+  } else {
+    const go = button(yes.id, yes.label, 'main', yes.run);
+    go.disabled = yes.off;
+    node.append(...words, el('div', 'bar-buttons', later, go));
+  }
   node.id = 'asked';
   return [node];
 }
@@ -220,6 +232,7 @@ function rivalBody(g: Game, seat: number, look: Look): HTMLElement[] {
       el('p', '', el('b', '', name), automat ? ' — автомат: принимает за печать, сам не ходит' : '', ...(at ? [' ', el('span', 'side', at)] : [])),
       bansRow(g, seat, look.trace.district(seat).added))),
     ...acts(look.acts),
+    ...(automat || !g.rules.options.notes ? [] : [el('p', 'word', neighbourWord(g, seat))]),
     ...changed(look.trace, seat), ...vetoes(g, seat),
     ...(automat ? [] : [facts([['Баллы', d.points], ['Печати', d.seals], ['Открытые дела', d.open.length], ['Вымпелы подряд', d.streak], ['Договоры', d.contracts],
       ['Папки в отчёте', d.folders], ['Дверь закрывали', doors], ...(folders === null ? [] : [['В сейфе', folders] as const])])]),

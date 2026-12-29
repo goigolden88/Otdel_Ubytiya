@@ -11,6 +11,7 @@ import { asksFee, paysFee } from '../src/rules/bots.ts';
 import { act } from '../src/rules/game.ts';
 import { whyNot } from '../src/rules/moves.ts';
 import { isLawful, neighbours, workplaces } from '../src/rules/state.ts';
+import { moveOffers } from '../src/ui/offers.ts';
 import { chief, place } from '../src/ui/words.ts';
 import { sleep } from './browser.mjs';
 
@@ -221,9 +222,9 @@ export async function watchSteps(game, seen) {
   throw new Error('наблюдение не дошло до нужного');
 }
 
-// Чем кончится партия, если каждый ход — по совету.
-export function endByAdvice(seed, bots) {
-  const { game, styles } = createParty(bots + 1, seed);
+// Чем кончится партия, если каждый ход — по совету; options — настройки партии, если не обычные.
+export function endByAdvice(seed, bots, options = {}) {
+  const { game, styles } = createParty(bots + 1, seed, null, options);
   let g = game;
   while (g.ask) {
     if (!waitsForMe(g)) g = playToMe(g, styles);
@@ -347,6 +348,42 @@ export const DEALS = {
   send:     () => seedFor(3, anySend, any),
   asked:    () => askFor(3, (pays) => pays),
   noDeal:   () => askFor(3, (pays) => !pays),
+};
+
+// ---------- Договор под расписку ----------
+
+// Партию с расписками открывает адрес: ?dogovor=1.
+export const withNotes = (url, seed) => `${withSeed(url, seed)}&dogovor=1`;
+const NOTES = { notes: true };
+
+// Бот просит под расписку сразу после первого «Закончить ход» человека; pays — даст ли печать.
+const notedAsk = (pays) => search('просьба под расписку', (seed) => {
+  const { game, styles } = createParty(4, seed, null, NOTES);
+  let g = act(toFirstTurn(game, styles), { kind: 'end' });
+  while (!waitsForMe(g) && g.quarter === 1) g = playOn(g, styles);
+  const ask = g.quarter === 1 && myConsentAsk(g);
+  return ask && ask.note && paysFee(g, styles[ask.from - 1]) === pays ? { bots: 3, from: ask.from } : null;
+});
+
+export const BARGAINS = {
+  // Дело, которое один сосед возьмёт и за печать, и под расписку, а у другого зверь «лишний».
+  both: () => search('два условия', (seed) => {
+    const { game, styles } = createParty(4, seed, null, NOTES), g = toFirstTurn(game, styles);
+    for (const c of g.districts[ME].open) {
+      const offers = moveOffers({ game: g, styles }, c), [offer] = offers.filter(({ why }) => why === null);
+      if (!offer || offers.length - 1 !== offers.filter(({ why }) => why !== null).length) continue;
+      if (offer.fee && offer.usual.why === null && offer.note?.why === null) {
+        return { bots: 3, move: { kind: 'move', case: c.id, to: offer.to }, usual: offer.usual.gain, note: offer.note.gain };
+      }
+    }
+    return null;
+  }),
+  asked: () => notedAsk(true),
+  // Советчик за партию и даёт расписку, и берёт её, и платит.
+  watch: () => search('советчик с расписками', (seed) => {
+    const { log } = endByAdvice(seed, 2, NOTES), given = log.filter((e) => e.kind === 'moved' && e.note);
+    return given.some((e) => e.seat === ME) && given.some((e) => e.to === ME) && log.some((e) => e.kind === 'repaid' && e.seat === ME) ? { bots: 2, options: NOTES } : null;
+  }),
 };
 
 // ---------- Карта квартала и личный план ----------
@@ -600,6 +637,29 @@ export async function openDeal(game, { kind, case: id }) {
 export async function resizeTo(game, width, height, mobile = true) {
   await game.page.resize(width, height, mobile);
   await game.page.evaluate(() => new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(() => done(null))); }));
+}
+
+// Крупный шрифт телефона: всё, что меряно им, растёт.
+export async function largeType(game, on) {
+  await game.page.evaluate((size) => { document.documentElement.style.fontSize = size; }, on ? '130%' : '');
+  await game.page.evaluate(() => new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(() => done(null))); }));
+}
+
+// Что не так с кнопками, между которыми выбирают: на листе — обе видны целиком и не закрывают
+// зверя, в окне — все три. Выполняется в странице.
+export function choiceFaults(ids) {
+  const out = [], sheet = document.getElementById('window'), frame = (sheet ?? document.getElementById('panel')).getBoundingClientRect();
+  for (const id of ids) {
+    const node = document.getElementById(id), box = node.getBoundingClientRect(), x = box.left + box.width / 2;
+    if (box.top < frame.top - 1 || box.bottom > frame.bottom + 1 || box.left < frame.left || box.right > frame.right) out.push(`${id} обрезана`);
+    if (box.height < 43.9) out.push(`${id} мельче 44 px`);
+    if (node.scrollWidth > node.clientWidth + 1 || node.scrollHeight > node.clientHeight + 1) out.push(`${id}: надпись вылезла`);
+    if (![box.top + 3, box.bottom - 3].every((y) => node.contains(document.elementFromPoint(x, y)))) out.push(`${id} закрыта`);
+  }
+  const beast = document.querySelector('.chosen-token .card-edge')?.getBoundingClientRect(), map = document.querySelector('.map-box').getBoundingClientRect();
+  if (!sheet && !beast) out.push('выбранного зверя на карте нет');
+  if (!sheet && beast && (beast.top < map.top - 2 || beast.bottom > map.bottom + 2)) out.push('выбранный зверь не виден');
+  return out;
 }
 
 export const seeStep = (game, step) => game.see(`#window[data-step="${step}"]`);

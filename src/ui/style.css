@@ -237,7 +237,15 @@ summary { padding: 0.75rem 0; font-size: 1.125rem; font-weight: 700; cursor: poi
 .case-line { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; }
 .offers { padding: 0; list-style: none; display: grid; gap: 0.5rem; }
 .offer { display: grid; gap: 0.25rem; padding: 0.5rem; border: 1px solid var(--line); }
-.offer .plain:disabled { color: var(--ink-soft); border-color: var(--line); }
+.offer .plain:disabled, .bargain .plain:disabled { color: var(--ink-soft); border-color: var(--line); }
+/* Два условия рядом: баллы — на кнопке, под бледной — почему нельзя. */
+.bargain { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.125rem 0.5rem; }
+.bargain button { padding: 0.25rem; min-height: 2.75rem; line-height: 1.1; }
+.bargain .sum { white-space: nowrap; }
+.bargain .why { line-height: 1.15; text-align: center; }
+.bargain .left { grid-column: 1; }
+.bargain .right { grid-column: 2; }
+.bargain .both { grid-column: 1 / -1; }
 .answers { display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: 1fr; gap: 0.5rem; }
 .answers button { padding: 0.5rem; }
 .answers .main { grid-column: 1 / -1; }

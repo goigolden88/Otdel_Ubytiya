@@ -1,21 +1,27 @@
 // Договор словами и числами: что ответит сосед, что получат оба, чем мешает пересылка.
 // Экрана здесь нет: можно ли — у правил, попросит ли бот печать — у самого бота.
 
+import { FEE_FROM_CONTRACTS } from '../data/bots.ts';
 import { HABITS } from '../data/habits.ts';
 import { isHuman, ME, type Party } from '../party.ts';
 import { asksFee } from '../rules/bots.ts';
 import { stepGain } from '../rules/ladder.ts';
-import { VETOED, whyNot } from '../rules/moves.ts';
+import { NO_NOTE, VETOED, whyNot } from '../rules/moves.ts';
 import { district, isLawful, isSmezhnik, isThick, moveValue, neighbours } from '../rules/state.ts';
 import type { Case, Game } from '../rules/types.ts';
-import { plural, points } from './words.ts';
+import { chief, plural, points } from './words.ts';
+
+// Условие сделки: сколько баллов сразу, вместе с личным планом, и почему нельзя.
+export interface Terms { gain: number; why: string | null }
 
 export interface Offer {
   to: number;
   here: string;                             // законен ли там зверь
   lines: string[];                          // что ответит сосед или чем ему это мешает
-  fee: boolean;                             // нажатие отдаёт печать
-  why: string | null;                       // почему нельзя
+  fee: boolean;                             // обычное условие — за печать
+  usual: Terms;
+  note: Terms | null;                       // под расписку; null — здесь их не бывает
+  why: string | null;                       // почему нельзя ни на каком условии
 }
 
 function status(g: Game, c: Case, to: number): string {
@@ -36,25 +42,69 @@ function whyNotMove(g: Game, c: Case, to: number, fee: boolean): string | null {
   return why;
 }
 
+// Почему нельзя под расписку: помеха всякому переселению — та же, что у обычного.
+function whyNotNoted(g: Game, c: Case, to: number): string | null {
+  const why = whyNotMove(g, c, to, false) ?? whyNot(g, { kind: 'move', case: c.id, to, note: true });
+  switch (why) {
+    case NO_NOTE.idle: return 'у соседа нет открытых дел';
+    case NO_NOTE.owes: return `вы ещё должны: ${chief(district(g, ME).owes!.to, g)}`;
+    case NO_NOTE.branded: return 'вам не верят: клеймо';
+    case NO_NOTE.last: return 'последний квартал';
+    default: return why;
+  }
+}
+
+// За что бот возьмёт печать.
+function feeFor(g: Game, c: Case): string {
+  const { contracts } = district(g, ME);
+  return isThick(g, c) ? 'дело толстое'
+    : contracts >= FEE_FROM_CONTRACTS ? `у вас уже ${contracts} ${plural(contracts, 'договор', 'договора', 'договоров')}` : 'на вас клеймо';
+}
+
 export function moveOffers(party: Party, c: Case): Offer[] {
-  const g = party.game, { contracts } = district(g, ME);
+  const g = party.game, plan = planBonus(g, c);
   const gives = `участку ${points(g.rules.numbers.hostGain)}`;
   return neighbours(g, ME).map((to) => {
-    const human = isHuman(party, to), fee = !human && asksFee(g, ME, to, c);
-    const why = whyNotMove(g, c, to, fee);
+    const human = isHuman(party, to), automat = isSmezhnik(g, to), fee = !human && asksFee(g, ME, to, c);
+    const usual: Terms = { gain: moveTerms(g, ME, c).now + plan, why: whyNotMove(g, c, to, fee) };
+    const note: Terms | null = g.rules.options.notes && !automat ? { gain: moveTerms(g, ME, c, true).now + plan, why: whyNotNoted(g, c, to) } : null;
     const answer = human ? `Может попросить печать; ${gives}`
-      : isSmezhnik(g, to) ? 'Примет за печать: автомат, баллы ему ни к чему'
+      : automat ? 'Примет за печать: автомат, баллы ему ни к чему'
       : !fee ? `Примет: ${gives}`
-      : `Примет за печать: ${isThick(g, c) ? 'дело толстое' : `у вас уже ${contracts} ${plural(contracts, 'договор', 'договора', 'договоров')}`}; ${gives}`;
+      : usual.why && note?.why === null ? `Возьмёт расписку вместо печати; ${gives}`
+      : `Примет за печать: ${feeFor(g, c)}; ${gives}`;
     // Не хватает только печати — ответ соседа всё равно назван.
-    return { to, here: status(g, c, to), lines: why === null || why === NO_SEAL ? [answer] : [], fee, why };
+    return {
+      to, here: status(g, c, to), lines: usual.why === null || usual.why === NO_SEAL ? [answer] : [], fee, usual, note,
+      why: note?.why === null ? null : usual.why,
+    };
   });
 }
 
 // Что переселение даёт тому, кто просит: баллы сразу и ступень лестницы в отчёте.
-export function moveTerms(g: Game, seat: number, c: Case): { now: number; contract: number; later: number } {
+export function moveTerms(g: Game, seat: number, c: Case, noted = false): { now: number; contract: number; later: number } {
   const { contracts } = district(g, seat);
-  return { now: moveValue(g, c), contract: contracts + 1, later: stepGain(g.rules.ladders.contracts, contracts) };
+  return { now: moveValue(g, c, noted), contract: contracts + 1, later: stepGain(g.rules.ladders.contracts, contracts) };
+}
+
+// Условия словами для двух кнопок; расписок здесь не бывает — выбирать не из чего, список пуст.
+export interface Condition extends Terms { note: boolean; label: string }
+export const conditions = ({ usual, note, fee }: Offer): Condition[] => (note ? [
+  { note: false, label: fee ? 'За печать' : 'Как обычно', gain: usual.gain, why: usual.why === NO_SEAL ? 'нет печати' : usual.why },
+  { note: true, label: 'Под расписку', ...note },
+] : []);
+export const NOTE_MEANS = 'Расписка: в следующий ход — ваша подпись на его деле';
+
+// Слово соседа — по тому, что видели все; о нраве (У-22) здесь не знают. Нарушить слово можно
+// раз, дальше клеймо, поэтому все сдержанные — это и все сосчитанные; погасшая сама не в счёт.
+export function neighbourWord(g: Game, seat: number): string {
+  const { owes, branded } = district(g, seat);
+  if (branded) return 'Клеймо: не держит';
+  const kept = g.log.filter((e) => e.kind === 'repaid' && e.seat === seat).length;
+  return [
+    ...(kept ? [`Держал слово: ${kept} из ${kept}`] : []),
+    ...(owes ? [`Ещё должен: ${owes.to === ME ? 'вам' : chief(owes.to, g)}`] : []),
+  ].join('. ') || 'Расписок не давал: слово не проверено';
 }
 
 // Закроется это дело — выполнится ли мой личный план и что прибавит.
@@ -68,7 +118,7 @@ export function planBonus(g: Game, c: Case): number {
 export function sendOffers(g: Game, c: Case): Offer[] {
   return neighbours(g, ME).map((to) => {
     const why = whyNot(g, { kind: 'send', case: c.id, to });
-    return { to, here: status(g, c, to), lines: why ? [] : harm(g, to), fee: false, why };
+    return { to, here: status(g, c, to), lines: why ? [] : harm(g, to), fee: false, usual: { gain: 0, why }, note: null, why };
   });
 }
 
