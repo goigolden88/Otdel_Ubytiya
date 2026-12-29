@@ -9,7 +9,7 @@ import { launch, sleep } from './browser.mjs';
 import {
   BARGAINS, askToEnd, choiceFaults, creditorHas, giveNote, largeType, toMyTurn,
   DEALS, PAPERS, QUARTERS, RISKS, ROOT, choose, endTurn, hurryOn, litPlaces, look, measure, motionOver, nowOn, openComplaint, openDeal,
-  openFolder, openGame as open, openRisk, passTurns, pieceId, playByAdvice, playToReport, readCard, resizeTo, seeStep, serve, sign, startParty, toFinalAudit, watchSteps,
+  openFolder, openGame as open, openRisk, passTurns, pieceId, playByAdvice, playToReport, quietRound, readCard,resizeTo, seeStep, serve, sign, startParty, toFinalAudit, watchSteps,
   withSeed, writeFolders,
 } from './play.mjs';
 
@@ -314,8 +314,9 @@ async function watch(context, url) {
 
 // Движение: кадры хода соседей, без касаний; и поле в тёмной теме.
 async function moving(context, url) {
-  const game = await openGame(context, withSeed(url, SEED), { width: 360, height: 740 });
-  await startParty(game, 3);
+  const { seed, bots } = quietRound();        // просьба соседа остановила бы круг
+  const game = await openGame(context, withSeed(url, seed), { width: 360, height: 740 });
+  await startParty(game, bots);
   await endTurn(game);
   for (let frame = 1; frame <= 4; frame++) {
     await game.page.waitFor('карта движется', () => document.querySelector('.fx').childNodes.length > 0);

@@ -341,6 +341,14 @@ function askFor(bots, wanted) {
   throw new Error('нужная просьба не нашлась ни на одном зерне');
 }
 
+// Партия на четверых: после моего первого «Закончить ход» соседи ходят весь круг и меня ни о чём не просят.
+export const quietRound = () => search('круг без просьб', (seed) => {
+  const { game, styles } = createParty(4, seed);
+  let g = act(toFirstTurn(game, styles), { kind: 'end' });
+  while (!waitsForMe(g) && g.quarter === 1) g = playOn(g, styles);
+  return g.quarter === 2 ? { bots: 3 } : null;
+});
+
 export const DEALS = {
   move:     () => seedFor(3, moveTo((g, to, fee) => !fee), any),
   moveFee:  () => seedFor(3, moveTo((g, to, fee) => fee), any),

@@ -2300,11 +2300,15 @@ async function watching(browser, address, whole) {
 // ---------- Прогон ----------
 
 async function run(browser, url) {
-  const part = process.argv[2];             // npm run smoke -- dogovor: только расписки и старая партия; -- web: только игра одним файлом
-  if (part !== 'web') await oldParty(browser, url);
-  if (part !== 'web') await bargains(browser, url);
+  // Без слова — всё. По частям — кому тесно во времени: npm run smoke -- dogovor (расписки и старая
+  // партия), -- site (остальное сайтом), -- web (игра одним файлом).
+  const part = process.argv[2];
+  if (!part || part === 'dogovor') {
+    await oldParty(browser, url);
+    await bargains(browser, url);
+  }
   if (part === 'dogovor') return;
-  for (const [name, address] of [['сайт', url], ['веб-файл', pathToFileURL(web).href]].slice(part === 'web' ? 1 : 0)) {
+  for (const [name, address] of [['сайт', url], ['веб-файл', pathToFileURL(web).href]].slice(part === 'web' ? 1 : 0, part === 'site' ? 1 : 2)) {
     console.log(`— ${name}`);
     game = await openGame(await browser.newContext(), withSeed(address, SEED));
     await newGame();
