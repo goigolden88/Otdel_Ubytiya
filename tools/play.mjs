@@ -365,18 +365,54 @@ const notedAsk = (pays) => search('просьба под расписку', (see
   return ask && ask.note && paysFee(g, styles[ask.from - 1]) === pays ? { bots: 3, from: ask.from } : null;
 });
 
-export const BARGAINS = {
-  // Дело, которое один сосед возьмёт и за печать, и под расписку, а у другого зверь «лишний».
-  both: () => search('два условия', (seed) => {
-    const { game, styles } = createParty(4, seed, null, NOTES), g = toFirstTurn(game, styles);
-    for (const c of g.districts[ME].open) {
-      const offers = moveOffers({ game: g, styles }, c), [offer] = offers.filter(({ why }) => why === null);
-      if (!offer || offers.length - 1 !== offers.filter(({ why }) => why !== null).length) continue;
-      if (offer.fee && offer.usual.why === null && offer.note?.why === null) {
-        return { bots: 3, move: { kind: 'move', case: c.id, to: offer.to }, usual: offer.usual.gain, note: offer.note.gain };
-      }
+// Дело, которое один сосед возьмёт и за печать, и под расписку, а у другого зверь «лишний».
+function bothTerms(g, styles) {
+  for (const c of g.districts[ME].open) {
+    const offers = moveOffers({ game: g, styles }, c), [offer] = offers.filter(({ why }) => why === null);
+    if (!offer || offers.length - 1 !== offers.filter(({ why }) => why !== null).length) continue;
+    if (offer.fee && offer.usual.why === null && offer.note?.why === null) {
+      return { move: { kind: 'move', case: c.id, to: offer.to }, usual: offer.usual.gain, note: offer.note.gain };
     }
-    return null;
+  }
+  return null;
+}
+
+// Расписка дана первым ходом, соседи сходили — мой второй ход, и срок в нём. wanted получает
+// партию и открытые дела кредитора; bots — сколько соседей.
+const owing = (what, wanted, bots = 3) => () => search(what, (seed) => {
+  const { game, styles } = createParty(bots + 1, seed, null, NOTES), first = toFirstTurn(game, styles);
+  const terms = isMyTurn(first) && bothTerms(first, styles);
+  if (!terms) return null;
+  const given = playOn(act(first, { ...terms.move, note: true }), styles), g = toMine(act(given, { kind: 'end' }), styles);
+  if (!isMyTurn(g) || g.quarter !== 2 || g.turn.actions !== 3 || g.districts[ME].branded) return null;
+  const { open } = g.districts[terms.move.to];
+  return open.length && wanted(g, open) ? { bots, ...terms, open: open.map((c) => c.id), last: open.find((c) => c.thickness - c.signs === 1)?.id ?? null } : null;
+});
+const penaltyAfter = (g) => {
+  const e = act(g, { kind: 'end' }).log.slice(g.log.length).find((one) => one.kind === 'sued' && one.seat === ME);
+  return e ? g.rules.penalty[e.card].kind : null;
+};
+const signsNeeded = (g) => workplaces(g, ME).flat().reduce((sum, c) => sum + c.thickness - c.signs, 0);
+
+export const BARGAINS = {
+  both: () => search('два условия', (seed) => {
+    const { game, styles } = createParty(4, seed, null, NOTES), found = bothTerms(toFirstTurn(game, styles), styles);
+    return found && { bots: 3, ...found };
+  }),
+  // Одной подписи не хватает: поставлю — зверь уедет с участка кредитора.
+  pay:   owing('подпись по расписке', (g, open) => open.length <= 2 && open.some((c) => c.thickness - c.signs === 1)),
+  many:  (bots) => owing('много дел у кредитора', () => true, bots)(),
+  cheat: owing('обман нарочно', (g) => penaltyAfter(g) === 'freeze' && signsNeeded(g) > 0),
+  spent: owing('действия потрачены', (g) => penaltyAfter(g) !== null && signsNeeded(g) >= g.turn.actions && workplaces(g, ME)[0].length > 1),
+  // Сосед, который ходит прямо передо мной, расписку дал и подписи не поставил.
+  wronged: () => search('обманули меня', (seed) => {
+    const { game, styles } = createParty(4, seed, null, NOTES);
+    let g = act(toFirstTurn(game, styles), { kind: 'end' });
+    while (!waitsForMe(g) && g.quarter === 1) g = playOn(g, styles);
+    const ask = g.quarter === 1 && myConsentAsk(g);
+    if (!ask || !ask.note || ask.from !== 3) return null;
+    g = toMine(act(g, { kind: 'consent', answer: 'accept' }), styles);
+    return isMyTurn(g) && g.quarter === 2 && g.log.some((e) => e.kind === 'sued' && e.seat === 3 && e.to === ME) ? { bots: 3, from: 3 } : null;
   }),
   asked: () => notedAsk(true),
   // Советчик за партию и даёт расписку, и берёт её, и платит.
@@ -662,7 +698,29 @@ export function choiceFaults(ids) {
   return out;
 }
 
-export const seeStep = (game, step) => game.see(`#window[data-step="${step}"]`);
+// Дать расписку первым ходом и дойти до своего второго: срок — в нём.
+export async function giveNote(game, { move }) {
+  await choose(game, move.case);
+  await game.click(`#go-move-${move.to}`);
+  await game.click('#noteGo');
+  await passTurn(game);
+  await toMyTurn(game);
+}
+// Дел у кредитора ровно столько — в записи партии; её открывают заново. Ответ — их номера.
+export async function creditorHas(game, seat, wanted) {
+  const ids = await game.page.evaluate((at, n) => {
+    const record = JSON.parse(localStorage.getItem('ou_game')), { open } = record.value.game.districts[at];
+    open.length = Math.min(open.length, n);
+    while (open.length < n) open.push({ id: 9000 + open.length, habits: ['tail', 'sleep'], thickness: 1 + open.length % 3, signs: 0 });
+    localStorage.setItem('ou_game', JSON.stringify(record));
+    return open.map((c) => c.id);
+  }, seat, wanted);
+  await game.page.reload();
+  await game.see('#yard-0');
+  return ids;
+}
+
+export const seeStep =(game, step) => game.see(`#window[data-step="${step}"]`);
 
 // Что вылезло: прокрутка вбок, край окна, надпись шире кнопки, кнопка мельче пальца.
 // Выполняется в странице.

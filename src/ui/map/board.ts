@@ -11,6 +11,7 @@ import { caseValue, district, jubileeValue, neighbours } from '../../rules/state
 import type { Case, Game } from '../../rules/types.ts';
 import { safeView } from '../../rules/view.ts';
 import { STATION, type Aim, type Aims, type Chosen } from '../aims.ts';
+import { debtors } from '../debt.ts';
 import { calm } from '../die.ts';
 import { el, fill } from '../dom.ts';
 import { quarterCard } from '../quarter.ts';
@@ -20,7 +21,7 @@ import { layout, mapScale, mapSize, OWN, RIVAL, ZONE, type Layout, type Spot } f
 import { arrange, around, type Block, type Rect, type Want } from './pills.ts';
 import { play, type Marks, type Motion, type Pawn, type Piece } from './motion.ts';
 import {
-  actArt, banSign, die, emblem, eventArt, hut, LABEL, lapTag, line, moreTag, office, pawn, pen, pile, planCard, round, safe, seatClass, stamp, token, tokenHeight, tray, vetoStamp, zoneArt, TOKEN_WIDTH, type EventArt,
+  actArt, banSign, brandStamp, die, emblem, eventArt, hut, LABEL, lapTag, line, moreTag, office, pawn, pen, pile, planCard, round, safe, seatClass, slip, stamp, token, tokenHeight, tray, vetoStamp, zoneArt, TOKEN_WIDTH, type EventArt,
 } from './pictures.ts';
 import type { PlaceId, Step } from './story.ts';
 import { at, box, group, n, oval, strokes, svg, text, type Point } from './svg.ts';
@@ -204,17 +205,19 @@ export function board(does: BoardDoes): Board {
   function piece(g: Game, c: Case, x: number, y: number, scale: number, id: PlaceId, chosen: Chosen, aims: Aims, spot: Spot, frame: { width: number; height: number }, twin: number,
     area: Rect | null = null): SVGGElement {
     const mine = 'zone' in id || id.seat === ME, on = chosen.case === c.id, { gather } = aims, base = y - (on ? 3 : 0);
-    const { plan: habit, bans } = district(g, ME), planned = mine && habit !== null && c.habits.includes(habit);
+    // Дело кредитора берут, как своё: по расписке его подписывают касанием.
+    const owed = !mine && aims.owes === id.seat, takes = mine || owed;
+    const { plan: habit } = district(g, ME), { bans } = district(g, owed ? id.seat : ME), planned = mine && habit !== null && c.habits.includes(habit);
     const node = at(x, base, scale, token(beastOf(g, c), c, planned, twin));
     const fits = gather && samePlace(id, chosen.place) && gather.fit.includes(c.id), picked = gather?.picked.includes(c.id) ?? false;
-    node.setAttribute('class', ['token', mine && aims.ready ? 'can' : '', on || picked ? 'chosen-token' : fits ? 'fit-token' : ''].filter(Boolean).join(' '));
+    node.setAttribute('class', ['token', mine && aims.ready ? 'can' : '', on || picked ? 'chosen-token' : fits ? 'fit-token' : owed ? 'owed-token' : ''].filter(Boolean).join(' '));
     node.dataset.case = String(c.id);
     if (picked) node.append(at(15, -tokenHeight(c) + 6, 1.1, ...strokes([['gold', oval(0, 0, 8)], ['l bold', 'M-3.6 .2L-1 3L4 -3']])));
     const put = { x: spot.x + (x - frame.width / 2) * spot.scale, y: spot.y + (y - frame.height / 2) * spot.scale };
-    pieces.set(c.id, { ...put, scale: scale * spot.scale, unit: spot.scale, case: c, node, base: [x, base, scale], area: mine && area ? {
+    pieces.set(c.id, { ...put, scale: scale * spot.scale, unit: spot.scale, case: c, node, base: [x, base, scale], area: takes && area ? {
       x: spot.x + (area.x - frame.width / 2) * spot.scale, y: spot.y + (area.y - frame.height / 2) * spot.scale, w: area.w * spot.scale, h: area.h * spot.scale,
-    } : null, mine });
-    if (mine && area) {
+    } : null, mine: mine || owed && area !== null });
+    if (takes && area) {
       const habits = c.habits.map((h) => `${HABITS[h].short}${'seat' in id && bans.includes(h) ? ' — запрет' : ''}`).join(', ');
       const name = `${caseText(g, c).name}: ${habits}. Подписей ${c.signs} из ${c.thickness}, баллов ${count(caseValue(g, c) + jubileeValue(g, c))}${planned ? ', в личный план' : ''}`;
       node.append(hit(`piece-${c.id}`, (area.x - x) / scale, (area.y - base) / scale, area.w / scale, area.h / scale, `${name}${on ? told(aims.sign) : ''}`, () => does.pick(id, c.id), on || picked));
@@ -250,24 +253,58 @@ export function board(does: BoardDoes): Board {
     });
   }
 
+  // Дела кредитора — под палец. Одно-два берут сразу; больше — когда участок открыт: тогда он весь
+  // отдан им, по двое в ряд, а дом и бумаги — на листе. Тесно — место растёт к середине карты и
+  // вниз. areas пуст — касание пока только открывает участок.
+  function stalls(spot: Spot, all: number, open: boolean): { full: boolean; feet: readonly Point[]; areas: readonly Rect[] } {
+    const { width, height } = RIVAL, thumb = tight / spot.scale, few = all <= 2, columns = few ? Math.max(1, all) : 2;
+    const w = Math.max(width / columns, thumb), h = few ? Math.max(thumb, height / 2) : Math.max(height / 2, thumb);
+    const x = spot.x < plan!.width / 2 ? 0 : width - w * columns, y = few ? height - h : 0;
+    const areas = Array.from({ length: Math.min(all, 4) }, (_, i): Rect => ({ x: x + (i % columns) * w, y: y + Math.floor(i / 2) * h, w, h }));
+    const direct = few && width / columns >= thumb && height >= h + thumb;
+    return { full: !few && open, feet: areas.map((one, i) => ({ x: one.x + w / 2, y: few ? 103 : i < 2 ? h + 4 : 2 * h - 1 })), areas: direct || open ? areas : [] };
+  }
+
+  // Листки расписок: на своём участке — должников, на чужом — мой, если должен я.
+  function slips(g: Game, seat: number, spot: Spot, frame: { width: number; height: number }, x: number, y: number, scale: number): SVGGElement[] {
+    return debtors(g, seat).map((who, i) => {
+      const left = x + i * 24;
+      marks.set(`slip-${seat}-${who}`, { x: spot.x + (left - frame.width / 2) * spot.scale, y: spot.y + (y - frame.height / 2) * spot.scale, scale: scale * spot.scale });
+      const node = at(left, y, scale, slip(faceOf(g, who)));
+      node.id = `slip-${seat}-${who}`;
+      node.append(svg('title', {}, who === ME ? 'Ваша расписка: вы должны подпись' : `Расписка, ${chief(who, g)}: должен вам подпись`));
+      return node;
+    });
+  }
+  const noted = (g: Game, seat: number): string => debtors(g, seat).map((who) => (who === ME ? '. Вы должны подпись' : `. ${chief(who, g)}: должен вам подпись`)).join('') + (district(g, seat).branded ? '. Клеймо' : '');
+
   function rivalNode(g: Game, seat: number, spot: Spot, chosen: Chosen, c: Case | null, aims: Aims): SVGGElement {
     const id: PlaceId = { seat }, d = district(g, seat), automat = isAutomat(seat, g.players), { doors } = safeView(g, ME, seat);
-    const shown = d.open.slice(0, d.open.length > 4 ? 3 : 4), more = d.open.length - shown.length;
+    const shown = d.open.slice(0, d.open.length > 4 ? 3 : 4), more = d.open.length - shown.length, owed = aims.owes === seat;
+    // Спрятанного за «ещё» выбрали на вкладке — он занимает место последнего.
+    const hidden = owed ? d.open.find((one, i) => i >= shown.length && one.id === chosen.case) : undefined;
+    if (hidden) shown[shown.length - 1] = hidden;
+    // Выбран зверь, которого здесь могут принять, — участок отвечает о нём, а не о своих делах.
+    const stall = owed ? stalls(spot, shown.length + (more ? 1 : 0), samePlace(chosen.place, id)) : null, taken = aims.seats.has(seat), full = stall?.full ?? false;
     const step = Math.min(29, 100 / Math.max(1, shown.length + (more ? 1 : 0))), alike = twins(g, d.open), near = neighbours(g, ME).includes(seat);
+    const veto = vetoed(g, seat), grown = Math.max(1, 1 / spot.scale), row = !stall || stall.feet.length > 2 && !full;
+    const feet = (i: number): Point => (row ? { x: 15 + i * step, y: 103 } : stall!.feet[i]!), last = feet(shown.length - 1 + (more ? 1 : 0));
     for (const [key, x, y] of [['seat', 22, 62], ['plate', 54, 9], ['tray', 73, 62], ['safe', 54, 62], ['ban', 76, 35], ['flag', 60, 21], ['feet', 54, 90]] as const) mark(`${key}-${seat}`, spot, x, y, RIVAL);
     const node = at(spot.x - (RIVAL.width * spot.scale) / 2, spot.y - (RIVAL.height * spot.scale) / 2, spot.scale,
       ...huts(d.residents.length, spot.x < plan!.width / 2 ? [[112, 96], [115, 34], [113, 62]] : [[-4, 96], [-7, 34], [-5, 62]], spot.scale),
-      at(22, 63, automat ? 0.94 : 0.78, office(faceOf(g, seat), automat)),
-      ...signs(g, seat, near ? c : null, [[62, 39], [90, 39]], 0.92),
-      ...(automat ? [] : [
+      ...(full ? [] : [at(22, 63, automat ? 0.94 : 0.78, office(faceOf(g, seat), automat)),
+        ...signs(g, seat, near ? c : null, [[62, 39], [90, 39]], 0.92)]),
+      ...(automat || full ? [] : [
         at(53, 63, 0.7, safe(doors)), at(74, 63, 0.7, tray(d.folders)),
         ...Array.from({ length: d.seals }, (_, i) => at(87.5 + i * 5.6, 63 - (i % 2) * 2.4, 0.82, stamp())),
         at(46, 18.6, 1, line(56, d.streak, d.contracts))]),
-      ...(vetoed(g, seat) ? [vetoStamp(24, 45, 0.98 * Math.max(1, 1 / spot.scale))] : []),
+      ...(veto && !full ? [vetoStamp(24, d.branded ? 48 : 45, 0.98 * grown)] : []),
+      ...(d.branded ? [full ? brandStamp(54, 60, 0.98 * grown) : brandStamp(23, veto ? 28 : 45, 0.98 * grown)] : []),
+      ...slips(g, seat, spot, RIVAL, full ? 54 : 41.5, full ? 36 : d.branded ? 51 : 37, 1.05),
       plate(g, seat, 105, !automat, spot.scale),
-      hit(`place-d${seat}`, 0, 0, RIVAL.width, Math.max(RIVAL.height, finger / spot.scale), `Участок ${place(seat, g)}, ${chief(seat, g)}: баллы ${count(d.points)}, открытых дел ${d.open.length}${offered(aims.seats.get(seat))}`, () => does.pick(id, null), samePlace(chosen.place, id) && chosen.case === null),
-      ...shown.map((one, i) => piece(g, one, 15 + i * step, 103, 0.66, id, { place: null, case: null }, aims, spot, RIVAL, alike[i]!)),
-      ...(more ? [moreTag(17 + shown.length * step, 86, more, Math.max(1, 1 / spot.scale))] : []));
+      hit(`place-d${seat}`, 0, 0, RIVAL.width, Math.max(RIVAL.height, finger / spot.scale), `Участок ${place(seat, g)}, ${chief(seat, g)}: баллы ${count(d.points)}, открытых дел ${d.open.length}${noted(g, seat)}${offered(aims.seats.get(seat))}`, () => does.pick(id, null), samePlace(chosen.place, id) && chosen.case === null),
+      ...shown.map((one, i) => piece(g, one, feet(i).x, feet(i).y, 0.66, id, owed ? chosen : { place: null, case: null }, aims, spot, RIVAL, alike[d.open.indexOf(one)]!, taken ? null : stall?.areas[i] ?? null)),
+      ...(more ? [moreTag(row ? 17 + shown.length * step : last.x, last.y - 17, more, grown)] : []));
     node.setAttribute('class', seatClass(faceOf(g, seat), automat));
     node.id = `yard-${seat}`;
     return node;
@@ -294,7 +331,8 @@ export function board(does: BoardDoes): Board {
     const node = at(spot.x - (OWN.width * spot.scale) / 2, spot.y - (OWN.height * spot.scale) / 2, spot.scale,
       ...huts(d.residents.length, [[303, 62], [321, 58], [331, 72], [289, 58]], 2),
       at(33, 119, 1.22, office(faceOf(g, ME), false)),
-      ...(vetoed(g, ME) ? [vetoStamp(36, 84, 1.25)] : []),
+      ...(vetoed(g, ME) ? [vetoStamp(36, 84, 1.25)] : []), ...(d.branded ? [brandStamp(36, vetoed(g, ME) ? 108 : 84, 1.25)] : []),
+      ...slips(g, ME, spot, OWN, 16, 37, 1.3),
       ...signs(g, ME, c, [[84, 36], [115, 36]], 1.22),
       ...(d.plan ? [myPlan(d.plan, d.planDone, planCases)] : []),
       at(190, 61, 1.05, tray(d.folders)), at(219, 61, 1.05, safe(doors)),
@@ -302,7 +340,7 @@ export function board(does: BoardDoes): Board {
       at(176, 3, 1, line(100, d.streak, d.contracts)),
       plate(g, ME, 124, true, spot.scale),
       group('pens', ...Array.from({ length: actions }, (_, i) => at(294 + i * 15, 24, 1, pen()))),
-      hit('place-d0', 0, 0, OWN.width, OWN.height, `Ваш участок ${place(ME, g)}: баллы ${count(d.points)}, печатей ${d.seals}, действий ${actions}, открытых дел ${d.open.length}`, () => does.pick(id, null), samePlace(chosen.place, id) && chosen.case === null),
+      hit('place-d0', 0, 0, OWN.width, OWN.height, `Ваш участок ${place(ME, g)}: баллы ${count(d.points)}, печатей ${d.seals}, действий ${actions}, открытых дел ${d.open.length}${noted(g, ME)}`, () => does.pick(id, null), samePlace(chosen.place, id) && chosen.case === null),
       ...shown.map((one, i) => {
         const height = Math.max(tokenHeight(one) + 4, finger / spot.scale);
         return piece(g, one, FIRST + i * step, 122, 1, id, chosen, aims, spot, OWN, alike[d.open.indexOf(one)]!, { x: FIRST + (i - 0.5) * step, y: 127 - height, w: step, h: height });
@@ -329,8 +367,10 @@ export function board(does: BoardDoes): Board {
     }
     // Подпись — у ног зверя, но не на нём самом; касание по нему — тоже подпись.
     if (spot && sign && !sign.why) {
-      const beast = pieceRect(spot), side = (pillWidth(sign.words) * k) / 2 - 20 * k;
-      add(sign, { x: spot.x, y: spot.y + 14 * k }, { x: beast.x - side, y: beast.y, w: beast.w + 2 * side, h: beast.h }, { sign: true });
+      const beast = pieceRect(spot), side = (pillWidth(sign.words) * k) / 2 - 20 * k, there = 'seat' in sign.at && sign.at.seat !== ME;
+      // По расписке — на чужом участке: жетон обязателен, а звери рядом заняли его целиком.
+      if (there) add(sign, { x: spot.x, y: spot.y + 14 * k }, beside(homeOf(sign.at), sign.words, k), { sign: true, must: true, reach: 46 });
+      else add(sign, { x: spot.x, y: spot.y + 14 * k }, { x: beast.x - side, y: beast.y, w: beast.w + 2 * side, h: beast.h }, { sign: true });
     }
     if (chips.length && chosen.place) {
       const home = homeOf(chosen.place), y = 'zone' in chosen.place ? home.y - 2 * k : chosen.place.seat === ME ? home.y : home.y + home.h - 14 * k;

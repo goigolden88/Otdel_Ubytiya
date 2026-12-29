@@ -240,7 +240,7 @@ summary { padding: 0.75rem 0; font-size: 1.125rem; font-weight: 700; cursor: poi
 .offer .plain:disabled, .bargain .plain:disabled { color: var(--ink-soft); border-color: var(--line); }
 /* Два условия рядом: баллы — на кнопке, под бледной — почему нельзя. */
 .bargain { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.125rem 0.5rem; }
-.bargain button { padding: 0.25rem; min-height: 2.75rem; line-height: 1.1; }
+.bargain button { padding: 0.25rem 0.125rem; min-height: 2.75rem; font-size: 1rem; line-height: 1.1; } /* «расписку» крупным шрифтом телефона — целиком */
 .bargain .sum { white-space: nowrap; }
 .bargain .why { line-height: 1.15; text-align: center; }
 .bargain .left { grid-column: 1; }

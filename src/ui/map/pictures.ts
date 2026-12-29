@@ -290,6 +290,25 @@ export const vetoStamp = (x: number, y: number, scale: number): SVGGElement => {
   return node;
 };
 
+// Клеймо «недобросовестный контрагент» — такой же оттиск; широкий шрифт его не раздвинет.
+export const brandStamp = (x: number, y: number, scale: number): SVGGElement => {
+  const words = text('label alarm', 0, 4.8, LABEL, 'клеймо', 'middle');
+  words.dataset.room = '45';
+  const node = at(x, y, scale, svg('g', { transform: 'rotate(-8)' },
+    ...strokes([['paper', box(-26, -9, 52, 18)], ['l alert', box(-23.8, -6.8, 47.6, 13.6)]]), words));
+  node.setAttribute('class', 'brand');
+  return node;
+};
+
+// Расписка — листок на булавке со знаком того, кто должен. Точка — середина.
+const SLIP = 'M-7.6 -9.8H7.6V6.6L4.2 10H-7.6Z', TORN = 'L-2 -5L1.8 0L-1.8 5L0 10';
+export const slip = (face: number): SVGGElement => group(`slip ${seatClass(face, false)}`,
+  ...strokes([['q shade', 'M-5.6 -7.8H9.6V12H-5.6Z'], ['paper', SLIP], ['own-fill', oval(0, -1.2, 5.4)]]),
+  at(0, -1.2, 1, emblem(face, false)), ...strokes([['l thin', 'M-4.6 7H2']]), svg('path', { class: 'red', d: oval(0, -9.8, 2) }));
+// …и его половина: порван пополам. side — −1 левая, 1 правая.
+export const slipHalf = (face: number, side: number): SVGGElement => group(`slip ${seatClass(face, false)}`,
+  ...strokes([['paper', side < 0 ? `M-7.6 -9.8H0${TORN}H-7.6Z` : `M7.6 -9.8H0${TORN}H4.2L7.6 6.6Z`], ['own-fill', side < 0 ? 'M-1.4 -6.2Q-5.4 -5 -5.4 -1.2Q-5.4 3 -1.4 3.8Z' : 'M2 -6.2Q5.4 -5 5.4 -1.2Q5.4 3 2 3.8Z']]));
+
 // Папка вместо тех, кто не поместился.
 export const moreTag = (x: number, y: number, more: number, k = 1): SVGGElement => at(x, y, k, ...strokes([['q shade', 'M-15 21V-13H20V21Z'], ['manila', 'M-18 18V-15H-7L-4 -19H18V18Z']]),
   text('label soft', 0, -3, LABEL, 'ещё', 'middle'), text('label strong', 0, 13, 16, String(more), 'middle'));

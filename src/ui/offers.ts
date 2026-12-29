@@ -103,7 +103,7 @@ export function neighbourWord(g: Game, seat: number): string {
   const kept = g.log.filter((e) => e.kind === 'repaid' && e.seat === seat).length;
   return [
     ...(kept ? [`Держал слово: ${kept} из ${kept}`] : []),
-    ...(owes ? [`Ещё должен: ${owes.to === ME ? 'вам' : chief(owes.to, g)}`] : []),
+    ...(owes ? [owes.to === ME ? 'Должен вам подпись' : `Ещё должен: ${chief(owes.to, g)}`] : []),
   ].join('. ') || 'Расписок не давал: слово не проверено';
 }
 

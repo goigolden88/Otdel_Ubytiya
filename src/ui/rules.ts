@@ -2,7 +2,7 @@
 // возвращают подсказки первой партии и зовут или отпускают советчика.
 
 import { LADDERS, NUMBERS } from '../data/numbers.ts';
-import { OPTIONS } from '../data/options.ts';
+import { OPTIONS, type Options } from '../data/options.ts';
 import { TABLES } from '../data/tables.ts';
 import type { AdviceMemory } from '../advice.ts';
 import type { Hints } from '../hints.ts';
@@ -30,9 +30,10 @@ function adviserSwitch(advice: AdviceMemory): HTMLElement {
   return node;
 }
 
-// section — раздел, ради которого открыли: он развёрнут.
-export function rulesScreen(hints: Hints, onBack: () => void, advice: AdviceMemory | null = null, open: string | null = null): HTMLElement {
-  const sections = rulesText(NUMBERS, LADDERS, TABLES, OPTIONS).map((section) => {
+// open — раздел, ради которого открыли: он развёрнут. options — ответы развилок, с которыми
+// начинают партии здесь: их может менять адрес (main.ts).
+export function rulesScreen(hints: Hints, onBack: () => void, advice: AdviceMemory | null = null, open: string | null = null, options: Partial<Options> = {}): HTMLElement {
+  const sections = rulesText(NUMBERS, LADDERS, TABLES, { ...OPTIONS, ...options }).map((section) => {
     const node = section.folded
       ? el('details', 'rules-part', el('summary', '', section.title), ...body(section))
       : el('section', 'rules-part', el('h2', '', section.title), ...body(section));

@@ -16,6 +16,8 @@ export type Step = { actor: number | null } & (
   | { kind: 'settle' | 'send'; case: Case; at: PlaceId; to: number }
   | { kind: 'refuse'; case: Case; at: PlaceId; to: number } // сосед отказал: сходил и вернулся
   | { kind: 'stamp'; seat: number; words: string }          // оттиск на участке
+  | { kind: 'repay'; case: Case; at: PlaceId; seat: number; to: number } // подпись по расписке: дело — кредитора, листок снят
+  | { kind: 'void' | 'suit'; seat: number; to: number }     // расписка seat у to погасла сама или порвана: иск
   | { kind: 'folder' | 'door' | 'flag' | 'ban' | 'opened'; seat: number }
   | { kind: 'complaint'; seat: number; to: number });
 
@@ -57,6 +59,17 @@ export function story(was: Game, now: Game): Step[] {
         out.push({ actor, kind: 'sign', ...spot });
         break;
       }
+      case 'repaid': {
+        const spot = spots.get(e.case);
+        if (!spot) break;
+        spot.case = { ...spot.case, signs: e.signs };
+        out.push({ actor, kind: 'repay', ...spot, seat: e.seat, to: e.to });
+        break;
+      }
+      case 'noteVoid':
+      case 'sued':
+        out.push({ actor, kind: e.kind === 'sued' ? 'suit' : 'void', seat: e.seat, to: e.to });
+        break;
       case 'closed': {
         const spot = spots.get(e.case.id);
         spots.delete(e.case.id);

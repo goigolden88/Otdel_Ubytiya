@@ -404,7 +404,7 @@ function repay(g: Game, seat: number, id: number): void {
 }
 
 // Сколько действий досталось на этот ход: в turn — уже остаток, начальное число — в журнале.
-function actionsGiven(g: Game): number {
+export function actionsGiven(g: Game): number {
   for (let i = g.log.length - 1; i >= 0; i--) {
     const e = g.log[i]!;
     if (e.kind === 'turn') return e.actions;

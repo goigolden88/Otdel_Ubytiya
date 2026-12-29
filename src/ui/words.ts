@@ -34,6 +34,8 @@ export type Seating = Pick<Game, 'players' | 'faces'>;
 export const faceOf = ({ faces }: Seating, seat: number): number => faces?.[seat] ?? seat;
 export const chief = (seat: number, g: Seating): string =>
   (isAutomat(seat, g.players) ? SMEZHNIK : seat === ME ? YOU : CHIEFS[faceOf(g, seat)]!);
+// Кому — местоимением: «Сова: … ей −3», «Крот: … ему −3».
+export const dative = (seat: number, g: Seating): string => (/[ая]$/.test(chief(seat, g)) ? 'ей' : 'ему');
 // «Опушка»; у «Смежника» участок — он сам.
 export const place = (seat: number, g: Seating): string =>
   `«${isAutomat(seat, g.players) ? SMEZHNIK : DISTRICTS[faceOf(g, seat)]!}»`;

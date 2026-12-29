@@ -383,13 +383,15 @@ test('слово соседа — четыре вида; погасшая сам
   assert.equal(neighbourWord(log({ kind: 'noteVoid', seat: 1, to: ME }, kept(2)), 1), 'Расписок не давал: слово не проверено');
   assert.equal(neighbourWord(log(kept(1), kept(1), { kind: 'noteVoid', seat: 1, to: ME }), 1), 'Держал слово: 2 из 2');
   assert.equal(neighbourWord(with1(g, { owes: { to: 3, quarter: 2 } }), 1), 'Ещё должен: Выдра');
-  assert.equal(neighbourWord(with1(g, { owes: { to: ME, quarter: 2 } }), 1), 'Ещё должен: вам');
+  assert.equal(neighbourWord(with1(g, { owes: { to: ME, quarter: 2 } }), 1), 'Должен вам подпись');
   assert.equal(neighbourWord(with1(log(kept(1)), { owes: { to: 3, quarter: 2 } }), 1), 'Держал слово: 1 из 1. Ещё должен: Выдра');
   assert.equal(neighbourWord(with1(log(kept(1)), { branded: true }), 1), 'Клеймо: не держит');
-  // На листе участка — то же; без расписок о слове не говорят.
-  const page = field({ ...noted(), game: with1(g, { branded: true }) });
-  page.press('place-d1');
-  assert.match(page.text('panel'), /Клеймо: не держит/);
+  // На листе участка — то же, а клеймо — с тем, чем оно грозит; без расписок о слове не говорят.
+  for (const [change, words] of [[{ branded: true }, /Клеймо: расписок не берут, за переселение просят печать/], [{ owes: { to: ME, quarter: 2 } }, /Должен вам подпись/]] as const) {
+    const page = field({ ...noted(), game: with1(g, change) });
+    page.press('place-d1');
+    assert.match(page.text('panel'), words);
+  }
   const plain = field({ ...party(4), read: 1 });
   plain.press('place-d1');
   assert.doesNotMatch(plain.text('panel'), /слово|[Рр]асписк/);

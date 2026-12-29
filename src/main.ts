@@ -92,7 +92,7 @@ function build(screen: Screen): HTMLElement {
     const { game, watch = false, decisions } = report;
     return reportScreen(game, () => start({ players: game.players, own: null, adviser: advice.on(), watch }), toTitle, decisions);
   }
-  if (screen === 'rules') return rulesScreen(hints, back, advice, section);
+  if (screen === 'rules') return rulesScreen(hints, back, advice, section, rules);
   if (screen === 'news') {
     const fresh = unseen(NEWS, seenNews());
     markNews(NEWS);
