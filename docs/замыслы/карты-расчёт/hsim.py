@@ -12,9 +12,11 @@ P=dict(bans=2, ap=3, cards=2, zone_share=.45, zone_cap=2, start=2, seal0=1, seal
        special=1, rotate=True, notes=True, deck=True, goal='points', dice=True, events=True, counter=True,
        quarters={2:8,3:7,4:7,5:6,6:6}, zones={2:2,3:3,4:3,5:4,6:5}, auto={2:1},
        iou_cut=0, debt_fee=3, debt_gain=1, debt_last=1, card_fee=1, card_gain=1, card_veto=1, brand=True, hand=0, k_brand=.3, k_price=1, k_give=2, k_sly=.6, cardset=(), give='set', when=(0,), back='second', trip='swap', checkany=True, only=None, k_hold=.35, auto_trip=True, nofakes2=False, swap_con=False, dirty=False, ban2=(), k_hit=.36, checktrip=True,
-       draft='', row=3, copies=4, tempo='each', limit=2, full='skip', first='pts', row_fee=0, peek=1, last_draw=True, no=(), seize_open=False, candy_cut=1, candy_con=True, sick_end=True, k_keep=.1, k_miss=.25, mask=False, gift=None, only_card=None, fate=None, log=None)
+       draft='', row=3, copies=3, tempo='three', when_draw='quarter', fresh2=False, no2=(), limit=2, full='skip', first='pts', row_fee=0, peek=1, last_draw=True, no=(), seize_open=False, candy_cut=1, candy_con=False, sick_end=True, sick_aud='', back_fee=0, check_price=False, check_last=False, prot='auto', spy='take', guar=False, k_keep=.1, k_miss=.25, mask=False, gift=None, only_card=None, fate=None, log=None)
 # draft — общая колода («Доска и Канцелярия»): '' — нет, 'blind' — все втёмную, 'row' — открытый ряд, 'both' — ряд или Канцелярия на выбор. tempo — когда берут (TEMPO); row — карт в ряду; copies — штук каждого вида; limit — сколько держат;
 # full — на руке полно: 'skip' — не берёт, 'burn' — берёт и сбрасывает худшую; first — кто выбирает первым; row_fee — печатей за карту из ряда; peek — сколько карт Канцелярии смотрят, чтобы оставить одну; no — каких видов нет.
+# prot — защитная: 'auto' — «Больничный», срабатывает сам, 'void' — «Утратило силу» из независимого отчёта; sick_aud — от чего: 'all' — и от ревизии, 'kl' — только от кляуз, '' — приписок не касается; spy — «Выемка»: 'take' — забрать, 'query' — «Запрос»: увидеть и сжечь за печать
+# back_fee — баллов за «Задним числом»; check_price — «Справка» на чужом деле поднимает и баллы; guar — вместо «Конфет» «Гарантийное письмо»; when_draw — 'quarter' или 'turn' (в начале своего хода); fresh2 — вдвоём ряд меняют целиком; no2 — чего нет вдвоём
 # k_keep — цена «поберечь», k_miss — цена зевка соперника; mask — на чужом ходу закрытая карта заменена знаком «?» (проверка, что боты не подглядывают); gift, only_card, fate — опыты: подарок месту, одна и та же карта, удачный или неудачный расклад
 # Последняя строка P — расписки. Переселить под расписку — баллы дела −iou_cut вместо −move_cut и без печати, а за должником подпись на деле хозяина до конца следующего хода. debt_… — иск; card_… — «Взыскание»,
 # debt_last — вместо него в последнем квартале; brand — с клеймом расписок не берут, а печать за переселение просят всегда; hand — карт на руку за партию
@@ -102,19 +104,20 @@ def game(st,rng,P=P):
     # Этап 2. owe[i] — (кому, квартал): за i одна подпись на деле кредитора
     notes=P['notes']; owe=[None]*n; brand=set(); honor=[HONOR.get(s,'gain') for s in st]; host=[HOST.get(s,'tariff') for s in st]; hand=[[] for _ in N]
     closed=[[] for _ in N]; deck2=[]; row=[]; burnt=[]; secret=[None]*n; got=[[] for _ in N]
-    kinds=[k for k in CARDS if k not in P['no'] and (n>2 or k!='trip')] if P['draft'] else []
+    kinds=[k for k in CARDS if k not in P['no'] and (n>2 or k!='trip' and k not in P['no2'])] if P['draft'] else []
     if kinds: deck2=kinds*P['copies']; rng.shuffle(deck2)
     def use(i,k):                                       # карта сыграна: закрытая — раньше открытой
         hand[i].remove(k); S['карта: '+k]+=1
         if k in closed[i]: closed[i].remove(k)
         if P['draft']: burnt.append(k)
     def shield(i,why):                                  # «Больничный» срабатывает сам: первая неудача не считается, карта сгорает
+        if P['prot']!='auto': return False
         if P['draft'] and 'sick' in hand[i]: use(i,'sick')
         elif P['mask'] and secret[i] and 'sick' in secret[i]: secret[i].remove('sick'); closed[i].pop(); hand[i].remove('?'); burnt.append('sick'); S['карта: sick']+=1
         else: return False
         S['больничный: '+why]+=1; return True
     lying=lambda j,k: hand[j].count(k)>closed[j].count(k)   # лежит открыто: видят все
-    fear=lambda i: .4 if P['draft'] and 'sick' in hand[i] else 1   # со своим «Больничным» провал не страшен, но карта одна
+    fear=lambda i: .4 if P['draft'] and P['prot']=='auto' and 'sick' in hand[i] else 1   # со своим «Больничным» провал не страшен, но карта одна
     def draw():
         if not deck2 and burnt: deck2.extend(burnt); burnt.clear(); rng.shuffle(deck2); S['перетасовок']+=1
         return deck2.pop() if deck2 else None
@@ -122,7 +125,7 @@ def game(st,rng,P=P):
     def worth(i,k):
         x=W0[i][k]; ends=q>=Q-1
         if k=='trip' and (ends or i in brand) or k=='seize' and ends: return 0
-        if k=='sick': x+=.6*(fake[i]>1 or doors[i]>0)*(not ends)-(.8 if ends else 0)
+        if k=='sick': x+=.6*(fake[i]>1 or doors[i]>0)*(not ends)*(P['sick_aud']=='all')-(.8 if ends else 0)
         if k=='seize' and not any(closed[j] for j in N if j!=i) and not P['seize_open']: x*=.6
         if ends and k=='check': x*=.7
         return max(0,x*(.7 if k in hand[i] else 1))
@@ -138,14 +141,17 @@ def game(st,rng,P=P):
         e=0; left=1.
         for k,v in sorted(u.items(),key=lambda x:worth(i,x[0])): lo=1-left; hi=lo+v/t; e+=(hi**m-lo**m)*worth(i,k); left-=v/t
         return e
+    refreshed=False
     def deal(i):
+        nonlocal refreshed
         mode=MODE.get(st[i],''); want=mode[5:] if mode.startswith('draw ') else ''
         if mode=='skip': return
         if len(hand[i])>=P['limit'] and P['full']=='skip': S['не взял: рука полна']+=1; return
-        while len(row)<(P['row'] if P['draft']!='blind' else 0):
+        while len(row)<(P['row'] if P['draft']!='blind' else 0) and not (n==2 and P['fresh2'] and refreshed):
             k=draw()
             if k is None: break
             row.append(k)
+        refreshed=True
         if P['fate'] and P['fate'][0]==i:               # опыт: из трёх раскладов — лучший или худший для этого места
             pool=row+deck2; best=None
             for _ in range(3):
@@ -194,17 +200,17 @@ def game(st,rng,P=P):
         return e/6
     def open_safe(i,k):                                 # вскрыли сейф: пропало всё, и штраф за каждую
         S['вскрыто сейфов']+=1; S['вскрыт: '+k]+=1; gain(i,-P['safe_fee']*safe[i],'провалы'); safe[i]=0; doors[i]=0
-    def caught(i,d):                                    # проверка: бросок + папки отчёта сверх первой >= aud; хозяин может отбиться печатью. Чистая 6 — нашли и сейф
+    def caught(i,d,by=''):                                    # проверка: бросок + папки отчёта сверх первой >= aud; хозяин может отбиться печатью. Чистая 6 — нашли и сейф
         s=d+fake[i]-1; hit=d>=P['aud_sure'] and safe[i]>0
         bad=d!=1 and s>=P['aud'] and fake[i] and not(s==P['aud'] and d<P['aud_sure'] and seals[i])
-        if (bad or hit) and (q<Q-1 or P['sick_end']) and shield(i,'проверка'): return False
+        if (bad or hit) and (P['sick_aud']=='all' or P['sick_aud']=='kl' and by) and (q<Q-1 or P['sick_end']) and shield(i,'проверка'): return False
         if d>=P['aud_sure'] and doors[i]: open_safe(i,'проверкой')
         if d==1 or s<P['aud'] or not fake[i]: return hit
         if s==P['aud'] and d<P['aud_sure'] and seals[i]: seals[i]-=1; S['отбились печатью']+=1; return False
         S['поймано приписок']+=1; k=max(1,fake[i]//2); fake[i]-=k; gain(i,-P['found_fee'],'провалы'); return True
     def fake_loss(i,o,s):                               # чего ждать от проверок: хозяин считает по оставшимся кварталам
         t=tot('step',o+s); rest=max(0,Q-1-q)
-        return fear(i)*P['k_loss']*(min(5,o)/6*(1+.35*rest)*(t-tot('step',o+s-max(1,o//2))+P['found_fee'] if o else 0)+(1/6+.15*rest if s else 0)*(t-tot('step',o)+P['safe_fee']*s))
+        return (fear(i) if P['sick_aud']=='all' else 1)*P['k_loss']*(min(5,o)/6*(1+.35*rest)*(t-tot('step',o+s-max(1,o//2))+P['found_fee'] if o else 0)+(1/6+.15*rest if s else 0)*(t-tot('step',o)+P['safe_fee']*s))
     safe_worth=lambda i: tot('step',fake[i]+safe[i])-tot('step',fake[i])+P['safe_fee']*safe[i]
     pb=lambda i,c: P['plan_bonus']/P['plan_need'] if plan[i] in c[0] else 0
     val=lambda c: V[c[1]]
@@ -241,9 +247,12 @@ def game(st,rng,P=P):
                 hand[i]+= list(P['cardset']) if P['give']=='set' else [rng.choice(P['cardset'])]
         if kinds and TEMPO[P['tempo']](q,Q) and (P['last_draw'] or q<Q-1):
             turn=[(q+h)%n for h in N]; score=dict(pts=lambda i: pts[i],shown=lambda i: shown(None,i),leader=lambda i: -pts[i],seat=lambda i: 0)[P['first']]
-            for i in sorted(turn,key=score): deal(i)
+            if n==2 and P['fresh2']: burnt.extend(row); row.clear(); refreshed=False
+            S['первый '+st[min(turn,key=score)]]+=1; ahead=max(N,key=lambda i: shown(None,i)); S['первый — лидер']+=min(turn,key=score)==ahead; S['раздач']+=1
+            for i in sorted(turn,key=score) if P['when_draw']=='quarter' else (): deal(i)
         if P['gift'] and q==P['gift'][2]: i=P['gift'][0]; hand[i].append(P['gift'][1]); closed[i].append(P['gift'][1])
         for i in [(q+h)%n if P['rotate'] else h for h in N]:
+            if kinds and P['when_draw']=='turn' and TEMPO[P['tempo']](q,Q): deal(i)
             if P['mask']:
                 for j in N:
                     if j!=i: secret[j]=closed[j]; hand[j]=list((collections.Counter(hand[j])-collections.Counter(closed[j])).elements())+['?']*len(closed[j]); closed[j]=['?']*len(closed[j])
@@ -295,17 +304,17 @@ def game(st,rng,P=P):
                             disc=1 if r<=ap or not ap else 0 if last else (.8 if own else .3)
                             opts.append((full/r*disc+(pv/need if own and need else 0)-(pv if not own and need+1>ap else 0),'sign',pl,c))
                         if P['dice'] and not quiet and 'force' in does and 'force' not in used and not v_('force') and r>1:
-                            opts.append((ev_roll(i,c[2],full+P['force_plus'],(1.2+c[2]*1.5+P['court_fee'])*fear(i))-b['margin']-pv,'force',pl,c))
+                            opts.append((ev_roll(i,max(0,c[2]),full+P['force_plus'],(1.2+max(0,c[2])*1.5+P['court_fee'])*fear(i))-b['margin']-pv,'force',pl,c))
                     th=sorted([c for c in pl if c[1]<=P['meet_thick']],key=lambda c:-val(c)-pb(i,c))[:P['meet_max']]
                     if th and P['dice'] and not quiet and 'meet' in does and 'meet' not in used and not v_('meet'):
-                        opts.append((ev_roll(i,sum(c[2] for c in th),sum(val(c)+pb(i,c) for c in th),1.2*fear(i),P['meet_need'])-b['margin']-pv,'meet',pl,th))
+                        opts.append((ev_roll(i,sum(max(0,c[2]) for c in th),sum(val(c)+pb(i,c) for c in th),1.2*fear(i),P['meet_need'])-b['margin']-pv,'meet',pl,th))
                 if P['dice'] and not quiet and 'raid' in does and 'raid' not in used and not v_('meet') and ap>=P['raid_ap']:
                     for z in zone:
-                        th=sec[i]+z; sg=sum(c[2] for c in th)
+                        th=sec[i]+z; sg=sum(max(0,c[2]) for c in th)
                         if th: opts.append((ev_roll(i,min(P['raid_signs'],sg),sum(P['raid_val']+(c[1]>=3)*P['raid_thick']+pb(i,c)+(jub if c[1]>=3 else 0) for c in th)+.5*len(sec[i]),(P['raid_fee']+1.3+.9*seals[i]+1.5*sg+safe_worth(i))*fear(i),P['raid_need'])-b['margin']-pv,'raid',z,th))
                 if 'move' in does and not v_('move'):
                     for j in {(i+1)%na,(i-1)%na}-{i}:
-                        candy=cards and not played and 'candy' in hand[i] and mode!='none'
+                        guar=cards and not played and 'candy' in hand[i] and mode!='none' and P['guar'] and i in brand; candy=cards and not played and 'candy' in hand[i] and mode!='none' and not P['guar']
                         if took[j]>=P['host_cap'] and not candy or notes and j<n and host[j]=='loner': continue
                         for pl,c in [(sec[i],c) for c in sec[i]]+[(z,c) for z in zone for c in z]:
                             if not legal(c,j): continue
@@ -318,7 +327,7 @@ def game(st,rng,P=P):
                             if not notes or j>=n:
                                 if fee and not seals[i]: continue
                                 opts.append((up-fee*.9,'move',j,(pl,c,fee))); continue
-                            if not last and i not in brand and owe[i] is None and sec[j]: opts.append((up+val(c)-P['iou_cut']-max(1,val(c)-P['move_cut'])-iou_price(i,j),'move',j,(pl,c,2)))
+                            if not last and (i not in brand or guar) and owe[i] is None and sec[j]: opts.append((up+val(c)-P['iou_cut']-max(1,val(c)-P['move_cut'])-iou_price(i,j),'move',j,(pl,c,2)))
                             if not fee: opts.append((up,'move',j,(pl,c,0))); continue
                             if seals[i]: opts.append((up-.9,'move',j,(pl,c,1)))
                             if P['hand'] and 'trip' in hand[i] and not played: opts.append((up-.6,'move',j,(pl,c,3)))
@@ -328,12 +337,12 @@ def game(st,rng,P=P):
                     if safe[i]<P['safe_cap'] and ap>=P['safe_ap']: opts.append((up-fake_loss(i,fake[i],safe[i]+1)+now-1.3*P['safe_ap'],'hide',None,None))
                 if P['counter'] and 'audit' in does and 'audit' not in used and not (last and P['stop']):
                     for j in N:
-                        if j==i or lying(j,'sick'): continue
+                        if j==i or P['sick_aud'] and P['prot']=='auto' and lying(j,'sick'): continue
                         if fake[j]>=2: opts.append((audit_ev(i,j),'audit',j,None))
                         if doors[j]: opts.append((crack_ev(i,j),'crack',j,None))
                 if P['counter'] and 'send' in does and 'send' not in used:
                     for j in {(i+1)%n,(i-1)%n}-{i}:
-                        if not lying(j,'sick') and pen[j]>=2 and (j==top or n==2) and len(sec[j])<=P['slack']:
+                        if not (P['prot']=='auto' and lying(j,'sick')) and pen[j]>=2 and (j==top or n==2) and len(sec[j])<=P['slack']:
                             for z in zone:
                                 for c in z:
                                     if not legal(c,j): opts.append((c[1]*.6/(1 if n==2 else 1.5)-pv,'send',j,(z,c)))
@@ -345,17 +354,21 @@ def game(st,rng,P=P):
                 if cards and not played:
                     if 'check' in hand[i]:
                         for j in N:
-                            if j==i or lying(j,'sick') or not(j==top or n==2 or mode=='bully' or n==3 and pen[j]>=2): continue
+                            if last and P['draft'] and not P['check_last']: break
+                            if j==i or P['prot']=='auto' and lying(j,'sick') or not(j==top or n==2 or mode=='bully' or n==3 and pen[j]>=2): continue
                             for c in sec[j]:
                                 if c[1]<max(V):
                                     near=pen[j]>=1 and len(sec[j])<=2 and not last
                                     x=(P['k_hit']*mar('pen_step',pen[j]) if near else 0)-(.3 if c[1]==1 else 0)
                                     if last and c[1]-c[2]==1: x=1.2
                                     opts.append((x/(1 if n==2 else 1.5)-hold*.5+(.5 if mode=='bully' else 0),'check',j,c))
+                    if P['prot']=='void' and 'sick' in hand[i] and mode!='none':
+                        bad=[c for c in sec[i] if c[2]<0]; x=max([dict(force=2,meet=2,move=1.5,sign=2)[k] for k in COURT if v_(k) and (k in does)] or [0])
+                        opts.append((max(x,1.5*bool(bad)+(.5*mar('pen_step',pen[i]) if bad and clean else 0),.9*(seals[i]<P['seal_cap']))-hold,'void',None,bad if bad and not x else None))
                     if 'seize' in hand[i] and not last and mode!='none':      # «Выемка»: какая карта — узнает потом; ждёт среднюю
                         for j in N:
                             pool=hand[j] if P['seize_open'] else closed[j]
-                            if j!=i and pool: opts.append((.7*blind(i)+1.2*(1 if n==2 else (2 if j==top else 1)/(n-1))-.9/max(1,n-1)-hold,'seize',j,None))
+                            if j!=i and pool: opts.append((.7*blind(i)*(P['spy']=='take')+1.2*(1 if n==2 else (2 if j==top else 1)/(n-1))-.9/max(1,n-1)-hold,'seize',j,None))
                     if 'trip' in hand[i] and P['trip']=='swap':
                         for j in {(i+1)%na,(i-1)%na}-{i}:
                             for c in sec[i]:
@@ -379,9 +392,9 @@ def game(st,rng,P=P):
                 if b['love']: opts=[(o[0]+b['love'].get('fake' if o[1]=='hide' else o[1],0),)+o[1:] for o in opts]
                 more=cards and not played and P['back']=='second' and 'back' in hand[i] and len(used)==P['special'] and not used&set(P['ban2'])
                 tripmove=cards and not played and P['trip']=='free' and 'trip' in hand[i]
-                if more or tripmove: opts=[((o[0]-hold-(b['love'].get(o[1],0) if P['draft'] else 0),)+o[1:] if o[1] not in ('sign','check','pay','swap') and len(used)==P['special'] and (more or o[1]=='move') else o) for o in opts]
+                if more or tripmove: opts=[((o[0]-hold-P['back_fee']-(b['love'].get(o[1],0) if P['draft'] else 0),)+o[1:] if o[1] not in ('sign','check','pay','swap') and len(used)==P['special'] and (more or o[1]=='move') else o) for o in opts]
                 opts=[o for o in opts if not(o[1]=='move' and o[3][2]==5 and len(used)==P['special'])]
-                opts=[o for o in opts if o[0]>0 and (ap>0 or o[1] in ('fake','check','swap','seize')) and (o[1] in ('sign','check','pay','swap','seize') or len(used)<P['special'] or len(used)==P['special'] and (more or tripmove and o[1]=='move') and not (len(used)==P['special'] and o[1] in P['ban2']) and not (o[1] in used or {o[1],*used}=={'fake','hide'} and P['nofakes2']))]
+                opts=[o for o in opts if o[0]>0 and (ap>0 or o[1] in ('fake','check','swap','seize','void')) and (o[1] in ('sign','check','pay','swap','seize','void') or len(used)<P['special'] or len(used)==P['special'] and (more or tripmove and o[1]=='move') and not (len(used)==P['special'] and o[1] in P['ban2']) and not (o[1] in used or {o[1],*used}=={'fake','hide'} and P['nofakes2']))]
                 if not opts: break
                 o=rng.choice(opts) if rng.random()<SLIP.get(st[i],0) else max(opts,key=lambda o:(o[0],rng.random()))
                 _,a,pl,c=o
@@ -398,10 +411,21 @@ def game(st,rng,P=P):
                 if a=='check' and pl==i: S['справка себе']+=1
                 if a=='check':
                     use(i,'check'); note('check',o[0]); played=True; S['справка чужому']+=1
-                    if any(c is x for j in N if j!=i for x in sec[j]) and shield(next(j for j in N if any(c is x for x in sec[j])),'справка'): continue
+                    if shield(pl,'справка'): continue
+                    if P['draft'] and not P['check_price']: c[2]-=1; continue
                     if c[1]<max(V): c[1]+=1
                     else: c[2]=max(0,c[2]-1)
                     continue
+                if a=='void':
+                    use(i,'sick'); played=True
+                    if c: c[0][2]+=1; S['силу утратила справка']+=1
+                    elif any(v_(k) for k in COURT): veto[i].clear(); S['силу утратило вето']+=1
+                    else: seals[i]=min(P['seal_cap'],seals[i]+1); S['силу утратило ничего']+=1
+                    continue
+                if a=='seize' and P['spy']=='query':     # «Запрос с уведомлением»: увидеть и сжечь — печать хозяину
+                    use(i,'seize'); note('seize',o[0]); played=True; x=rng.randrange(len(closed[pl])); k=closed[pl].pop(x); hand[pl].remove(k)
+                    if P['mask']: k=secret[pl].pop(x)
+                    burnt.append(k); seals[pl]=min(P['seal_cap'],seals[pl]+1); continue
                 if a=='seize':
                     use(i,'seize'); note('seize',o[0]); played=True
                     if P['seize_open']: k=max(hand[pl],key=lambda k: worth(i,k) if k!='?' else blind(i)); x=rng.randrange(len(closed[pl])) if k in closed[pl] else None
@@ -424,14 +448,14 @@ def game(st,rng,P=P):
                     continue
                 if len(used)==P['special']:
                     if a=='move' and P['trip']=='free' and 'trip' in hand[i]: hand[i].remove('trip'); played=True; S['карта: trip']+=1
-                    else: use(i,'back'); note('back',o[0]+hold); played=True
+                    else: use(i,'back'); note('back',o[0]+hold); gain(i,-P['back_fee'],'карты'); played=True
                     S['второе: '+a]+=1
                 used.add(a)
                 if a=='audit':
-                    S['кляузы']+=1; ok=caught(pl,rng.randint(1,6)); S['броски']+=1; gain(i,P['hunter'] if ok else -P['hunter_fee'],'кляузы'); continue
+                    S['кляузы']+=1; ok=caught(pl,rng.randint(1,6),'кляуза'); S['броски']+=1; gain(i,P['hunter'] if ok else -P['hunter_fee'],'кляузы'); continue
                 if a=='crack':
                     S['жалобы на сейф']+=1; ok,_=roll(i,0,P['safe_need'])
-                    if ok and safe[pl] and shield(pl,'сейф'): ok=0
+                    if ok and safe[pl] and P['sick_aud'] and shield(pl,'сейф'): ok=0
                     if ok:
                         found=safe[pl]; open_safe(pl,'кляузой')
                         if found: gain(i,P['safe_gain']*found,'кляузы'); continue
@@ -439,19 +463,19 @@ def game(st,rng,P=P):
                     gain(i,-P['hunter_fee'],'кляузы'); continue
                 clean=False                             # вымпел — только за ход на одной бумаге
                 if a=='force':
-                    S['выезды']+=1; ok,d=roll(i,c[2])
+                    S['выезды']+=1; ok,d=roll(i,max(0,c[2]))
                     if ok: pl.remove(c); close(i,c,val(c)+P['force_plus']+(jub if c[1]>=3 else 0),'выездом')
                     elif shield(i,'суд'): pass
                     else:
                         S['суды']+=1; veto[i][rng.choice(COURT)]=q+(P['veto_lost'] if d==1 else P['veto']); c[2]=0; gain(i,-P['court_fee'],'провалы')
                         if d==1: pl.remove(c); S['зверь выиграл дело']+=1
                 elif a=='meet':
-                    S['собрания']+=1; ok,d=roll(i,sum(x[2] for x in c),P['meet_need'])
+                    S['собрания']+=1; ok,d=roll(i,sum(max(0,x[2]) for x in c),P['meet_need'])
                     if ok:
                         for x in c: pl.remove(x); close(i,x,val(x),'собранием')
                     elif not shield(i,'собрание'): cons(i,c[0])
                 elif a=='raid':
-                    S['самовывозы']+=1; ok,d=roll(i,min(P['raid_signs'],sum(x[2] for x in c)),P['raid_need'])
+                    S['самовывозы']+=1; ok,d=roll(i,min(P['raid_signs'],sum(max(0,x[2]) for x in c)),P['raid_need'])
                     if ok:
                         S['самовывозы удачные']+=1; sec[i].clear(); pl.clear()
                         for x in c: close(i,x,P['raid_val']+(x[1]>=3)*P['raid_thick']+(jub if x[1]>=3 else 0),'самовывозом')
@@ -470,9 +494,10 @@ def game(st,rng,P=P):
                     z,x,fee=c; z.remove(x); took[pl]+=1; con[i]+=fee!=5 or P['candy_con']; close(i,x,val(x)-P['iou_cut'] if fee==2 else max(1,val(x)-P['candy_cut']) if fee==5 else max(1,val(x)-P['move_cut']),'переселением')
                     if pl<n:
                         x[2]=0; res[pl].append(x); gain(pl,P['host_gain'],'хозяину')
+                        if fee==2 and i in brand and P['guar']: use(i,'candy'); played=True; seals[pl]=min(P['seal_cap'],seals[pl]+1)
                         if fee==2: owe[i]=(pl,q); S['расписки']+=1; S['взял расписку '+st[pl]]+=1; S['дал расписку '+st[i]]+=1
                         elif fee==3: hand[i].remove('trip'); played=True; S['карта: trip']+=1
-                        elif fee==5: seals[pl]=min(P['seal_cap'],seals[pl]+1); gain(pl,P['candy_gain'],'хозяину')
+                        elif fee==5: seals[pl]=min(P['seal_cap'],seals[pl]+1)
                         elif fee: seals[i]-=1; seals[pl]=min(P['seal_cap'],seals[pl]+1); S['печать хозяину']+=1
                     elif fee!=5: seals[i]-=1
                     if fee==5: use(i,'candy'); note('candy',o[0]+hold); played=True
