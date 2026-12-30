@@ -89,7 +89,7 @@ function forCase(party: Party, c: Case, here: PlaceId, inZone: boolean, does: Ai
     seats.set(to, {
       id: `go-${kind}-${to}`, at: { seat: to }, icon: kind, why: offer.why, run: () => does.deal(kind, c.id, offer),
       note: [...offer.lines, ...(noted && !only ? [`Или ${noted}`] : [])].join('. '),
-      words: offer.why === alreadyHosted(g, to) ? hostedShort(g, to) : offer.why ? short(offer.why) :kind === 'send' ? 'переслать' : only ? only : offer.fee ? `за печать ${gain}` : `поселить ${gain}`,
+      words: offer.why === alreadyHosted(g, to) ? hostedShort(g, to) : offer.why ? short(offer.why) : kind === 'send' ? 'переслать' : only ? only : offer.fee ? `за печать ${gain}` : `поселить ${gain}`,
     });
   }
   const noForce = vetoReason(g, whyNot(g, { kind: 'force', case: c.id }));

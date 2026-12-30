@@ -11,7 +11,7 @@ import type { Case, Game, Move } from '../rules/types.ts';
 import { bargain } from './bargain.ts';
 import { habitChips } from './case.ts';
 import { button, el } from './dom.ts';
-import { conditions, moveOffers, moveTerms, neighbourWord, noteMeans, planBonus,sendOffers, type Offer } from './offers.ts';
+import { conditions, moveOffers, moveTerms, neighbourWord, noteMeans, planBonus, sendOffers, type Offer } from './offers.ts';
 import { caseFacts, late, term, type Sheet } from './sheet.ts';
 import { byGender, chief, count, place, side, signed } from './words.ts';
 

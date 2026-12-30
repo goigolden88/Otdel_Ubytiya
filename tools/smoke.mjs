@@ -19,7 +19,7 @@ import {
 
 const LIMIT_MS = 900_000;                   // весь прогон
 const PART_LIMIT_MS = 450_000;              // одна часть
-const SEED = 7;                            // в адресе страницы: партии прогона всегда одни и те же
+const SEED = 7;                             // в адресе страницы: партии прогона всегда одни и те же
 const web = path.join(ROOT, 'dist-web', 'otdel-ubytiya.html');
 
 let game = null;            // открытая сейчас игра — чтобы при провале показать экран
