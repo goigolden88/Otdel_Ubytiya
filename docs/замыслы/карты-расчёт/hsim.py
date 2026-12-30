@@ -12,11 +12,11 @@ P=dict(bans=2, ap=3, cards=2, zone_share=.45, zone_cap=2, start=2, seal0=1, seal
        special=1, rotate=True, notes=True, deck=True, goal='points', dice=True, events=True, counter=True,
        quarters={2:8,3:7,4:7,5:6,6:6}, zones={2:2,3:3,4:3,5:4,6:5}, auto={2:1},
        iou_cut=0, debt_fee=3, debt_gain=1, debt_last=1, card_fee=1, card_gain=1, card_veto=1, brand=True, hand=0, k_brand=.3, k_price=1, k_give=2, k_sly=.6, cardset=(), give='set', when=(0,), back='second', trip='swap', checkany=True, only=None, k_hold=.35, auto_trip=True, nofakes2=False, swap_con=False, dirty=False, ban2=(), k_hit=.36, checktrip=True,
-       draft='', row=3, copies=3, tempo='three', when_draw='quarter', fresh2=False, no2=(), limit=2, full='skip', first='pts', row_fee=0, peek=1, last_draw=True, no=(), seize_open=False, candy_cut=1, candy_con=False, sick_end=True, sick_aud='', back_fee=0, check_price=False, check_last=False, prot='auto', spy='take', guar=False, k_keep=.1, k_miss=.25, mask=False, gift=None, only_card=None, fate=None, log=None)
+       draft='', row=3, copies=3, tempo='three', when_draw='quarter', fresh2=False, no2=(), limit=2, full='skip', first='pts', row_fee=0, peek=1, last_draw=True, no=(), seize_open=False, candy_cut=1, candy_con=True, sick_end=True, sick_aud='', cash=False, back_fee=2, check_price=False, check_last=False, prot='void', spy='take', guar=False, k_keep=.1, k_back=1, candy_busy=False, k_miss=.25, mask=False, gift=None, only_card=None, fate=None, log=None)
 # draft — общая колода («Доска и Канцелярия»): '' — нет, 'blind' — все втёмную, 'row' — открытый ряд, 'both' — ряд или Канцелярия на выбор. tempo — когда берут (TEMPO); row — карт в ряду; copies — штук каждого вида; limit — сколько держат;
 # full — на руке полно: 'skip' — не берёт, 'burn' — берёт и сбрасывает худшую; first — кто выбирает первым; row_fee — печатей за карту из ряда; peek — сколько карт Канцелярии смотрят, чтобы оставить одну; no — каких видов нет.
 # prot — защитная: 'auto' — «Больничный», срабатывает сам, 'void' — «Утратило силу» из независимого отчёта; sick_aud — от чего: 'all' — и от ревизии, 'kl' — только от кляуз, '' — приписок не касается; spy — «Выемка»: 'take' — забрать, 'query' — «Запрос»: увидеть и сжечь за печать
-# back_fee — баллов за «Задним числом»; check_price — «Справка» на чужом деле поднимает и баллы; guar — вместо «Конфет» «Гарантийное письмо»; when_draw — 'quarter' или 'turn' (в начале своего хода); fresh2 — вдвоём ряд меняют целиком; no2 — чего нет вдвоём
+# cash — ненужную карту сдают за печать вместо розыгрыша; back_fee — баллов за «Задним числом»; check_price — «Справка» на чужом деле поднимает и баллы; guar — вместо «Конфет» «Гарантийное письмо»; when_draw — 'quarter' или 'turn' (в начале своего хода); fresh2 — вдвоём ряд меняют целиком; no2 — чего нет вдвоём
 # k_keep — цена «поберечь», k_miss — цена зевка соперника; mask — на чужом ходу закрытая карта заменена знаком «?» (проверка, что боты не подглядывают); gift, only_card, fate — опыты: подарок месту, одна и та же карта, удачный или неудачный расклад
 # Последняя строка P — расписки. Переселить под расписку — баллы дела −iou_cut вместо −move_cut и без печати, а за должником подпись на деле хозяина до конца следующего хода. debt_… — иск; card_… — «Взыскание»,
 # debt_last — вместо него в последнем квартале; brand — с клеймом расписок не берут, а печать за переселение просят всегда; hand — карт на руку за партию
@@ -52,9 +52,9 @@ HAND=['back','trip','check']                             # «Задним чис
 
 CARDS=HAND+['sick','candy','seize']                      # «Больничный», «Коробка конфет», «Выемка»
 TEMPO=dict(each=lambda q,Q: q>=1, half=lambda q,Q: q%2==1, three=lambda q,Q: q in (1,3,5), late=lambda q,Q: q>=2, never=lambda q,Q: False)
-# во что бот ценит карту, когда выбирает: средняя выгода при розыгрыше на доле сыгранных, по стилям (doska.py cena)
-WORTH=dict(paper=dict(back=.6,trip=2.5,check=.8,sick=.8,candy=0,seize=1), risk=dict(back=2,trip=1.5,check=1.2,sick=1.2,candy=0,seize=1), trade=dict(back=1.2,trip=1.5,check=1.5,sick=.5,candy=2,seize=1),
-           faker=dict(back=.5,trip=2,check=.8,sick=1.5,candy=0,seize=1), mixed=dict(back=2,trip=2,check=1.5,sick=1.2,candy=2,seize=1))
+# во что бот ценит карту, когда выбирает: на сколько баллов лишняя карта поднимает место этого стиля (doska.py styli, never), с поправкой на шум
+WORTH=dict(paper=dict(back=.1,trip=.9,check=.6,sick=.5,candy=0,seize=.5), risk=dict(back=.5,trip=.6,check=.5,sick=.9,candy=0,seize=.5), trade=dict(back=.2,trip=.4,check=1.1,sick=.4,candy=1.3,seize=.5),
+           faker=dict(back=0,trip=.5,check=.4,sick=.6,candy=0,seize=.6), mixed=dict(back=.7,trip=.9,check=.7,sick=.4,candy=.8,seize=.5))
 
 # 24 события: 14 спокойных и 10 рисковых ('r', награда, потеря)
 EVENTS=['redaction']*4+['revision']*3+['plan_up','quiet','blank','blank','short','amnesty','jubilee']+[('r',3,2)]*4+[('r',4,3)]*3+[('r',5,4)]*2+[('r',2,1)]
@@ -125,7 +125,7 @@ def game(st,rng,P=P):
     def worth(i,k):
         x=W0[i][k]; ends=q>=Q-1
         if k=='trip' and (ends or i in brand) or k=='seize' and ends: return 0
-        if k=='sick': x+=.6*(fake[i]>1 or doors[i]>0)*(not ends)*(P['sick_aud']=='all')-(.8 if ends else 0)
+        if k=='sick': x+=.8*any(t>=q and (a in B[i]['does']) for a,t in veto[i].items())+.8*any(c[2]<0 for c in sec[i])
         if k=='seize' and not any(closed[j] for j in N if j!=i) and not P['seize_open']: x*=.6
         if ends and k=='check': x*=.7
         return max(0,x*(.7 if k in hand[i] else 1))
@@ -315,7 +315,7 @@ def game(st,rng,P=P):
                 if 'move' in does and not v_('move'):
                     for j in {(i+1)%na,(i-1)%na}-{i}:
                         guar=cards and not played and 'candy' in hand[i] and mode!='none' and P['guar'] and i in brand; candy=cards and not played and 'candy' in hand[i] and mode!='none' and not P['guar']
-                        if took[j]>=P['host_cap'] and not candy or notes and j<n and host[j]=='loner': continue
+                        if took[j]>=P['host_cap'] and not(candy and P['candy_busy']) or notes and j<n and host[j]=='loner': continue
                         for pl,c in [(sec[i],c) for c in sec[i]]+[(z,c) for z in zone for c in z]:
                             if not legal(c,j): continue
                             fee=1 if j>=n or c[1]>=3 or con[i]>=3 else 0
@@ -362,6 +362,8 @@ def game(st,rng,P=P):
                                     x=(P['k_hit']*mar('pen_step',pen[j]) if near else 0)-(.3 if c[1]==1 else 0)
                                     if last and c[1]-c[2]==1: x=1.2
                                     opts.append((x/(1 if n==2 else 1.5)-hold*.5+(.5 if mode=='bully' else 0),'check',j,c))
+                    if P['cash'] and mode!='none' and seals[i]<(P['end_seals'] if last else P['seal_cap']):
+                        k=min(hand[i],key=lambda k: worth(i,k)); opts.append((.9-(0 if last else worth(i,k)+hold),'cash',None,k))
                     if P['prot']=='void' and 'sick' in hand[i] and mode!='none':
                         bad=[c for c in sec[i] if c[2]<0]; x=max([dict(force=2,meet=2,move=1.5,sign=2)[k] for k in COURT if v_(k) and (k in does)] or [0])
                         opts.append((max(x,1.5*bool(bad)+(.5*mar('pen_step',pen[i]) if bad and clean else 0),.9*(seals[i]<P['seal_cap']))-hold,'void',None,bad if bad and not x else None))
@@ -392,9 +394,9 @@ def game(st,rng,P=P):
                 if b['love']: opts=[(o[0]+b['love'].get('fake' if o[1]=='hide' else o[1],0),)+o[1:] for o in opts]
                 more=cards and not played and P['back']=='second' and 'back' in hand[i] and len(used)==P['special'] and not used&set(P['ban2'])
                 tripmove=cards and not played and P['trip']=='free' and 'trip' in hand[i]
-                if more or tripmove: opts=[((o[0]-hold-P['back_fee']-(b['love'].get(o[1],0) if P['draft'] else 0),)+o[1:] if o[1] not in ('sign','check','pay','swap') and len(used)==P['special'] and (more or o[1]=='move') else o) for o in opts]
+                if more or tripmove: opts=[((o[0]-hold-P['back_fee']-P['k_back']-(b['love'].get(o[1],0) if P['draft'] else 0),)+o[1:] if o[1] not in ('sign','check','pay','swap') and len(used)==P['special'] and (more or o[1]=='move') else o) for o in opts]
                 opts=[o for o in opts if not(o[1]=='move' and o[3][2]==5 and len(used)==P['special'])]
-                opts=[o for o in opts if o[0]>0 and (ap>0 or o[1] in ('fake','check','swap','seize','void')) and (o[1] in ('sign','check','pay','swap','seize','void') or len(used)<P['special'] or len(used)==P['special'] and (more or tripmove and o[1]=='move') and not (len(used)==P['special'] and o[1] in P['ban2']) and not (o[1] in used or {o[1],*used}=={'fake','hide'} and P['nofakes2']))]
+                opts=[o for o in opts if o[0]>0 and (ap>0 or o[1] in ('fake','check','swap','seize','void','cash')) and (o[1] in ('sign','check','pay','swap','seize','void','cash') or len(used)<P['special'] or len(used)==P['special'] and (more or tripmove and o[1]=='move') and not (len(used)==P['special'] and o[1] in P['ban2']) and not (o[1] in used or {o[1],*used}=={'fake','hide'} and P['nofakes2']))]
                 if not opts: break
                 o=rng.choice(opts) if rng.random()<SLIP.get(st[i],0) else max(opts,key=lambda o:(o[0],rng.random()))
                 _,a,pl,c=o
@@ -415,6 +417,10 @@ def game(st,rng,P=P):
                     if P['draft'] and not P['check_price']: c[2]-=1; continue
                     if c[1]<max(V): c[1]+=1
                     else: c[2]=max(0,c[2]-1)
+                    continue
+                if a=='cash':
+                    hand[i].remove(c); burnt.append(c); seals[i]+=1; played=True; S['сдано за печать']+=1
+                    if c in closed[i]: closed[i].remove(c)
                     continue
                 if a=='void':
                     use(i,'sick'); played=True
@@ -538,7 +544,7 @@ def run(st,N=500,P=P,label='',full=False,quiet=False,seed=7):
     return r,S,seat
 
 def deal_run(st,N,D,seed): return run(st,N=N,P=dict(P,**D),quiet=True,seed=seed)         # отдельной функцией: столы считаются параллельно; D — чем правила отличаются от P
-def minutes(S,n,N): return (S['ходы']*15+S['действия']*9+S['броски']*6+S['переселением']*15+S['расписки']*6+S['иски']*10+sum(S['карта: '+k] for k in CARDS)*8+(S['взято: открыто']+S['взято: втёмную'])*5)/N/60+P['quarters'][n]/2
+def minutes(S,n,N): return (S['ходы']*15+S['действия']*9+S['броски']*6+S['переселением']*15+S['расписки']*6+S['иски']*10+sum(S['карта: '+k] for k in CARDS)*8+(S['взято: открыто']+S['взято: втёмную'])*5)/N/60+P['quarters'][n]/2+S['сдано за печать']*5/N/60
 
 # Эталон: числа правил, колоды и доли побед — одним файлом. С ним сверяется игра.
 def etalon(N=6000):
