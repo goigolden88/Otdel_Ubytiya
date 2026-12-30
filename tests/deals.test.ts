@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { BotStyle, Word } from '../src/data/bots.ts';
 import type { Habit } from '../src/data/habits.ts';
-import type { Players } from '../src/data/tables.ts';
+import { CHIEFS, type Players } from '../src/data/tables.ts';
 import {
   answerNeighbour, createParty, isMyTurn, ME, myConsentAsk, playOn, playToMe, restoreParty, waitsForMe, type Party,
 } from '../src/party.ts';
@@ -395,6 +395,64 @@ test('слово соседа — четыре вида; погасшая сам
   const plain = field({ ...party(4), read: 1 });
   plain.press('place-d1');
   assert.doesNotMatch(plain.text('panel'), /слово|[Рр]асписк/);
+});
+
+// Род — по начальнику участка, а не по месту за столом: участки раздаёт жребий.
+test('о каждом из шести начальников — в его роде: просьба, слово, лист, листок, подпись участка', () => {
+  const SHE: readonly string[] = ['Лиса', 'Сова', 'Выдра', 'Цапля'];
+  for (const [face, name] of CHIEFS.entries()) {
+    const said = (he: string, she: string): string => (SHE.includes(name) ? she : he);
+    const faces = [(face + 5) % 6, face, (face + 1) % 6], other = CHIEFS[(face + 1) % 6]!;
+    const must = said('должен', 'должна'), Must = said('Должен', 'Должна'), held = said('Держал', 'Держала'), gave = said('давал', 'давала');
+
+    // Окно просьбы: обещание и слово соседа.
+    const asking = askedNoted(), window = field({ ...asking, game: { ...asking.game, faces } }).text('window');
+    assert.ok(window.includes(`в свой следующий ход ${name} ${must} подпись на вашем деле`), window);
+    assert.ok(window.includes(`Расписок не ${gave}: слово не проверено`), window);
+
+    // Что значит расписка — и в вопросе с карты, и в окне «Кому»: дело его или её.
+    const means = `ваша подпись на ${said('его', 'её')} деле`, mine = field({ ...noted(), game: { ...noted().game, faces } });
+    mine.press('piece-1');
+    mine.press('go-move-1');
+    assert.ok(mine.text('asked').includes(means), mine.text('asked'));
+    mine.press('mapNo');
+    mine.press('piece-2');
+    mine.press('move-2');
+    assert.ok(mine.text('offers').includes(means), mine.text('offers'));
+
+    // Слово соседа — все виды, и на листе участка то же.
+    const g: Game = { ...noted().game, faces };
+    const with1 = (change: object, log: LogEntry[] = []): Game =>
+      ({ ...g, log: [...g.log, ...log], districts: g.districts.map((d, seat) => (seat === 1 ? { ...d, ...change } : d)) });
+    const kept: LogEntry = { kind: 'repaid', seat: 1, to: ME, case: 10, signs: 1 };
+    for (const [game, words] of [
+      [g, `Расписок не ${gave}: слово не проверено`],
+      [with1({}, [kept]), `${held} слово: 1 из 1`],
+      [with1({ owes: { to: ME, quarter: 2 } }), `${Must} вам подпись`],
+      [with1({ owes: { to: 2, quarter: 2 } }, [kept]), `${held} слово: 1 из 1. Ещё ${must}: ${other}`],
+    ] as const) {
+      assert.equal(neighbourWord(game, 1), words, name);
+      const page = field({ ...noted(), game });
+      page.press('place-d1');
+      assert.ok(page.text('panel').includes(words), `${name}: ${page.text('panel')}`);
+    }
+
+    // Листок расписки на карте и подпись участка для чтения вслух.
+    const map = field({ ...noted(), game: with1({ owes: { to: ME, quarter: 2 } }) }).html();
+    assert.ok(map.includes(`>Расписка, ${name}: ${must} вам подпись</>`), name);
+    assert.ok(map.includes(`. ${name}: ${must} вам подпись"`), name);
+
+    // Сосед уже принял зверя: причина в окне и жетон на карте.
+    const full: Party = { ...party(4), read: 1 };
+    full.game = { ...full.game, faces: [...faces, (face + 2) % 6] };
+    full.game.districts[1]!.hosted = 1;
+    const why = `в этом квартале уже ${said('принял', 'приняла')}`;
+    assert.equal(offer(full, 1, 1).why, why, name);
+    const page = field(full);
+    page.press('piece-1');
+    assert.ok(page.html().includes(`>уже ${said('принял', 'приняла')}<`), name);
+    assert.ok(page.html().includes(`Для выбранного зверя — ${why}"`), name);
+  }
 });
 
 test('нрав соседей подменили — окно просьбы и лист участка те же до буквы', () => {

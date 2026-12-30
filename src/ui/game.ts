@@ -28,7 +28,7 @@ import { hintGuide } from './hints.ts';
 import { artOf, board, casesAt, samePlace } from './map/board.ts';
 import { eventPicture, type ActIcon } from './map/pictures.ts';
 import { lastTurn, story, type PlaceId } from './map/story.ts';
-import { conditions, moveTerms, NOTE_MEANS, planBonus, type Offer } from './offers.ts';
+import { conditions, moveTerms, noteMeans, planBonus, type Offer } from './offers.ts';
 import { toMove, total, type Outcome } from './outcome.ts';
 import { news, panel, type Act, type Asked } from './panel.ts';
 import { papers } from './papers.ts';
@@ -600,7 +600,7 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
     const choices = conditions(offer).map((one) => ({ ...one, id: one.note ? 'noteGo' : 'dealGo', run: go(() => make(kind, id, offer.to, one.note)) }));
     if (choices.length) {
       return {
-        title: `${chief(offer.to, g)}: на каких условиях?`, no, yes: { choices, means: offer.note?.why === null ? NOTE_MEANS : null },
+        title: `${chief(offer.to, g)}: на каких условиях?`, no, yes: { choices, means: offer.note?.why === null ? noteMeans(g, offer.to) : null },
         lines: [...offer.lines, `Договор № ${contract} — ещё ${signed(later)} в отчёте.${plan ? ' Личный план — уже в баллах на кнопках.' : ''}`,
           ...(breaks(g) ? [`Серия вымпелов прервётся: подряд — ${streak}.`] : [])],
       };

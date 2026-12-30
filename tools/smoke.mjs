@@ -1,6 +1,7 @@
 // npm run smoke — собранную игру проходит настоящий Chrome: сайтом из dist/ и
 // одним файлом из dist-web/. Сборку делает команда в package.json. Ошибка в
 // консоли страницы, несошедшийся шаг или зависание — код выхода 1.
+// npm run smoke -- <часть> — одна часть из parts.mjs.
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -8,6 +9,7 @@ import { EVENTS, FINAL_AUDIT } from '../src/data/events.ts';
 import { DISTRICTS } from '../src/data/tables.ts';
 import { ME } from '../src/party.ts';
 import { launch, sleep } from './browser.mjs';
+import { PARTS } from './parts.mjs';
 import {
   BARGAINS, beforeNotes, choiceFaults, creditorHas, giveNote, largeType,
   ADVICE, DEALS, called, endByAdvice, watched, watchSteps, OPENER, PAPERS, QUARTERS, RISKS, ROOT, askToEnd, choose, endTurn, hurryOn, litPlaces, look, measure, mine, motionOver, nowOn, openComplaint,
@@ -15,11 +17,13 @@ import {
   toFinalAudit, toMyTurn as reachMyTurn, withSeed, writeFolders,
 } from './play.mjs';
 
-const LIMIT_MS = 900_000;
+const LIMIT_MS = 900_000;                   // весь прогон
+const PART_LIMIT_MS = 450_000;              // одна часть
 const SEED = 7;                             // в адресе страницы: партии прогона всегда одни и те же
 const web = path.join(ROOT, 'dist-web', 'otdel-ubytiya.html');
 
 let game = null;            // открытая сейчас игра — чтобы при провале показать экран
+let passed = 0;             // сколько шагов пройдено
 
 function check(ok, what) {
   if (!ok) throw new Error(what);
@@ -32,6 +36,7 @@ async function step(name, action) {
   const from = Date.now();
   await action();
   if (game?.page.errors.length) throw new Error(`${name}: ошибки в консоли\n  ${game.page.errors.join('\n  ')}`);
+  passed++;
   console.log(`✓ ${name} (${((Date.now() - from) / 1000).toFixed(1)} с)`);
 }
 
@@ -809,7 +814,7 @@ async function bargains(browser, address) {
     await game.click(`#go-move-${move.to}`);
     same(await game.text('#asked h2'), `${called(found).chief(move.to)}: на каких условиях?`, 'вопрос');
     same(`${await game.text('#dealGo')}, ${await game.text('#noteGo')}`, `За печать · +${usual}, Под расписку · +${note}`, 'кнопки условий');
-    await says('#asked', 'Расписка: в следующий ход — ваша подпись на его деле');
+    await says('#asked', `Расписка: в следующий ход — ваша подпись на ${called(found).byGender(move.to, 'его', 'её')} деле`);
     await seen('вопрос об условиях', ['dealGo', 'noteGo'], askAgain(move));
     await fits('вопрос об условиях');
     await goBack();
@@ -892,7 +897,7 @@ async function bargains(browser, address) {
     await toMyTurn();
     await says('#news', 'переселение под расписку');
     // До моего хода он мог и сам сходить: заплатил, обманул или ещё должен.
-    check(/Должен вам подпись|Держал слово: 1 из 1|Клеймо: расписок не берут/.test(await look(game, `place-d${seat}`)), 'на листе соседа нет его слова');
+    check(/Долж(ен|на) вам подпись|Держала? слово: 1 из 1|Клеймо: расписок не берут/.test(await look(game, `place-d${seat}`)), 'на листе соседа нет его слова');
     await fits('лист соседа, давшего расписку');
   });
 
@@ -904,7 +909,7 @@ async function bargains(browser, address) {
       await game.click(`#${id}`);
       await windowGone();
       same(`${await points()}, ${await seals()}`, `${had + paid}, ${stamps + paid}`, 'баллы и печати хозяина');
-      check(!/Ещё должен|Должен вам/.test(await look(game, `place-d${seat}`)), 'расписки нет, а долг есть');
+      check(!/Ещё долж(ен|на)|Долж(ен|на) вам/.test(await look(game, `place-d${seat}`)), 'расписки нет, а долг есть');
     });
   }
 
@@ -2299,43 +2304,72 @@ async function watching(browser, address, whole) {
 
 // ---------- Прогон ----------
 
-async function run(browser, url) {
-  // Без слова — всё. По частям — кому тесно во времени: npm run smoke -- dogovor (расписки и старая
-  // партия), -- site (остальное сайтом), -- web (игра одним файлом).
-  const part = process.argv[2];
-  if (!part || part === 'dogovor') {
+// Стол на двоих и на многих — на одной открытой игре. Сайтом — ещё и на троих соседей, а у
+// файла — проверка, что он ничего не грузит снаружи.
+async function tables(browser, address, site) {
+  game = await openGame(await browser.newContext(), withSeed(address, SEED));
+  await newGame();
+  await twoPlayers();
+  await manyPlayers(5);
+  if (site) await manyPlayers(3);
+  else {
+    const loaded = await game.page.evaluate(() => performance.getEntriesByType('resource').map((r) => r.name));
+    same(loaded.join(', '), '', 'веб-файл что-то грузит снаружи');
+  }
+  await game.page.close();
+  game = null;
+}
+
+// Что в каждой части; имена и порядок — в parts.mjs. Всё, кроме web, — сайтом.
+const SCENES = {
+  async dogovor(browser, url) {             // старая партия и расписки
     await oldParty(browser, url);
     await bargains(browser, url);
-  }
-  if (part === 'dogovor') return;
-  for (const [name, address] of [['сайт', url], ['веб-файл', pathToFileURL(web).href]].slice(part === 'web' ? 1 : 0, part === 'site' ? 1 : 2)) {
-    console.log(`— ${name}`);
-    game = await openGame(await browser.newContext(), withSeed(address, SEED));
-    await newGame();
-    await twoPlayers();
-    await manyPlayers(5);
-    if (name === 'сайт') await manyPlayers(3);
-    if (name === 'веб-файл') {
-      const loaded = await game.page.evaluate(() => performance.getEntriesByType('resource').map((r) => r.name));
-      same(loaded.join(', '), '', 'веб-файл что-то грузит снаружи');
-    }
-    await game.page.close();
-    game = null;
+  },
+  async pole(browser, url) {                // партии, броски, карта под пальцем
+    await tables(browser, url, true);
+    for (const scene of [risks, pills, grips, titles, station, scrollbars]) await scene(browser, url);
+  },
+  async sosedi(browser, url) {              // договоры, бумаги, кварталы, подсказки, закрытие
+    for (const scene of [deals, papers, quarters, hints, closing]) await scene(browser, url);
+  },
+  async sovet(browser, url) {               // советчик и наблюдение
+    await adviser(browser, url, true);
+    await watching(browser, url, true);
+  },
+  async web(browser) {                      // игра одним файлом
+    const address = pathToFileURL(web).href;
+    await tables(browser, address, false);
     await risks(browser, address);
-    if (name === 'сайт') await pills(browser, address);
-    if (name === 'сайт') await grips(browser, address);
-    if (name === 'сайт') await titles(browser, address);
-    if (name === 'сайт') await station(browser, address);
-    if (name === 'сайт') await scrollbars(browser, address);
-    if (name === 'сайт') await deals(browser, address);
-    if (name === 'сайт') await papers(browser, address);
-    if (name === 'сайт') await quarters(browser, address);
-    await adviser(browser, address, name === 'сайт');
-    await watching(browser, address, name === 'сайт');
+    await adviser(browser, address, false);
+    await watching(browser, address, false);
     await hints(browser, address);
     await closing(browser, address);
+  },
+};
+
+async function run(browser, url, parts) {
+  for (const part of parts) {
+    console.log(`— ${part}`);
+    const from = Date.now(), before = passed;
+    await SCENES[part](browser, url);
+    check(passed > before, `в части ${part} не прошло ни одного шага`);
+    console.log(`✓ Часть ${part}: шагов ${passed - before}, ${Math.round((Date.now() - from) / 1000)} с`);
   }
 }
+
+const listed = `Части: ${PARTS.join(', ')}`;
+const lost = [...PARTS.filter((part) => !Object.hasOwn(SCENES, part)), ...Object.keys(SCENES).filter((part) => !PARTS.includes(part))];
+const asked = process.argv.slice(2);        // без слова — все части по порядку
+if (lost.length) {
+  console.error(`✗ parts.mjs и smoke.mjs расходятся: ${lost.join(', ')}`);
+  process.exit(1);
+}
+if (asked.length > 1 || asked.some((part) => !PARTS.includes(part))) {
+  console.error(`✗ такой части прогона нет: ${asked.join(' ')}. ${listed}`);
+  process.exit(1);
+}
+const limit = asked.length ? PART_LIMIT_MS : LIMIT_MS;
 
 const from = Date.now();
 let server, browser, timer;
@@ -2346,10 +2380,10 @@ try {
   server  = await serve();
   browser = await launch();
   await Promise.race([
-    run(browser, server.url),
-    new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`прогон не уложился в ${LIMIT_MS / 1000} с`)), LIMIT_MS); }),
+    run(browser, server.url, asked.length ? asked : PARTS),
+    new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`прогон не уложился в ${limit / 1000} с`)), limit); }),
   ]);
-  console.log(`\n✓ Прогон в браузере пройден за ${Math.round((Date.now() - from) / 1000)} с`);
+  console.log(`\n✓ Прогон в браузере пройден: шагов ${passed}, за ${Math.round((Date.now() - from) / 1000)} с`);
 } catch (e) {
   process.exitCode = 1;
   console.error(`✗ ${e.message}`);

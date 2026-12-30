@@ -9,7 +9,7 @@ import { stepGain } from '../rules/ladder.ts';
 import { NO_NOTE, VETOED, whyNot } from '../rules/moves.ts';
 import { district, isLawful, isSmezhnik, isThick, moveValue, neighbours } from '../rules/state.ts';
 import type { Case, Game } from '../rules/types.ts';
-import { chief, plural, points } from './words.ts';
+import { byGender, chief, plural, points } from './words.ts';
 
 // Условие сделки: сколько баллов сразу, вместе с личным планом, и почему нельзя.
 export interface Terms { gain: number; why: string | null }
@@ -31,13 +31,16 @@ function status(g: Game, c: Case, to: number): string {
 
 // ── Переселить ──
 
-export const NO_SEAL = 'нужна печать, а её нет', UNLAWFUL_THERE = 'зверь и там «лишний»', ALREADY_HOSTED = 'в этом квартале уже принял';
+export const NO_SEAL = 'нужна печать, а её нет', UNLAWFUL_THERE = 'зверь и там «лишний»';
+// Сосед уже принимал: причина и слова на жетоне — в его роде.
+export const hostedShort = (g: Game, to: number): string => `уже ${byGender(to, g, 'принял', 'приняла')}`;
+export const alreadyHosted = (g: Game, to: number): string => `в этом квартале ${hostedShort(g, to)}`;
 
 function whyNotMove(g: Game, c: Case, to: number, fee: boolean): string | null {
   const why = whyNot(g, { kind: 'move', case: c.id, to });
   if (why === VETOED) return why;
   if (!isLawful(district(g, to), c)) return UNLAWFUL_THERE;
-  if (district(g, to).hosted >= g.rules.numbers.hostPerQuarter) return ALREADY_HOSTED;
+  if (district(g, to).hosted >= g.rules.numbers.hostPerQuarter) return alreadyHosted(g, to);
   if (fee && district(g, ME).seals < 1) return NO_SEAL;
   return why;
 }
@@ -93,7 +96,7 @@ export const conditions = ({ usual, note, fee }: Offer): Condition[] => (note ? 
   { note: false, label: fee ? 'За печать' : 'Как обычно', gain: usual.gain, why: usual.why === NO_SEAL ? 'нет печати' : usual.why },
   { note: true, label: 'Под расписку', ...note },
 ] : []);
-export const NOTE_MEANS = 'Расписка: в следующий ход — ваша подпись на его деле';
+export const noteMeans = (g: Game, to: number): string => `Расписка: в следующий ход — ваша подпись на ${byGender(to, g, 'его', 'её')} деле`;
 
 // Слово соседа — по тому, что видели все; о нраве (У-22) здесь не знают. Нарушить слово можно
 // раз, дальше клеймо, поэтому все сдержанные — это и все сосчитанные; погасшая сама не в счёт.
@@ -101,10 +104,12 @@ export function neighbourWord(g: Game, seat: number): string {
   const { owes, branded } = district(g, seat);
   if (branded) return 'Клеймо: не держит';
   const kept = g.log.filter((e) => e.kind === 'repaid' && e.seat === seat).length;
+  // Род — того, чьё слово, а не того, кому должны.
+  const said = (he: string, she: string): string => byGender(seat, g, he, she);
   return [
-    ...(kept ? [`Держал слово: ${kept} из ${kept}`] : []),
-    ...(owes ? [owes.to === ME ? 'Должен вам подпись' : `Ещё должен: ${chief(owes.to, g)}`] : []),
-  ].join('. ') || 'Расписок не давал: слово не проверено';
+    ...(kept ? [`${said('Держал', 'Держала')} слово: ${kept} из ${kept}`] : []),
+    ...(owes ? [owes.to === ME ? `${said('Должен', 'Должна')} вам подпись` : `Ещё ${said('должен', 'должна')}: ${chief(owes.to, g)}`] : []),
+  ].join('. ') || `Расписок не ${said('давал', 'давала')}: слово не проверено`;
 }
 
 // Закроется это дело — выполнится ли мой личный план и что прибавит.

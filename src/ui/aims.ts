@@ -8,7 +8,7 @@ import type { Case, Game } from '../rules/types.ts';
 import type { ActIcon } from './map/pictures.ts';
 import type { PlaceId } from './map/story.ts';
 import { FROZEN, payable, vetoReason } from './debt.ts';
-import { ALREADY_HOSTED, moveOffers, NO_SEAL, planBonus, sendOffers, UNLAWFUL_THERE, type Offer } from './offers.ts';
+import { alreadyHosted, hostedShort, moveOffers, NO_SEAL, planBonus, sendOffers, UNLAWFUL_THERE, type Offer } from './offers.ts';
 import { stakes, toMove } from './outcome.ts';
 import { isAutomat, percent, signed } from './words.ts';
 
@@ -43,8 +43,9 @@ export interface AimDoes {
 export const STATION = 0;                   // рельсы на карте — от неё
 
 const SHORT: Readonly<Record<string, string>> = {
-  [VETOED]: 'вето', [FROZEN]: 'вето', [NO_SEAL]: 'нет печати', [UNLAWFUL_THERE]: '«лишний»', [ALREADY_HOSTED]: 'уже принял',
-  'в этом квартале ни выездов, ни сборов': 'тихий час', 'сосед уже отказал в этом ходу': 'отказал',
+  [VETOED]: 'вето', [FROZEN]: 'вето', [NO_SEAL]: 'нет печати', [UNLAWFUL_THERE]: '«лишний»',
+  // Отказ закрывает обоих соседей, и жетон стоит не только у отказавшего — без «кто».
+  'в этом квартале ни выездов, ни сборов': 'тихий час', 'сосед уже отказал в этом ходу': 'был отказ',
   '«Смежник» принимает только за печать': 'нет печати', '«Смежник» принимает только законных': '«лишний»',
 };
 const short = (why: string): string => SHORT[why] ?? 'нельзя';
@@ -88,7 +89,7 @@ function forCase(party: Party, c: Case, here: PlaceId, inZone: boolean, does: Ai
     seats.set(to, {
       id: `go-${kind}-${to}`, at: { seat: to }, icon: kind, why: offer.why, run: () => does.deal(kind, c.id, offer),
       note: [...offer.lines, ...(noted && !only ? [`Или ${noted}`] : [])].join('. '),
-      words: offer.why ? short(offer.why) : kind === 'send' ? 'переслать' : only ? only : offer.fee ? `за печать ${gain}` : `поселить ${gain}`,
+      words: offer.why === alreadyHosted(g, to) ? hostedShort(g, to) : offer.why ? short(offer.why) : kind === 'send' ? 'переслать' : only ? only : offer.fee ? `за печать ${gain}` : `поселить ${gain}`,
     });
   }
   const noForce = vetoReason(g, whyNot(g, { kind: 'force', case: c.id }));
