@@ -12,7 +12,7 @@ import { act } from '../src/rules/game.ts';
 import { whyNot } from '../src/rules/moves.ts';
 import { isLawful, neighbours, workplaces } from '../src/rules/state.ts';
 import { moveOffers } from '../src/ui/offers.ts';
-import { chief, place } from '../src/ui/words.ts';
+import { byGender, chief, place } from '../src/ui/words.ts';
 import { sleep } from './browser.mjs';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -79,7 +79,7 @@ export async function openGame(context, url, { width = 390, height = 844, mobile
 // Как зовут всех в партии с этим зерном: участки раздаёт жребий.
 export function called({ bots, seed }) {
   const { game } = createParty(bots + 1, seed);
-  return { chief: (seat) => chief(seat, game), place: (seat) => place(seat, game), rivals: Array.from({ length: bots }, (_, i) => chief(i + 1, game)).join('|') };
+  return { chief: (seat) => chief(seat, game), byGender: (seat, he, she) => byGender(seat, game, he, she), place: (seat) => place(seat, game), rivals: Array.from({ length: bots }, (_, i) => chief(i + 1, game)).join('|') };
 }
 
 // Партию с заданным случаем открывает адрес: ?seed=7.

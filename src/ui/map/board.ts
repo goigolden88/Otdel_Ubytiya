@@ -16,7 +16,7 @@ import { calm } from '../die.ts';
 import { el, fill } from '../dom.ts';
 import { quarterCard } from '../quarter.ts';
 import { beastOf, twins } from '../beasts.ts';
-import { caseText, chief, count, faceOf, isAutomat, place } from '../words.ts';
+import { byGender, caseText, chief, count, faceOf, isAutomat, place } from '../words.ts';
 import { layout, mapScale, mapSize, OWN, RIVAL, ZONE, type Layout, type Spot } from './layout.ts';
 import { arrange, around, type Block, type Rect, type Want } from './pills.ts';
 import { play, type Marks, type Motion, type Pawn, type Piece } from './motion.ts';
@@ -265,6 +265,9 @@ export function board(does: BoardDoes): Board {
     return { full: !few && open, feet: areas.map((one, i) => ({ x: one.x + w / 2, y: few ? 103 : i < 2 ? h + 4 : 2 * h - 1 })), areas: direct || open ? areas : [] };
   }
 
+  // «Цапля: должна вам подпись» — подсказка листка и подпись участка.
+  const owing = (g: Game, who: number): string => `${chief(who, g)}: ${byGender(who, g, 'должен', 'должна')} вам подпись`;
+
   // Листки расписок: на своём участке — должников, на чужом — мой, если должен я.
   function slips(g: Game, seat: number, spot: Spot, frame: { width: number; height: number }, x: number, y: number, scale: number): SVGGElement[] {
     return debtors(g, seat).map((who, i) => {
@@ -272,11 +275,11 @@ export function board(does: BoardDoes): Board {
       marks.set(`slip-${seat}-${who}`, { x: spot.x + (left - frame.width / 2) * spot.scale, y: spot.y + (y - frame.height / 2) * spot.scale, scale: scale * spot.scale });
       const node = at(left, y, scale, slip(faceOf(g, who)));
       node.id = `slip-${seat}-${who}`;
-      node.append(svg('title', {}, who === ME ? 'Ваша расписка: вы должны подпись' : `Расписка, ${chief(who, g)}: должен вам подпись`));
+      node.append(svg('title', {}, who === ME ? 'Ваша расписка: вы должны подпись' : `Расписка, ${owing(g, who)}`));
       return node;
     });
   }
-  const noted = (g: Game, seat: number): string => debtors(g, seat).map((who) => (who === ME ? '. Вы должны подпись' : `. ${chief(who, g)}: должен вам подпись`)).join('') + (district(g, seat).branded ? '. Клеймо' : '');
+  const noted = (g: Game, seat: number): string => debtors(g, seat).map((who) => (who === ME ? '. Вы должны подпись' : `. ${owing(g, who)}`)).join('') + (district(g, seat).branded ? '. Клеймо' : '');
 
   function rivalNode(g: Game, seat: number, spot: Spot, chosen: Chosen, c: Case | null, aims: Aims): SVGGElement {
     const id: PlaceId = { seat }, d = district(g, seat), automat = isAutomat(seat, g.players), { doors } = safeView(g, ME, seat);

@@ -427,6 +427,21 @@ async function bargain(url) {
   await shoot(game, 'note-given');
   await closePapers(game);
 
+  // Сосед уже принял зверя: жетон и причина под бледными кнопками — в его роде.
+  const taken = await start('both');
+  await taken.game.page.evaluate((to) => {
+    const record = JSON.parse(localStorage.getItem('ou_game'));
+    record.value.game.districts[to].hosted = 1;
+    localStorage.setItem('ou_game', JSON.stringify(record));
+  }, taken.move.to);
+  await taken.game.page.reload();
+  await taken.game.see('#yard-0');
+  await choose(taken.game, taken.move.case);
+  await shoot(taken.game, 'note-taken-pill', NARROW);
+  await openDeal(taken.game, taken.move);
+  await shootWindow(taken.game, 'note-taken-window', NARROW);
+  await closePapers(taken.game);
+
   const helped = await start('both', { adviser: true });
   await choose(helped.game, helped.move.case);
   await helped.game.click(`#go-move-${helped.move.to}`);

@@ -11,9 +11,9 @@ import type { Case, Game, Move } from '../rules/types.ts';
 import { bargain } from './bargain.ts';
 import { habitChips } from './case.ts';
 import { button, el } from './dom.ts';
-import { conditions, moveOffers, moveTerms, neighbourWord, NOTE_MEANS, planBonus, sendOffers, type Offer } from './offers.ts';
+import { conditions, moveOffers, moveTerms, neighbourWord, noteMeans, planBonus,sendOffers, type Offer } from './offers.ts';
 import { caseFacts, late, term, type Sheet } from './sheet.ts';
-import { chief, count, place, side, signed } from './words.ts';
+import { byGender, chief, count, place, side, signed } from './words.ts';
 
 export type Deal = 'move' | 'send';
 
@@ -67,7 +67,7 @@ export function dealWindow(party: Party, sheet: Sheet, does: DealDoes): DealWind
       ...[here, ...lines].map((line) => el('p', '', line))];
     if (note) {
       return el('li', 'offer', ...about, bargain(conditions(offer).map((one) => ({ ...one, id: `${one.note ? 'note' : 'to'}-${to}`, run: give(one.note) })), late),
-        ...(note.why === null ? [el('p', 'small', NOTE_MEANS)] : []));
+        ...(note.why === null ? [el('p', 'small', noteMeans(g, to))] : []));
     }
     const node = button(`to-${to}`, `${DEAL_TEXTS[deal].button}${fee && !why ? ' · −1 печать' : ''}`, 'main', give(false));
     if (why) {
@@ -133,7 +133,7 @@ export function dealWindow(party: Party, sheet: Sheet, does: DealDoes): DealWind
         ` просит принять зверя ${whereFrom(g, from, c.id)}${noted ? ' — под расписку' : ''}`),
       caseLine(c),
       // Верить ли — решают по этому: на низком экране оно выше сгиба.
-      ...(noted ? [el('p', 'rule', `Расписка: в свой следующий ход ${who} должен подпись на вашем деле; не поставит — вам ${signed(suitGain)}`)] : []),
+      ...(noted ? [el('p', 'rule', `Расписка: в свой следующий ход ${who} ${byGender(from, g, 'должен', 'должна')} подпись на вашем деле; не поставит — вам ${signed(suitGain)}`)] : []),
       ...(notes ? [el('p', '', neighbourWord(g, from))] : []),
       el('p', '', 'У вас законен: поселится жильцом, без дела'), terms,
       el('p', '', `Сейчас у соседа: договоров — ${rival.contracts}, печатей — ${rival.seals}, баллов — ${count(rival.points)}`),
