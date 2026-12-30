@@ -12,7 +12,7 @@ P=dict(bans=2, ap=3, cards=2, zone_share=.45, zone_cap=2, start=2, seal0=1, seal
        special=1, rotate=True, notes=True, deck=True, goal='points', dice=True, events=True, counter=True,
        quarters={2:8,3:7,4:7,5:6,6:6}, zones={2:2,3:3,4:3,5:4,6:5}, auto={2:1},
        iou_cut=0, debt_fee=3, debt_gain=1, debt_last=1, card_fee=1, card_gain=1, card_veto=1, brand=True, hand=0, k_brand=.3, k_price=1, k_give=2, k_sly=.6, cardset=(), give='set', when=(0,), back='second', trip='swap', checkany=True, only=None, k_hold=.35, auto_trip=True, nofakes2=False, swap_con=False, dirty=False, ban2=(), k_hit=.36, checktrip=True,
-       draft='', row=3, copies=3, tempo='three', when_draw='quarter', fresh2=False, no2=(), limit=2, full='skip', first='pts', row_fee=0, peek=1, last_draw=True, no=(), seize_open=False, candy_cut=1, candy_con=True, sick_end=True, sick_aud='', cash=False, back_fee=2, check_price=False, check_last=False, prot='void', spy='take', guar=False, k_keep=.1, k_back=1, candy_busy=False, k_miss=.25, mask=False, gift=None, only_card=None, fate=None, log=None)
+       draft='', row=3, copies=3, tempo='three', when_draw='turn', fresh2=True, no2=(), limit=2, full='skip', first='pts', row_fee=0, peek=1, last_draw=True, no=(), seize_open=False, candy_cut=1, candy_con=True, sick_end=True, sick_aud='', cash=False, back_fee=2, check_price=False, check_last=False, prot='void', spy='take', guar=False, k_keep=.1, k_back=1, candy_busy=False, k_miss=.25, mask=False, gift=None, only_card=None, fate=None, log=None)
 # draft — общая колода («Доска и Канцелярия»): '' — нет, 'blind' — все втёмную, 'row' — открытый ряд, 'both' — ряд или Канцелярия на выбор. tempo — когда берут (TEMPO); row — карт в ряду; copies — штук каждого вида; limit — сколько держат;
 # full — на руке полно: 'skip' — не берёт, 'burn' — берёт и сбрасывает худшую; first — кто выбирает первым; row_fee — печатей за карту из ряда; peek — сколько карт Канцелярии смотрят, чтобы оставить одну; no — каких видов нет.
 # prot — защитная: 'auto' — «Больничный», срабатывает сам, 'void' — «Утратило силу» из независимого отчёта; sick_aud — от чего: 'all' — и от ревизии, 'kl' — только от кляуз, '' — приписок не касается; spy — «Выемка»: 'take' — забрать, 'query' — «Запрос»: увидеть и сжечь за печать
@@ -394,7 +394,7 @@ def game(st,rng,P=P):
                 if b['love']: opts=[(o[0]+b['love'].get('fake' if o[1]=='hide' else o[1],0),)+o[1:] for o in opts]
                 more=cards and not played and P['back']=='second' and 'back' in hand[i] and len(used)==P['special'] and not used&set(P['ban2'])
                 tripmove=cards and not played and P['trip']=='free' and 'trip' in hand[i]
-                if more or tripmove: opts=[((o[0]-hold-P['back_fee']-P['k_back']-(b['love'].get(o[1],0) if P['draft'] else 0),)+o[1:] if o[1] not in ('sign','check','pay','swap') and len(used)==P['special'] and (more or o[1]=='move') else o) for o in opts]
+                if more or tripmove: opts=[((o[0]-hold-(P['back_fee']+P['k_back'] if P['draft'] else 0)-(b['love'].get(o[1],0) if P['draft'] else 0),)+o[1:] if o[1] not in ('sign','check','pay','swap') and len(used)==P['special'] and (more or o[1]=='move') else o) for o in opts]
                 opts=[o for o in opts if not(o[1]=='move' and o[3][2]==5 and len(used)==P['special'])]
                 opts=[o for o in opts if o[0]>0 and (ap>0 or o[1] in ('fake','check','swap','seize','void','cash')) and (o[1] in ('sign','check','pay','swap','seize','void','cash') or len(used)<P['special'] or len(used)==P['special'] and (more or tripmove and o[1]=='move') and not (len(used)==P['special'] and o[1] in P['ban2']) and not (o[1] in used or {o[1],*used}=={'fake','hide'} and P['nofakes2']))]
                 if not opts: break
@@ -454,7 +454,7 @@ def game(st,rng,P=P):
                     continue
                 if len(used)==P['special']:
                     if a=='move' and P['trip']=='free' and 'trip' in hand[i]: hand[i].remove('trip'); played=True; S['карта: trip']+=1
-                    else: use(i,'back'); note('back',o[0]+hold); gain(i,-P['back_fee'],'карты'); played=True
+                    else: use(i,'back'); note('back',o[0]+hold); gain(i,-P['back_fee']*bool(P['draft']),'карты'); played=True
                     S['второе: '+a]+=1
                 used.add(a)
                 if a=='audit':
