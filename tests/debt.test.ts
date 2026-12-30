@@ -5,7 +5,7 @@ import { adviceMemory } from '../src/advice.ts';
 import { BOTS, type BotStyle } from '../src/data/bots.ts';
 import type { Habit } from '../src/data/habits.ts';
 import { PENALTIES, type PenaltyKind } from '../src/data/penalty.ts';
-import type { Players } from '../src/data/tables.ts';
+import { CHIEFS, type Players } from '../src/data/tables.ts';
 import { ME, restoreParty, type Party } from '../src/party.ts';
 import { act, type Setup } from '../src/rules/game.ts';
 import { whyNot } from '../src/rules/moves.ts';
@@ -90,6 +90,15 @@ test('срок на листе кредитора: этот ход или сле
   assert.match(page.text('panel'), /Вы должны подпись, до конца этого хода/);
   page.press(`place-d${SOVA}`);
   assert.match(page.text('panel'), /Должна вам подпись/);
+});
+
+test('кому должен я: лист зовёт к делам «его» или «её» — по начальнику участка', () => {
+  const theirs = { Лиса: 'её', Крот: 'его', Сова: 'её', Выдра: 'её', Цапля: 'её', Хомяк: 'его' };
+  for (const [face, name] of CHIEFS.entries()) {
+    const page = field({ ...due(), faces: [(face + 5) % 6, face, (face + 1) % 6] });
+    page.press(`place-d${HOST}`);
+    assert.ok(page.text('panel').includes(`Коснитесь ${theirs[name]} дела —`), `${name}: ${page.text('panel')}`);
+  }
 });
 
 test('строка хода говорит о долге, пока он есть; погасил — прежняя', () => {

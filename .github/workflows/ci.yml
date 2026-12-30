@@ -39,12 +39,39 @@ jobs:
 
       - run: npm run build
 
-  # Отдельной задачей: упадёт из-за окружения, а не кода, — видно сразу, и
-  # тесты со сборкой от прогона не зависят. `npm test` экрана не открывает:
-  # всё, что рисует src/ui/, проверяет только этот прогон.
-  smoke:
-    name: Прогон в браузере
+  # Прогон — отдельно от тестов: упадёт из-за окружения, а не кода, — видно
+  # сразу. `npm test` экрана не открывает: всё, что рисует src/ui/, проверяет
+  # только он. Части идут разом, каждая на своей машине; список — в репо
+  # (tools/parts.mjs), новая часть попадает сюда сама.
+  parts:
+    name: Части прогона
     runs-on: ubuntu-latest
+    outputs:
+      list: ${{ steps.list.outputs.list }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # Присваивание отдельной строкой: не напечатался список — шаг красный.
+      - id: list
+        run: |
+          list=$(node tools/parts.mjs)
+          echo "$list"
+          echo "list=$list" >> "$GITHUB_OUTPUT"
+
+  smoke-part:
+    name: "Прогон: ${{ matrix.part }}"
+    needs: parts
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      # Упала одна часть — остальные досматриваем: видно всё сразу.
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.parts.outputs.list) }}
     steps:
       - uses: actions/checkout@v4
 
@@ -63,4 +90,18 @@ jobs:
       - run: timeout 30 google-chrome --headless=new --disable-gpu --dump-dom about:blank > /dev/null 2>&1 || true
 
       # Прогон сам собирает игру.
-      - run: npm run smoke
+      - run: npm run smoke -- "$PART"
+        env:
+          PART: ${{ matrix.part }}
+
+  # Один ответ за все части, под прежним именем. Пропущенная или отменённая
+  # часть — тоже не успех.
+  smoke:
+    name: Прогон в браузере
+    needs: smoke-part
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "$RESULT" = success
+        env:
+          RESULT: ${{ needs.smoke-part.result }}
