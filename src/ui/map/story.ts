@@ -1,7 +1,10 @@
 // Что случилось между двумя кадрами партии — по порядку и по местам: кто сходил, что куда
-// поехало. Берётся из журнала; о том, что за чужой дверью, здесь нет ни слова. Рисует и
-// двигает motion.ts.
+// поехало. Берётся из журнала; о том, что за чужой дверью и какой приказ изъят, здесь нет ни
+// слова. Рисует и двигает motion.ts.
 
+import type { OrderKind } from '../../data/orders.ts';
+import { certified } from '../../rules/orders.ts';
+import { withoutExtra } from '../../rules/state.ts';
 import type { Case, Game } from '../../rules/types.ts';
 
 // Место на карте: участок или зона.
@@ -19,7 +22,9 @@ export type Step = { actor: number | null } & (
   | { kind: 'repay'; case: Case; at: PlaceId; seat: number; to: number } // подпись по расписке: дело — кредитора, листок снят
   | { kind: 'void' | 'suit'; seat: number; to: number }     // расписка seat у to погасла сама или порвана: иск
   | { kind: 'folder' | 'door' | 'flag' | 'ban' | 'opened'; seat: number }
-  | { kind: 'complaint'; seat: number; to: number });
+  | { kind: 'complaint'; seat: number; to: number }
+  // Сыгран приказ: spot — дело, к которому он движется, to — участок, где его действие
+  | { kind: 'order'; order: OrderKind; seat: number; to: number; spot: Spot | null });
 
 type Spot = { case: Case; at: PlaceId };
 
@@ -123,6 +128,14 @@ export function story(was: Game, now: Game): Step[] {
       case 'complaint':
         out.push({ actor, kind: 'complaint', seat: e.seat, to: e.target });
         break;
+      case 'played': {
+        if (e.order === 'trip' || e.order === 'candy') break; // просьбы видны подписью и переездом
+        const spot = e.case === undefined ? undefined : spots.get(e.case);
+        if (spot && e.order === 'certificate') spot.case = certified(now.rules.numbers, spot.case, e.to === e.seat);
+        if (spot && e.order === 'void') spot.case = withoutExtra(spot.case);
+        out.push({ actor, kind: 'order', order: e.order, seat: e.seat, to: e.to ?? e.seat, spot: spot ? { ...spot } : null });
+        break;
+      }
     }
   }
   return out;

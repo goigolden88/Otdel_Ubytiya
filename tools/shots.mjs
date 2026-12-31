@@ -2,6 +2,7 @@
 // 844 (телефон боком) и 1280. Заодно замер: прокрутка вбок или вылезшая надпись — код выхода 1.
 import fs from 'node:fs';
 import path from 'node:path';
+import { EVENTS } from '../src/data/events.ts';
 import { HABIT_IDS } from '../src/data/habits.ts';
 import { createParty, isMyTurn, ME } from '../src/party.ts';
 import { BEASTS, beastOf } from '../src/ui/beasts.ts';
@@ -10,7 +11,7 @@ import {
   BARGAINS, askToEnd, choiceFaults, creditorHas, giveNote, largeType, toMyTurn,
   DEALS, PAPERS, QUARTERS, RISKS, ROOT, choose, endTurn, hurryOn, litPlaces, look, measure, motionOver, nowOn, openComplaint, openDeal,
   openFolder, openGame as open, openRisk, passTurns, pieceId, playByAdvice, playToReport, quietRound, readCard,resizeTo, seeStep, serve, sign, startParty, toFinalAudit, watchSteps,
-  rivalHands, takeFaults, toTake, withOrders, withSeed, writeFolders,
+  cardFaults, layOrders, playOrder, rivalHands, takeFaults, toTake, withOrders, withSeed, writeFolders,
 } from './play.mjs';
 
 const DIR    = path.join(ROOT, 'shots');
@@ -648,6 +649,77 @@ async function orders(url) {
   await rival.click('#protocol');
   await shoot(rival, 'orders-protocol', NARROW);
   await closePapers(rival);
+
+  // Сыграть: рука с «Сыграть», второе особое впереди и в окне, дело для «Справки», лишняя подпись,
+  // что снять, «Изъять» и что досталось.
+  const player = await openGame(await browser.newContext(), withOrders(url, seed));
+  await startParty(player, 3);
+  await toMyTurn(player);
+  const lay = (hands, more = {}) => layOrders(player, { hands, zone: [{ id: 9031, thickness: 1 }], ...more, open: {
+    0: [{ id: 9001, thickness: 1 }, { id: 9002, thickness: 2, signs: 1, extra: 1 }, { id: 9003, thickness: 3 }, { id: 9004, thickness: 2 }],
+    1: [{ id: 9011, thickness: 2 }, { id: 9012, thickness: 1, extra: 1 }], 2: [{ id: 9021, thickness: 1 }, { id: 9022, thickness: 2 }, { id: 9023, thickness: 3 }, { id: 9024, thickness: 2 }], 3: [{ id: 9031, thickness: 3, signs: 1 }],
+  } });
+  await lay({ 0: ['backdate', { order: 'certificate', open: true }], 1: ['void'], 2: ['seize', { order: 'void', open: true }] }, { zone: null });
+  await look(player, 'place-d0');
+  for (const [width, height] of [[320, 568], [390, 844]]) { // каким лист встаёт сразу после касания карты
+    await resizeTo(player, width, height);
+    await look(player, 'place-d1');
+    await look(player, 'place-d0');
+    await player.click('#order-1');
+    await player.page.screenshot(path.join(DIR, `orders-open-${width}.png`));
+  }
+  await shoot(player, 'orders-play', NARROW);
+  await player.click('#playOrder-1');
+  await shoot(player, 'orders-backdate', NARROW);
+  await secondSpecial(player);
+  await shootWindow(player, 'orders-second', NARROW);
+  await lay({ 0: ['certificate'], 1: ['void'] }, { zone: null });
+  await playOrder(player);
+  await shoot(player, 'orders-certify', NARROW);
+  await player.click('#place-d1');
+  await player.click('#piece-9011');
+  await shoot(player, 'orders-certify-rival', NARROW);
+  await player.click('#certifyGo');
+  await motionOver(player);
+  await shoot(player, 'orders-extra', NARROW);
+  await lay({ 0: ['void'] }, { zone: null, veto: { force: 9 } });
+  await playOrder(player);
+  await shoot(player, 'orders-void', NARROW);
+  await lay({ 0: ['seize'], 2: ['void'] }, { zone: null });
+  await look(player, 'place-d2');
+  await shoot(player, 'orders-seize', NARROW);
+  await player.click('#seize-2');
+  await player.click('#seizeGo');
+  await sleep(300);
+  await player.page.screenshot(path.join(DIR, 'orders-seizing-390.png'));
+  await motionOver(player);
+  await shoot(player, 'orders-seized', NARROW);
+  await closePapers(player);
+
+  // Карта квартала на компьютере: длинные слова названия.
+  const wide = await openGame(await browser.newContext(), withSeed(url, SEED), { width: 1920, height: 1000, mobile: false });
+  await startParty(wide, 3);
+  for (const [name, title] of [['card-long', 'Показательный отдел'], ['card-meeting', 'Совещание о совещаниях']]) {
+    await wide.page.evaluate((next) => {
+      const record = JSON.parse(localStorage.getItem('ou_game'));
+      record.value.game.event = next;
+      localStorage.setItem('ou_game', JSON.stringify(record));
+    }, EVENTS.findIndex((card) => card.title === title));
+    await wide.page.reload();
+    await wide.see('.event-card');
+    for (const what of await wide.page.evaluate(cardFaults)) problems.push(`${name}: ${what}`);
+    await wide.page.screenshot(path.join(DIR, `${name}-1920.png`));
+  }
+  await closePapers(wide);
+}
+// Первое особое сделано, второе — выезд: окно с вычетом.
+async function secondSpecial(game) {
+  await layOrders(game, { hands: { 0: ['backdate'] }, open: { 0: [{ id: 9001, thickness: 1 }, { id: 9002, thickness: 2, signs: 1 }] }, zone: [{ id: 9032, thickness: 1 }] });
+  await playOrder(game);
+  await choose(game, 9032);
+  await game.click('#go-send-1');
+  await motionOver(game);
+  await openRisk(game, { kind: 'force', case: 9001 });
 }
 
 // npm run shots -- dogovor: только договор под расписку; prikazy — только приказы.

@@ -6,7 +6,7 @@ import { HABITS } from '../data/habits.ts';
 import { isHuman, ME, type Party } from '../party.ts';
 import { asksFee } from '../rules/bots.ts';
 import { stepGain } from '../rules/ladder.ts';
-import { NO_NOTE, VETOED, whyNot } from '../rules/moves.ts';
+import { extraFee, NO_NOTE, VETOED, whyNot } from '../rules/moves.ts';
 import { district, isLawful, isSmezhnik, isThick, moveValue, neighbours } from '../rules/state.ts';
 import type { Case, Game } from '../rules/types.ts';
 import { byGender, chief, plural, points } from './words.ts';
@@ -65,12 +65,12 @@ function feeFor(g: Game, c: Case): string {
 }
 
 export function moveOffers(party: Party, c: Case): Offer[] {
-  const g = party.game, plan = planBonus(g, c);
+  const g = party.game, more = planBonus(g, c) - extraFee(g); // сверх цены: личный план и цена второго особого
   const gives = `участку ${points(g.rules.numbers.hostGain)}`;
   return neighbours(g, ME).map((to) => {
     const human = isHuman(party, to), automat = isSmezhnik(g, to), fee = !human && asksFee(g, ME, to, c);
-    const usual: Terms = { gain: moveTerms(g, ME, c).now + plan, why: whyNotMove(g, c, to, fee) };
-    const note: Terms | null = g.rules.options.notes && !automat ? { gain: moveTerms(g, ME, c, true).now + plan, why: whyNotNoted(g, c, to) } : null;
+    const usual: Terms = { gain: moveTerms(g, ME, c).now + more, why: whyNotMove(g, c, to, fee) };
+    const note: Terms | null = g.rules.options.notes && !automat ? { gain: moveTerms(g, ME, c, true).now + more, why: whyNotNoted(g, c, to) } : null;
     const answer = human ? `Может попросить печать; ${gives}`
       : automat ? 'Примет за печать: автомат, баллы ему ни к чему'
       : !fee ? `Примет: ${gives}`
@@ -123,7 +123,7 @@ export function planBonus(g: Game, c: Case): number {
 export function sendOffers(g: Game, c: Case): Offer[] {
   return neighbours(g, ME).map((to) => {
     const why = whyNot(g, { kind: 'send', case: c.id, to });
-    return { to, here: status(g, c, to), lines: why ? [] : harm(g, to), fee: false, usual: { gain: 0, why }, note: null, why };
+    return { to, here: status(g, c, to), lines: why ? [] : harm(g, to), fee: false, usual: { gain: 0 - extraFee(g), why }, note: null, why };
   });
 }
 

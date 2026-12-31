@@ -4,6 +4,7 @@
 import type { CalmEvent } from '../../data/events.ts';
 import type { Habit } from '../../data/habits.ts';
 import type { OrderKind } from '../../data/orders.ts';
+import { signsNeeded } from '../../rules/state.ts';
 import type { Case } from '../../rules/types.ts';
 import { beast, type Beast } from '../beasts.ts';
 import { at, box, group, n, oval, strokes, svg, text, type Stroke } from './svg.ts';
@@ -138,16 +139,18 @@ export const LAYER = 6.4;                    // толщина одной пап
 export const TOKEN_WIDTH = 40;
 const CARD = 38;                             // высота карточки со зверем
 
-export const tokenHeight = (c: Case): number => CARD + c.thickness * LAYER;
+export const tokenHeight = (c: Case): number => CARD + signsNeeded(c) * LAYER;
 
 // Папок столько, сколько нужно подписей; подписанная — с печатью; звезда — в личный план.
+// Лишняя, от чужой «Справки», — сверху и другого вида: белая, с красной полосой, и торчит вбок.
 // twin — который такой же зверь на этом месте: у второго карточка другого цвета.
 export function token(kind: Beast, c: Case, planned = false, twin = 0): SVGGElement {
-  const top = -c.thickness * LAYER;
-  const pile = Array.from({ length: c.thickness }, (_, i) => {
-    const y = -(i + 1) * LAYER, x = [0, 1.4, -1][i % 3]!, signed = i < c.signs;
-    return group(signed ? 'case-folder signed' : 'case-folder',
-      svg('path', { class: 'manila', d: `M${x - 20} ${y + LAYER}V${y + 1}H${x - 9}L${x - 7} ${y}H${x + 20}V${y + LAYER}Z` }),
+  const all = signsNeeded(c), top = -all * LAYER;
+  const pile = Array.from({ length: all }, (_, i) => {
+    const y = -(i + 1) * LAYER, extra = i >= c.thickness, x = extra ? 4 : [0, 1.4, -1][i % 3]!, signed = i < c.signs;
+    return group(`${extra ? 'extra-folder' : 'case-folder'}${signed ? ' signed' : ''}`,
+      svg('path', { class: extra ? 'paper' : 'manila', d: `M${x - 20} ${y + LAYER}V${y + 1}H${x - 9}L${x - 7} ${y}H${x + 20}V${y + LAYER}Z` }),
+      ...(extra ? [svg('path', { class: 'red q', d: box(x - 16, y + 1.9, 18, 2.9) })] : []),
       svg('path', { class: signed ? 'red' : 'slot', d: oval(x + 11, y + LAYER / 2 + 0.2, 2.5) }));
   });
   return group('piece',
@@ -292,6 +295,15 @@ const ORDER_ART: Readonly<Record<OrderArt, readonly Stroke[]>> = {
 
 export const orderPicture = (kind: OrderArt): SVGSVGElement =>
   svg('svg', { viewBox: '-16 -16 32 32', class: 'act-picture order-picture', 'aria-hidden': 'true' }, ...strokes(ORDER_ART[kind]));
+
+// Приказ в движении — тот же рисунок, но на карте.
+export const flyingOrder = (kind: OrderArt): SVGGElement => group('', ...strokes(ORDER_ART[kind]));
+
+// Метка руки: карт столько, сколько приказов, закрытые — рубашкой и с замком. Точка — левый низ.
+export const handMark = (open: number, closed: number): SVGGElement => group('hand-mark',
+  ...Array.from({ length: open + closed }, (_, i) => at(i * 8.4, i % 2 ? -1.6 : 0, 1, ...strokes(i < open
+    ? [['q shade', box(1.2, -12.6, 11, 14)], ['paper', box(0, -14, 11, 14)], ['l thin', 'M2.4 -11H8.6M2.4 -8.6H8.6'], ['red q', oval(7, -3.8, 2.1)]]
+    : [['q shade', box(1.2, -12.6, 11, 14)], ['card-back', box(0, -14, 11, 14)], ['l gold', 'M3.4 -7.2V-9Q3.4 -11.4 5.5 -11.4Q7.6 -11.4 7.6 -9V-7.2'], ['gold q', box(2.5, -7.4, 6, 4.8)]]))));
 
 // Место — для листа: знак участка или постройка зоны.
 export const seatPicture = (face: number, automat: boolean): SVGSVGElement =>

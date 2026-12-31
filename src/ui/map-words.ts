@@ -1,6 +1,6 @@
 // Что лежит на карте и что с этим делают — одними словами для «Правил» («Что на карте») и для
 // подсказок под мышью (tips.ts). Экрана здесь нет; числа — из таблиц, которые дали, а что
-// происходит сейчас — из партии. Чужой сейф — только через safeView.
+// происходит сейчас — из партии. Чужой сейф — только через safeView, чужая рука — через handView.
 
 import { COURT } from '../data/court.ts';
 import { HABITS, type Habit } from '../data/habits.ts';
@@ -9,11 +9,12 @@ import { TABLES } from '../data/tables.ts';
 import { ME } from '../party.ts';
 import { caseValue, district, isVetoed, jubileeValue, yearEnd } from '../rules/state.ts';
 import type { Case, Game, Numbers } from '../rules/types.ts';
-import { safeView } from '../rules/view.ts';
+import { handView, safeView } from '../rules/view.ts';
 import type { Aim } from './aims.ts';
 import type { ActIcon } from './map/pictures.ts';
+import { handWords, whyNotCertified } from './order-words.ts';
 import { quarterCard } from './quarter.ts';
-import { byGender, caseText, chief, count, isAutomat, place, plural, points, side, signed, until } from './words.ts';
+import { byGender, caseText, chief, count, isAutomat, place, plural, points, side, signed, signsWords, until } from './words.ts';
 
 // Клеток на счётной дорожке: с этого числа — второй круг.
 export const LAPS = 50;
@@ -101,7 +102,13 @@ const findCase = (g: Game, id: number): { c: Case; seat: number | null } | null 
   return null;
 };
 
-function beast(g: Game, id: number, drawn: Words, owed: number | null): Tip | null {
+// Пока выбирают дело для «Справки», касание значит её, а не подпись или долг.
+function certifyWords(g: Game, id: number, own: boolean): string {
+  const why = whyNotCertified(g, id);
+  return why ? `«Справку» сюда не выдать: ${why}.` : `Коснитесь, чтобы выдать «Справку»: ${own ? 'дело станет толще и дороже' : 'нужна будет ещё подпись, баллы прежние'}.`;
+}
+
+function beast(g: Game, id: number, drawn: Words, owed: number | null, certifying: boolean): Tip | null {
   const found = findCase(g, id);
   if (!found) return null;
   const { c, seat } = found, mine = seat === null || seat === ME, { plan } = district(g, ME), bans = seat === null ? [] : district(g, seat).bans;
@@ -109,19 +116,44 @@ function beast(g: Game, id: number, drawn: Words, owed: number | null): Tip | nu
   const worth = caseValue(g, c) + jubileeValue(g, c);
   return {
     name: caseText(g, c).name,
-    now: `Привычки: ${habits}. Подписей ${c.signs} из ${c.thickness}, за дело ${signed(worth)}.${mine && plan && c.habits.includes(plan) ? ' Звёздочка — в ваш личный план.' : ''}`,
-    means: mine ? 'Коснитесь — засветятся места, куда его можно деть. Ещё раз — подпись.'
+    now: `Привычки: ${habits}. Подписей ${signsWords(c)}, за дело ${signed(worth)}.${mine && plan && c.habits.includes(plan) ? ' Звёздочка — в ваш личный план.' : ''}`,
+    means: certifying ? certifyWords(g, id, seat === ME) : mine ? 'Коснитесь — засветятся места, куда его можно деть. Ещё раз — подпись.'
       : owed === seat ? 'Коснитесь: здесь вы должны подпись по расписке.' : `${drawn.means} Чужое дело — чужая забота.`,
   };
 }
 
-// Слова под мышью; null — сказать нечего: предмета уже нет. aims — жетоны, которые сейчас на карте.
-export function tipWords(g: Game, key: string, aims: readonly Aim[] = [], owed: number | null = null): Tip | null {
+// Лишняя папка: чужая «Справка» на деле. Снимает её приказ — и только со своего дела.
+function extraFolder(g: Game, id: number): Tip | null {
+  const found = findCase(g, id);
+  if (!found?.c.extra) return null;
+  const { c, seat } = found;
+  return {
+    name: 'Лишняя папка: «Справка о справке»', now: `${caseText(g, c).name}: подписей ${signsWords(c)}, а баллы прежние — ${signed(caseValue(g, c) + jubileeValue(g, c))}.`,
+    means: seat === ME ? 'Соперник добавил подпись. Поставьте её, как обычную, или снимите приказом «Утратило силу».' : 'Хозяину нужно на подпись больше. Второй чужой «Справки» на деле не бывает.',
+  };
+}
+
+// Метка руки: о закрытом приказе соперника — только число.
+function handTip(g: Game, seat: number): Tip | null {
+  const { open, closed } = handView(g, ME, seat);
+  if (!open.length && !closed) return null;
+  return {
+    name: seat === ME ? 'Ваши приказы' : `Приказы: ${chief(seat, g)}`, now: handWords(g, seat),
+    means: seat === ME ? 'Коснитесь участка: приказы — на листе, там их и играют. Один за ход, действий не тратит.'
+      : closed ? 'Коснитесь участка: открытые названы на листе. Карта с замком — закрытая: какая, знает хозяин.' : 'Коснитесь участка: на листе они названы.',
+  };
+}
+
+// Слова под мышью; null — сказать нечего: предмета уже нет. aims — жетоны, которые сейчас на
+// карте; certifying — выбирают дело для «Справки».
+export function tipWords(g: Game, key: string, aims: readonly Aim[] = [], owed: number | null = null, certifying = false): Tip | null {
   const [kind, first = '', ...rest] = key.split('-'), seat = Number(first), n = g.rules.numbers, words = thingWords(n, g.rules.options);
   const with_ = (what: Drawn, now: string): Tip => ({ ...words[what], now });
   switch (kind) {
     case 'yard': return yard(g, seat);
-    case 'case': return beast(g, seat, words.case, owed);
+    case 'case': return beast(g, seat, words.case, owed, certifying);
+    case 'extra': return extraFolder(g, seat);
+    case 'hand': return handTip(g, seat);
     case 'more': return words.more;
     case 'ban': {
       const habit = rest.join('-') as Habit;

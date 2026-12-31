@@ -10,7 +10,7 @@ import { ORDERS } from '../data/orders.ts';
 import { PENALTIES } from '../data/penalty.ts';
 import { TABLES, type Players } from '../data/tables.ts';
 import { stepGain } from './ladder.ts';
-import { raidCases, specialCost, whyNot } from './moves.ts';
+import { extraFee, raidCases, specialCost, whyNot } from './moves.ts';
 import { askOrder, burnHands, dealOrders, isFavour, playOrder, renewBoard, spendOrder, takeOrder, takesOrder } from './orders.ts';
 import { below, createRandom, deck, DIE_FACES, next, rollDie, sample, shuffle } from './random.ts';
 import {
@@ -319,12 +319,12 @@ function endTurn(g: Game, seat: number): void {
 }
 
 function spend(g: Game, kind: Special): void {
-  const turn = g.turn!;
+  const turn = g.turn!, fee = extraFee(g);
   turn.specials.push(kind);
   turn.actions -= specialCost(g, kind);
   if (kind !== 'complaint') turn.clean = false;
   // «Задним числом» платят здесь, а не когда играют приказ: второго особого может и не быть.
-  if (turn.specials.length > g.rules.options.specialsPerTurn) gain(g, turn.seat, -g.rules.numbers.backdateFee, 'order');
+  if (fee) gain(g, turn.seat, -fee, 'order');
 }
 
 function takeTurn(g: Game, seat: number, move: Move): void {

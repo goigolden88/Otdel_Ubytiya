@@ -3,10 +3,11 @@
 // приезда невидимыми. Ничего не решает: доиграть или бросить на полпути — итог тот же.
 
 import { ME } from '../../party.ts';
+import { withoutExtra } from '../../rules/state.ts';
 import type { Case } from '../../rules/types.ts';
 import type { Beast } from '../beasts.ts';
 import { chief, faceOf, signed, type Seating } from '../words.ts';
-import { flying, handcar, hut, luggage, safe, slip, slipHalf, stamp, token } from './pictures.ts';
+import { flying, flyingOrder, handcar, handMark, hut, luggage, safe, slip, slipHalf, stamp, token } from './pictures.ts';
 import type { PlaceId, Step } from './story.ts';
 import { at, box, group, n, oval, strokes, svg, text, type Point } from './svg.ts';
 
@@ -44,7 +45,7 @@ const LONGEST_MS = 2400;                    // ход целиком — не д
 const TIMES: Readonly<Record<Step['kind'], readonly [number, number]>> = {
   quarter: [600, 250], arrive: [560, 300], sign: [420, 260], leave: [1300, 420], settle: [1000, 760], send: [1000, 760], refuse: [1200, 900],
   stamp: [700, 480], folder: [600, 380], door: [500, 320], flag: [600, 320], ban: [700, 200], opened: [600, 380], complaint: [800, 560],
-  repay: [560, 380], void: [700, 420], suit: [1000, 760],
+  repay: [560, 380], void: [700, 420], suit: [1000, 760], order: [900, 620],
 };
 
 interface Item { from: number; to: number; frame(k: number): void; end?(): void; done?: boolean }
@@ -101,7 +102,7 @@ export function play(stage: Stage, done: () => void): Motion {
   const strip = (g: Ghost, c: Case, more: SVGGElement[] = []): void => {
     // В дорогу — без папок: дело закрыто; чемодан при себе.
     g.node.textContent = '';
-    g.node.append(...more, token(stage.kind(c), { ...c, thickness: 0, signs: 0 }), at(21, 1, 1, luggage()));
+    g.node.append(...more, token(stage.kind(c), { ...withoutExtra(c), thickness: 0, signs: 0 }), at(21, 1, 1, luggage()));
   };
 
   // Дорогой от места к месту: выходит из своей точки, дальше — по середине дороги.
@@ -314,6 +315,17 @@ export function play(stage: Stage, done: () => void): Motion {
       case 'complaint':
         carry(flying('complaint'), near(`seat-${step.seat}`), near(`seat-${step.to}`), 1.1 * size, from, to);
         break;
+      case 'order': {
+        const { order, seat, spot } = step, home = near(`seat-${seat}`);
+        const piece = spot && (pieces.get(spot.case.id) ?? stood.get(spot.case.id) ?? ghost(spot.case, spot.at).spot), goal = piece ? { x: piece.x, y: piece.y - 14 * piece.scale } : near(`seat-${step.to}`);
+        // «Выемка» — рубашкой и к тому, кто изъял: что на карте, соседям не показано.
+        if (order === 'seize') {
+          drop(flyingOrder(order), goal, 0.9 * size, from, to - 200);
+          carry(handMark(0, 1), goal, home, 1.6 * size, mix(from, to, 0.35), to + 250);
+        } else if (piece || step.to !== seat) carry(flyingOrder(order), home, goal, 1.05 * size, from, to);
+        else drop(flyingOrder(order), { x: Math.max(home.x, 24 * size), y: home.y - 14 * home.scale }, 1.3 * size, from, to);
+        break;
+      }
     }
   }
 

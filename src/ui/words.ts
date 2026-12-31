@@ -5,7 +5,7 @@ import { HABIT_IDS, type Habit } from '../data/habits.ts';
 import { DEPARTURES } from '../data/report.ts';
 import { CHIEFS, DISTRICTS, SMEZHNIK, YOU } from '../data/tables.ts';
 import { ME } from '../party.ts';
-import { neighbours } from '../rules/state.ts';
+import { neighbours, signsNeeded } from '../rules/state.ts';
 import type { Case, Game, LogEntry } from '../rules/types.ts';
 import { firstCase, pick } from './papers.ts';
 
@@ -52,6 +52,9 @@ export function side(g: Game, me: number, seat: number): string {
 }
 
 // ── Имя и строка дела ──
+
+// Сколько подписей есть и сколько нужно, лишняя от «Справки» — тоже: «1 из 3».
+export const signsWords = (c: Case): string => `${c.signs} из ${signsNeeded(c)}`;
 
 const pairOf = (habits: readonly Habit[]): string => HABIT_IDS.filter((h) => habits.includes(h)).join();
 const BY_PAIR = new Map<string, CaseText[]>();

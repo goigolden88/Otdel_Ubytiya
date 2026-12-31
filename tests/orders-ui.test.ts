@@ -5,18 +5,28 @@ import { afterEach, beforeEach, test } from 'node:test';
 import { adviceMemory } from '../src/advice.ts';
 import { ORDERS, type OrderKind } from '../src/data/orders.ts';
 import type { Players } from '../src/data/tables.ts';
-import { answerNeighbour, cardWaits, createParty, isMyTurn, ME, myTakeAsk, playOn, playToMe, restoreParty, waitsForMe, type Party } from '../src/party.ts';
+import { answerNeighbour, cardWaits, createParty, isMyTurn, ME, mySealAsk, myTakeAsk, playOn, playToMe, restoreParty, waitsForMe, type Party } from '../src/party.ts';
 import { advise } from '../src/rules/advice.ts';
 import { botMove } from '../src/rules/bots.ts';
 import { act } from '../src/rules/game.ts';
-import type { Game, HeldOrder, Move } from '../src/rules/types.ts';
+import { extraFee, legalMoves } from '../src/rules/moves.ts';
+import { whyNotOrder } from '../src/rules/orders.ts';
+import { caseValue, findCase } from '../src/rules/state.ts';
+import type { Case, Game, HeldOrder, Move } from '../src/rules/types.ts';
+import { betOf } from '../src/ui/advice-words.ts';
+import { aims, type AimDoes } from '../src/ui/aims.ts';
+import { beastOf } from '../src/ui/beasts.ts';
+import { complaintRules, verdict } from '../src/ui/checks.ts';
 import { gameScreen, newView } from '../src/ui/game.ts';
 import { parts } from '../src/ui/log.ts';
-import { orderPicture } from '../src/ui/map/pictures.ts';
+import { LAYER, orderPicture, token, tokenHeight } from '../src/ui/map/pictures.ts';
 import { story } from '../src/ui/map/story.ts';
+import { moveOffers, sendOffers } from '../src/ui/offers.ts';
+import { certificate, seizeOffers, voidOffers } from '../src/ui/order-words.ts';
 import { partyWithOrders } from '../src/ui/orders.ts';
+import { outcome, stakes, total } from '../src/ui/outcome.ts';
 import { blockRows, protocol } from '../src/ui/protocol.ts';
-import { byGender } from '../src/ui/words.ts';
+import { byGender, signed } from '../src/ui/words.ts';
 import { installClock, installDom, show } from './dom.ts';
 import { END, lay, paper, play, playToTurn } from './table.ts';
 
@@ -51,11 +61,11 @@ function asked(seed = 1, players: Players = 4): Party {
   return { ...party, game: g, read: g.quarter };
 }
 
-test('1. пробная колода: три вида по шесть карт за любым столом; обычная партия — без приказов и та же', () => {
+test('1. пробная колода: четыре вида по пять карт за любым столом; обычная партия — без приказов и та же', () => {
   for (const players of TABLES) {
     const { game } = partyWithOrders(players, 3), all = [...game.inbox, ...game.board];
-    assert.deepEqual((['backdate', 'void', 'seize'] as const).map((kind) => all.filter((one) => one === kind).length), [6, 6, 6]);
-    assert.equal(all.length, 18);
+    assert.deepEqual((['backdate', 'certificate', 'void', 'seize'] as const).map((kind) => all.filter((one) => one === kind).length), [5, 5, 5, 5]);
+    assert.equal(all.length, 20);
     const plain = createParty(players, 3).game;
     assert.deepEqual([plain.rules.options.cards, plain.inbox, plain.board], [false, [], []]);
     const dealt = (g: Game) => g.log.filter((e) => e.kind === 'dealt');
@@ -105,7 +115,7 @@ test('4. свой участок: рисунок и имя, у закрытог�
   assert.equal(page.text('orderAbout'), '');
   page.press('order-1');
   const seize = ORDERS.find(({ kind }) => kind === 'seize')!;
-  assert.equal(page.text('orderAbout'), seize.rule(g.rules.numbers) + seize.text);
+  assert.ok(page.text('orderAbout').startsWith(seize.play!(g.rules.numbers)) && page.text('orderAbout').endsWith(seize.text), 'играют — правило целиком');
   assert.ok(!hold([]).has('hand'));
 });
 
@@ -258,6 +268,264 @@ test('8. «Играть самому» на вопросе о приказе: в
     helped.press(last);
     assert.deepEqual(own.game, act(before, move));
   }
+});
+
+// ── Сыграть ──
+
+const { styles: STYLES } = partyWithOrders(4, 1);
+const partyOf = (game: Game): Party => ({ styles: STYLES, game, read: game.quarter });
+// Мой ход за столом на четверых: рука — эта, остальное кладёт change.
+const holding = (hand: OrderKind[], change: (g: Game) => void = () => {}): Party => partyOf(lay(4, (g) => {
+  g.districts[ME]!.hand = hand.map(shut);
+  g.districts[ME]!.open = [paper(1, 1), paper(2, 2, 1), paper(3, 3)];
+  change(g);
+}, ON));
+const extra = (id: number, thickness: number, signs = 0): Case => ({ ...paper(id, thickness, signs), extra: 1 });
+type Page = ReturnType<typeof open>['page'];
+// Раскрыть карту на своём участке и сыграть.
+function playCard(page: Page, i = 0): void {
+  page.press('place-d0');
+  page.press(`order-${i}`);
+  page.press(`playOrder-${i}`);
+}
+const classOf = (page: Page, id: number): string => page.html().match(new RegExp(`<g ((?:[\\w-]+ )*?)\\{[^{}]*\\} \\{"case":"${id}"`))![1]!;
+
+test('8.1 «Сыграть» — в свой ход, действий не тратит; нельзя — бледная, причина рядом; в наблюдении её нет', () => {
+  const party = holding(['backdate', 'certificate']), { page } = open(party);
+  page.press('place-d0');
+  assert.ok(!page.has('playOrder-0'), 'кнопка — на раскрытой карте');
+  page.press('order-0');
+  assert.ok(page.can('playOrder-0'));
+  page.press('playOrder-0');
+  assert.equal(party.game.turn!.actions, 3);
+  assert.match(page.text('turnLine'), /Действий: 3$/);
+  page.press('order-0');
+  assert.ok(!page.can('playOrder-0') && page.text('orderAbout').includes('приказ в этом ходу уже был'));
+
+  const none = open(holding(['seize'])).page;
+  none.press('place-d0');
+  none.press('order-0');
+  assert.ok(!none.can('playOrder-0') && /закрытых приказов/.test(none.text('orderAbout')));
+
+  const rival = asked(), waiting = open({ ...rival, game: { ...rival.game, districts: rival.game.districts.map((d, i) => (i === ME ? { ...d, hand: [shut('void')] } : d)) }, watch: true }).page;
+  waiting.press('place-d0');
+  assert.ok(!waiting.has('playOrder-0'));
+});
+
+test('8.2 «Задним числом»: до второго особого — «ещё одно особое, −2 балла»; прошедшее, приписка и дверь закрыты; цена — в обещанном', () => {
+  const party = holding(['backdate'], (g) => { g.zones[0] = [paper(9, 1)]; }), { page } = open(party);
+  playCard(page);
+  assert.match(page.text('turnLine'), /«Задним числом»: ещё одно особое, −2 балла за второе/);
+  assert.match(page.text('panel'), /«Задним числом»: ещё одно особое, −2 балла за второе/);
+  assert.ok(!page.can('folder') && /ни приписки, ни двери/.test(page.text('panel')));
+  let g = act(party.game, { kind: 'send', case: 9, to: 1 });
+  const after = partyOf(g), second = open(after).page;
+  second.press('piece-1');
+  assert.match(second.text('panel'), /ещё одно особое, −2 балла(?! за)/);
+  second.press('force-1');
+  const now = stakes(g, { for: 'force', case: 1 });
+  assert.equal(now.total, caseValue(g, paper(1, 1)) + g.rules.numbers.forceBonus - 2);
+  assert.equal(second.text('windowGain'), signed(now.total));
+  assert.match(second.text('windowTerms') + second.text('window'), /Приказ «Задним числом»−2/);
+  assert.match(second.text('window'), /Второе особое по приказу «Задним числом»: −2 балла, уже вычтены/);
+  second.press('notNow');
+  second.press('place-z1');
+  assert.ok(!g.turn!.specials.includes('force'));
+  g = act(party.game, { kind: 'end' });
+  assert.equal(extraFee(g), 0);
+});
+
+test('8.3 «Справка»: себе — было и станет до согласия; чужому — «нужна ещё подпись, баллы прежние»; занятое не светится, а коснулись — причина', () => {
+  const lie = (g: Game): void => { g.districts[1]!.open = [paper(11, 2), extra(12, 1)]; };
+  const party = holding(['certificate'], lie), { page } = open(party);
+  playCard(page);
+  assert.ok(page.text('asked').includes('на какое дело') && !page.can('certifyGo'));
+  assert.ok(/owed-token/.test(classOf(page, 1)) && !/owed-token/.test(classOf(page, 3)), 'толстое не светится');
+  assert.ok(/owed-token/.test(classOf(page, 11)) && !/owed-token/.test(classOf(page, 12)), 'занятое не светится');
+  page.press('piece-3');
+  assert.ok(/дело и так толстое/.test(page.text('panel')) && !page.can('certifyGo'));
+  page.press('piece-2');
+  assert.match(page.text('asked'), /Подписей: 1 из 2 → 1 из 3\. За дело: \+3 → \+5/);
+  page.press('piece-12');
+  assert.match(page.text('panel'), /одна чужая «Справка» уже есть/);
+  page.press('piece-11');
+  assert.match(page.text('asked'), /Нужна ещё подпись: 0 из 2 → 0 из 3\. Баллы прежние: \+3/);
+  const was = party.game;
+  page.press('certifyGo');
+  assert.deepEqual(party.game, act(was, { kind: 'play', order: 'certificate', case: 11 }));
+  assert.ok(!page.has('asked') && /нужна ещё подпись/.test(page.text('turnLine')));
+
+  const own = holding(['certificate'], lie), mine = open(own).page;
+  playCard(mine);
+  mine.press('piece-2');
+  mine.press('mapNo');
+  assert.ok(!mine.has('asked') && own.game.turn!.played === null, '«Не сейчас» ничего не тратит');
+  playCard(mine);
+  mine.press('tab-2');
+  mine.press('certifyGo');
+  assert.equal(own.game.districts[ME]!.open[1]!.thickness, 3);
+});
+
+test('8.4 лишняя подпись: отдельная папка, высота стопки, «1 из 3» на листе, в окне и вслух; баллы прежние', () => {
+  const plain = paper(1, 2, 1), more = extra(1, 2, 1);
+  const kind = beastOf(lay(4), plain), html = (c: Case) => (token(kind, c) as unknown as { html(): string }).html();
+  assert.equal(html(plain).includes('extra-folder'), false);
+  assert.deepEqual([html(more).match(/<g extra-folder/g)!.length, html(more).match(/<g case-folder/g)!.length], [1, 2]);
+  assert.equal(tokenHeight(more), tokenHeight(paper(1, 3)), 'как трёхподписное');
+  assert.ok(tokenHeight(more) - tokenHeight(plain) > LAYER * 0.9);
+  const { page } = open(holding([], (g) => { g.districts[ME]!.open = [more]; }));
+  assert.match(page.html(), /Подписей 1 из 3 — одна лишняя, от «Справки», баллов 3/);
+  page.press('piece-1');
+  assert.match(page.text('panel'), /подписей 1 из 3.*\+3/);
+  assert.ok(!/подпись \+/.test(page.html()), 'подпись ещё не последняя');
+  page.press('force-1');
+  assert.match(page.text('window'), /подписей 1 из 3/);
+});
+
+test('8.5 «Утратило силу»: есть и вето, и «Справка» — что снять; одно — после согласия; ничего — печать; дело закрылось — сказано и сосчитано', () => {
+  const both = holding(['void'], (g) => { Object.assign(g.districts[ME]!, { veto: { force: 3 }, open: [extra(1, 2, 1)] }); }), ask = open(both).page;
+  playCard(ask);
+  assert.ok(ask.text('asked').startsWith('Что снять?') && ask.text('void-veto').includes('«Вето на выезды»') && ask.text('void-1').includes('подписей станет 1 из 2'));
+  ask.press('void-1');
+  assert.deepEqual(both.game.districts[ME]!.open, [paper(1, 2, 1)]);
+  assert.ok(both.game.districts[ME]!.veto.force);
+
+  const one = holding(['void'], (g) => { g.districts[ME]!.veto = { force: 3 }; }), page = open(one).page;
+  playCard(page);
+  assert.match(page.text('asked'), /Снять вето\?«Вето на выезды»/);
+  page.press('voidGo');
+  assert.ok(!one.game.districts[ME]!.veto.force && /Вето снято/.test(page.text('turnLine')));
+
+  const none = holding(['void'], (g) => { g.districts[ME]!.seals = 1; }), idle = open(none).page;
+  playCard(idle);
+  assert.match(idle.text('asked'), /Снимать нечего: будет печатьПечатей было 1, станет 2/);
+  idle.press('voidGo');
+  assert.equal(none.game.districts[ME]!.seals, 2);
+
+  const ready = holding(['void'], (g) => { g.districts[ME]!.open = [extra(1, 2, 2)]; }), last = open(ready).page;
+  playCard(last);
+  assert.match(last.text('asked'), /подписи собраны, дело закроется — \+3/);
+  last.press('voidGo');
+  assert.equal(ready.game.districts[ME]!.points, 3);
+  assert.match(last.text('turnLine'), /дело закрыто: .+ \+3/);
+  assert.match(said(act(ready.game, END), ME), /«Утратило силу»: лишняя подпись снята — .+, подписи собраны, убыл/);
+});
+
+test('8.6 «Выемка»: «Изъять» — на участке с закрытым приказом; нет закрытых или последний квартал — причина; что досталось — в строке, соседям — нет', () => {
+  const party = holding(['seize'], (g) => { g.districts[2]!.hand = [shut('void')]; g.districts[1]!.hand = [{ order: 'void', open: true }]; }), { page } = open(party);
+  page.press('place-d1');
+  assert.ok(!page.can('seize-1') && /закрытых приказов у соперника нет/.test(page.text('panel')));
+  page.press('place-d2');
+  page.press('seize-2');
+  assert.ok(!page.text('asked').includes('Утратило силу'), 'какой — до согласия не сказано');
+  page.press('seizeGo');
+  assert.match(page.text('turnLine'), /Изъят приказ «Утратило силу»/);
+  assert.deepEqual(party.game.districts[ME]!.hand, [shut('void')]);
+  assert.doesNotMatch(protocol(act(party.game, END), 3).flatMap(({ lines }) => lines).join(), /Утратило силу/);
+
+  const late = holding(['seize'], (g) => { g.quarter = g.rules.quarters; g.districts[2]!.hand = [shut('void')]; }), end = open(late).page;
+  end.press('place-d2');
+  assert.ok(!end.can('seize-2') && /в последнем квартале/.test(end.text('panel')));
+  assert.ok(!open(holding(['void'], (g) => { g.districts[2]!.hand = [shut('void')]; })).page.has('seize-2'));
+
+  // С карты на своём участке — у кого, если есть из кого выбрать.
+  const many = holding(['seize'], (g) => { g.districts[2]!.hand = [shut('void')]; g.districts[3]!.hand = [shut('void'), shut('seize')]; }), choice = open(many).page;
+  playCard(choice);
+  assert.match(choice.text('seizeAt-3'), /2 закрытых приказа/);
+  choice.press('seizeAt-2');
+  assert.equal(many.game.districts[2]!.hand.length, 0);
+});
+
+test('8.8 рассказ: у каждого приказа — свой шаг; «Справка» движется к моему делу, «Выемка» молчит о том, что изъято', () => {
+  const g = lay(4, (t) => { t.districts[ME]!.hand = [shut('certificate')]; t.districts[1]!.open = [paper(11, 2)]; }, ON);
+  const [step] = story(g, act(g, { kind: 'play', order: 'certificate', case: 11 }));
+  assert.deepEqual(step, { actor: ME, kind: 'order', order: 'certificate', seat: ME, to: 1, spot: { case: extra(11, 2), at: { seat: 1 } } });
+  const taken = (kind: OrderKind) => {
+    const from = lay(4, (t) => { t.districts[ME]!.hand = [shut('seize')]; t.districts[1]!.hand = [shut(kind)]; }, ON);
+    return story(from, act(from, { kind: 'play', order: 'seize', target: 1 }));
+  };
+  assert.deepEqual(taken('void'), taken('backdate'));
+  const closed = lay(4, (t) => { t.districts[ME]!.hand = [shut('void')]; t.districts[ME]!.open = [extra(1, 1, 1)]; }, ON);
+  assert.deepEqual(story(closed, act(closed, { kind: 'play', order: 'void', from: 1 })).map(({ kind }) => kind), ['order', 'leave']);
+});
+
+test('8.9 метка у участка: сколько приказов и есть ли закрытый; какой — в разметке нет; пустая рука — без метки', () => {
+  const seen = (hand: HeldOrder[]) => {
+    const { page } = open(holding([], (g) => { g.districts[1]!.hand = hand; }));
+    return page.html();
+  };
+  assert.ok(!seen([]).includes('hand-mark'));
+  assert.match(seen([shut('void'), { order: 'seize', open: true }]), /"tip":"hand-1"/);
+  assert.match(seen([shut('void')]), /На руке — 1 приказ, закрытый/);
+  assert.equal(seen([shut('void')]), seen([shut('backdate')]));
+});
+
+test('11. светится то, что можно, а обещанное выходит: 200 партий, каждый мой ход', () => {
+  const kinds = ['backdate', 'certificate', 'void', 'seize'] as const, does: AimDoes = { sign() {}, repay() {}, deal() {}, force() {}, meeting() {}, raid() {}, folder() {}, complaint() {} };
+  const met: Record<string, number> = {};
+  const points = (g: Game): number => g.districts[ME]!.points;
+  for (let seed = 1; seed <= 200; seed++) {
+    const players = TABLES[seed % TABLES.length]!, { game, styles } = partyWithOrders(players, seed);
+    let g = game;
+    for (let turns = 0; g.ask;) {
+      if (!isMyTurn(g)) { g = act(g, waitsForMe(g) ? botMove(g, 'mixed') : botMove(g, styles[g.ask.seat - 1]!)); continue; }
+      const legal = legalMoves(g).flatMap((m) => (m.kind === 'play' ? [m] : [])), of = (kind: OrderKind) => legal.filter(({ order }) => order === kind);
+      const lit = aims({ game: g, styles }, { place: null, case: null }, null, does, true).certify!;
+      assert.deepEqual([...lit].sort(), of('certificate').map((m) => (m as { case: number }).case).sort());
+      for (const kind of kinds) {
+        if (!g.districts[ME]!.hand.some(({ order }) => order === kind)) continue;
+        assert.equal(whyNotOrder(g, g.turn!, kind) === null, of(kind).length > 0, kind);
+        met[kind] = (met[kind] ?? 0) + 1;
+      }
+      if (of('void').length) assert.deepEqual(voidOffers(g).length ? voidOffers(g).map(({ from }) => from) : [null], of('void').map((m) => (m as { from: number | null }).from));
+      if (of('seize').length || !g.districts[ME]!.hand.some(({ order }) => order === 'seize')) assert.deepEqual(seizeOffers(g).map(({ target }) => target), of('seize').map((m) => (m as { target: number }).target));
+
+      for (const move of of('certificate')) {
+        const { case: id } = move as { case: number }, promised = certificate(g, id).now;
+        assert.deepEqual(act(g, move).districts.flatMap(({ open }) => open).find((c) => c.id === id), promised);
+      }
+      // «Задним числом» и два особых: сколько обещало окно второго — столько и вышло.
+      if (!g.turn!.played && !g.turn!.specials.length && g.turn!.actions > 1 && turns++ < 3) {
+        const on = act({ ...g, districts: g.districts.map((d, i) => (i ? d : { ...d, hand: [shut('backdate')] })) }, { kind: 'play', order: 'backdate' });
+        const special = legalMoves(on).filter((m) => ['force', 'move', 'send', 'complaint'].includes(m.kind));
+        const first = special[seed % Math.max(1, special.length)];
+        let two = first ? playOn(act(on, first), styles) : on;
+        while (two.ask?.kind === 'rollSeal') two = playOn(act(two, { kind: 'seal', use: false }), styles);
+        const seconds = first && isMyTurn(two) && two.turn!.specials.length === 1 ? legalMoves(two).filter((m) => ['force', 'meeting', 'raid', 'move', 'send', 'complaint'].includes(m.kind)) : [];
+        for (const kind of new Set(seconds.map((m) => m.kind))) {
+          const all = seconds.filter((m) => m.kind === kind), move = all[(seed * 7) % all.length]!, was = points(two);
+          let after = playOn(act(two, move), styles);
+          assert.equal(extraFee(two), 2);
+          if (move.kind === 'move') {
+            const offer = moveOffers({ game: two, styles }, findCase(two, ME, move.case)!.case).find(({ to }) => to === move.to)!, terms = move.note ? offer.note! : offer.usual;
+            if (terms.why === null) assert.equal(points(after) - was, terms.gain, 'переселение');
+            else continue;
+          } else if (move.kind === 'send') {
+            assert.equal(points(after) - was, sendOffers(two, findCase(two, ME, move.case)!.case).find(({ to }) => to === move.to)!.usual.gain);
+          } else if (move.kind === 'complaint') {
+            if (after.ask?.kind === 'rollSeal') after = playOn(act(after, { kind: 'seal', use: true }), styles);
+            const got = points(after) - was;
+            assert.equal(verdict(after).total, got, 'кляуза');
+            if (!move.safe && !after.log.slice(two.log.length).some((e) => e.kind === 'safeOpened')) assert.ok(complaintRules(two)[0].includes(` ${signed(got)}`), `${complaintRules(two)[0]} — ${got}`);
+          } else if (move.kind === 'force' || move.kind === 'meeting' || move.kind === 'raid') {
+            const bet = betOf(move), { total: promised } = stakes(two, bet), ask = mySealAsk(after);
+            if (ask) {
+              assert.equal(stakes(after, bet).total, promised, 'и на вопросе о печати');
+              after = act(after, { kind: 'seal', use: true });
+            }
+            const o = outcome(two, after, bet), plan = o.terms.filter((t) => t.plan).reduce((sum, t) => sum + t.amount, 0);
+            if (o.success) {
+              assert.equal(points(after) - was, promised + plan, kind);
+              assert.equal(total(o.terms), promised + plan);
+            } else assert.ok(o.changes.some((line) => line.includes('«Задним числом»: −2 балла')));
+          }
+          met[kind] = (met[kind] ?? 0) + 1;
+        }
+      }
+      g = act(g, botMove(g, 'mixed'));
+    }
+  }
+  for (const kind of [...kinds, 'force', 'meeting', 'raid', 'move', 'send', 'complaint']) assert.ok((met[kind] ?? 0) >= 10, `${kind}: ${met[kind]}`);
 });
 
 test('партия с приказами доигрывается и без адреса: ключ и колода — в записи', () => {

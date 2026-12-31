@@ -5,13 +5,14 @@
 import { TABLES } from '../data/tables.ts';
 import { ME, myRiskAsk, mySealAsk, openQuarter, type Party } from '../party.ts';
 import { act } from '../rules/game.ts';
-import { specialCost } from '../rules/moves.ts';
+import { extraFee, specialCost } from '../rules/moves.ts';
 import { district, findCase } from '../rules/state.ts';
 import type { Bet, Case, Game, Move, Venture } from '../rules/types.ts';
 import { suitcase } from './case.ts';
 import { calm, dieFace, dieRoller } from './die.ts';
 import { button, el, fill } from './dom.ts';
-import { betTitle, outcome, rollWords, stakes, toMove, total, type Outcome, type Stakes } from './outcome.ts';
+import { specialsLine } from './order-words.ts';
+import { betTitle, outcome,rollWords, stakes, toMove, total, type Outcome, type Stakes } from './outcome.ts';
 import { quarterCard } from './quarter.ts';
 import { caseFacts, GUARD_MS, late, term, type Sheet } from './sheet.ts';
 import { count, percent, place, signed, youAre } from './words.ts';
@@ -108,7 +109,7 @@ export function riskWindow(screen: HTMLElement, party: Party, sheet: Sheet, does
       return [
         el('p', 'small', `Выберите дела, до ${meetingCases}. Толстые собранию не по силам.`),
         el('div', 'picks', ...choice.map((c) => {
-          const node = el('button', 'choice pick', ...facts(g, c, stakes(g, { for: 'meeting', cases: [c.id] }).total));
+          const node = el('button', 'choice pick', ...facts(g, c, stakes(g, { for: 'meeting', cases: [c.id] }).total + extraFee(g))); // цена приказа — одна на всё собрание
           const chosen = cases.includes(c.id);
           node.type = 'button';
           node.id = `pick-${c.id}`;
@@ -140,7 +141,7 @@ export function riskWindow(screen: HTMLElement, party: Party, sheet: Sheet, does
     show('stakes', betTitle(g, bet), () => close(null),
       el('p', 'small', where(g, bet, choice)), body,
       el('div', 'bar',
-        el('p', 'small', `Стоит действий — ${specialCost(g, bet.for)}, осталось — ${g.turn!.actions}. Особое действие — одно за ход.`),
+        el('p', 'small', `Стоит действий — ${specialCost(g, bet.for)}, осталось — ${g.turn!.actions}. ${specialsLine(g)}`),
         el('div', 'bar-buttons', button('notNow', 'Не сейчас', 'plain', () => close(null)), throwIt)));
     window.setTimeout(() => { ready = true; mayThrow(); }, GUARD_MS);
     hold();

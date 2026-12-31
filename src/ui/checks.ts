@@ -5,11 +5,12 @@ import { CHECK_TEXTS, type CheckResult } from '../data/folders.ts';
 import { ME, myAuditAsk } from '../party.ts';
 import { auditLoss, auditOdds, rollChance, rollFrom } from '../rules/game.ts';
 import { ladderTotal, stepGain } from '../rules/ladder.ts';
-import { whyNot } from '../rules/moves.ts';
+import { extraFee, whyNot } from '../rules/moves.ts';
 import { district } from '../rules/state.ts';
 import type { Game, LogEntry } from '../rules/types.ts';
 import { safeView } from '../rules/view.ts';
 import type { Entry } from './log.ts';
+import { feePaid } from './order-words.ts';
 import { rollWords, type Term } from './outcome.ts';
 import { firstCase, nextRecord, papers, pick } from './papers.ts';
 import { chief, percent, plural, points, signed } from './words.ts';
@@ -73,10 +74,10 @@ export interface ComplaintOffer {
 }
 
 export const complaintRules = (g: Game): [string, string] => {
-  const { complaintGain, complaintFee, auditSure, safeGain, safeSorry } = g.rules.numbers;
+  const { complaintGain, complaintFee, auditSure, safeGain, safeSorry } = g.rules.numbers, extra = extraFee(g), miss = signed(-complaintFee - extra);
   return [
-    `На отчёт: поймают — вам ${signed(complaintGain)}, нет — ${signed(-complaintFee)}. Выпадет чистая ${auditSure} — вскроют и сейф.`,
-    `На сейф: ${signed(safeGain)} за каждую найденную папку, мимо — ${signed(-complaintFee)}. Сейф пуст — вам ${signed(-complaintFee)}, хозяину ${signed(safeSorry)}.`,
+    `На отчёт: поймают — вам ${signed(complaintGain - extra)}, нет — ${miss}. Выпадет чистая ${auditSure} — вскроют и сейф.`,
+    `На сейф: ${signed(safeGain)} за каждую найденную папку${extra ? ` и ${signed(-extra)} за приказ` : ''}, мимо — ${miss}. Сейф пуст — вам ${miss}, хозяину ${signed(safeSorry)}.`,
   ];
 };
 
@@ -139,11 +140,13 @@ export function verdict(g: Game): Verdict {
   const { target, safe } = find('complaint')!;
   const trail = papers(g), n = g.log.filter((e) => e.kind === 'complaint').length;
   const sum = (seat: number) => entries.reduce((all, e) => (e.kind === 'points' && e.seat === seat ? all + e.amount : all), 0);
+  // Второе особое: цена приказа списана перед самой кляузой, и обещано было уже с ней.
+  const fee = feePaid(g.log, at), mine = sum(ME) - fee;
   const terms = [
-    { label: 'Вам', amount: sum(ME) },
+    { label: fee ? `Вам, из них ${signed(-fee)} за приказ` : 'Вам', amount: mine },
     ...(sum(target) ? [{ label: chief(target, g), amount: sum(target) }] : []),
   ];
-  const base = { target, safe, terms, total: sum(ME) };
+  const base = { target, safe, terms, total: mine };
 
   if (safe) {
     const { die } = find('roll')!, opened = find('safeOpened');

@@ -223,7 +223,8 @@ async function openPage(cdp, browserContextId, { width, height, mobile = false, 
       await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     },
     press: async (key) => {
-      await send('Input.dispatchKeyEvent', { type: 'keyDown', key, code: key });
+      // Без текста Enter кнопку не нажимает — только сообщает о клавише.
+      await send('Input.dispatchKeyEvent', { type: 'keyDown', key, code: key, ...(key === 'Enter' ? { text: '\r', windowsVirtualKeyCode: 13 } : {}) });
       await send('Input.dispatchKeyEvent', { type: 'keyUp', key, code: key });
     },
     type: (text) => send('Input.insertText', { text }),

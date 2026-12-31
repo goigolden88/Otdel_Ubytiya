@@ -14,6 +14,7 @@ import { aims, pillsOf, type AimDoes } from '../src/ui/aims.ts';
 import { gameScreen, type FieldDoes } from '../src/ui/game.ts';
 import { LAPS, lapWords, tipWords } from '../src/ui/map-words.ts';
 import { newGameScreen } from '../src/ui/new-game.ts';
+import { partyWithOrders } from '../src/ui/orders.ts';
 import { installDom, show } from './dom.ts';
 import { lay, paper } from './table.ts';
 
@@ -55,6 +56,55 @@ test('у каждого предмета карты есть слова: что 
   }
   assert.ok(tipWords(lay(3), 'advice')!.means);
   assert.deepEqual([...seen].sort(), ['ban', 'brand', 'card', 'case', 'cases', 'die', 'events', 'huts', 'lap', 'line', 'more', 'pawn', 'pens', 'plan', 'safe', 'seals', 'slip', 'track', 'tray', 'veto', 'yard', 'zone']);
+});
+
+test('с приказами на 2–6 участников: слова есть у метки руки и лишней папки, и пока выбирают дело для «Справки»', () => {
+  const seen = new Set<string>();
+  for (const players of SEATS) for (let seed = 1; seed <= 6; seed++) {
+    const party = partyWithOrders(players, seed);
+    let g = party.game;
+    for (let step = 0; g.ask; step++) {
+      if (waitsForMe(g) && g.quarter > 1) for (const key of keysOn(field({ ...party, game: g, read: g.quarter }).html())) {
+        for (const certifying of [false, true]) {
+          const tip = tipWords(g, key, [], null, certifying);
+          assert.ok(tip?.name && tip.means, `${key}: слов нет`);
+          const all = [tip.name, ...(tip.now ? [tip.now] : []), tip.means].join(' ');
+          assert.doesNotMatch(all, /undefined|NaN|null|\.\.|\s\s|\s[.,]/, all);
+          assert.ok(all.length <= (key === 'card' ? 420 : 260), `${key}, ${all.length}: ${all}`);
+        }
+        seen.add(key.split('-')[0]!);
+      }
+      g = waitsForMe(g) ? act(g, botMove(g, 'mixed')) : playOn(g, party.styles);
+    }
+  }
+  assert.deepEqual([...seen].sort().filter((kind) => ['extra', 'hand'].includes(kind)), ['extra', 'hand']);
+});
+
+test('у зверя с лишней подписью она сосчитана; выбирают дело для «Справки» — подсказка о ней, а не о долге', () => {
+  const g = lay(4, (t) => {
+    t.districts[ME]!.hand = [{ order: 'certificate', open: true }];
+    t.districts[ME]!.open = [paper(1, 1), paper(3, 3)];
+    t.districts[1]!.open = [paper(5, 2), { ...paper(6, 2, 1), extra: 1 }];
+  }, { options: { cards: true, notes: true } });
+  assert.match(tipWords(g, 'case-6')!.now!, /Подписей 1 из 3/);
+  assert.match(tipWords(g, 'extra-6')!.now!, /подписей 1 из 3, а баллы прежние/);
+  assert.equal(tipWords(g, 'extra-5'), null);
+  assert.match(tipWords(g, 'case-5', [], 1)!.means, /подпись по расписке/);
+  assert.match(tipWords(g, 'case-5', [], 1, true)!.means, /^Коснитесь, чтобы выдать «Справку»: нужна будет ещё подпись/);
+  assert.match(tipWords(g, 'case-6', [], 1, true)!.means, /уже есть/);
+  assert.match(tipWords(g, 'case-1', [], null, true)!.means, /толще и дороже/);
+  assert.match(tipWords(g, 'case-3', [], null, true)!.means, /толстое/);
+});
+
+test('чужая закрытая карта: подмена вида ни одной подсказки не меняет, названо только число', () => {
+  const table = (kind: 'void' | 'seize') => lay(4, (t) => {
+    t.districts[1]!.hand = [{ order: 'backdate', open: true }, { order: kind, open: false }];
+    t.districts[1]!.open = [paper(5, 2)];
+  }, { options: { cards: true, notes: true } });
+  const words = (g: Game) => keysOn(field({ game: g, styles: ['paper', 'paper', 'paper'], read: g.quarter }).html()).map((key) => [key, tipWords(g, key)]);
+  assert.deepEqual(words(table('void')), words(table('seize')));
+  assert.match(tipWords(table('void'), 'hand-1')!.now!, /2 приказа, из них закрытых — 1\./);
+  assert.equal(tipWords(table('void'), 'hand-2'), null);
 });
 
 test('жетон хода: что это за ход, а серый — ещё и почему нельзя', () => {

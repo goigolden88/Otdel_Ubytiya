@@ -2,13 +2,14 @@
 // касание. Можно ли — у правил, что ответит сосед — у договора (offers.ts); рисует board.ts.
 
 import { ME, isMyTurn, type Party } from '../party.ts';
-import { legalMoves, VETOED, whyNot, whyNotSpecial } from '../rules/moves.ts';
-import { caseValue, isLawful, district, findCase, jubileeValue, neighbours, workplaces } from '../rules/state.ts';
+import { legalMoves, specialsLeft, VETOED, whyNot, whyNotSpecial } from '../rules/moves.ts';
+import { caseValue, isLawful, district, findCase, jubileeValue, neighbours, signsToGo, workplaces } from '../rules/state.ts';
 import type { Case, Game } from '../rules/types.ts';
 import type { ActIcon } from './map/pictures.ts';
 import type { PlaceId } from './map/story.ts';
 import { FROZEN, payable, vetoReason } from './debt.ts';
 import { alreadyHosted, hostedShort, moveOffers, NO_SEAL, planBonus, sendOffers, UNLAWFUL_THERE, type Offer } from './offers.ts';
+import { certifiable } from './order-words.ts';
 import { stakes, toMove } from './outcome.ts';
 import { isAutomat, percent, signed } from './words.ts';
 
@@ -27,6 +28,7 @@ export interface Aims {
   station: Aim | null;                      // «Вокзал», первая зона: выехать
   chips: readonly Aim[];                    // жетоны ходов у выбранного места
   gather: { fit: readonly number[]; picked: readonly number[] } | null; // собрание: звери по выбору
+  certify: readonly number[] | null;        // «Справка»: дела, на которые её можно выдать, — свои и соперников
 }
 
 // Все жетоны, которые стоят на карте.
@@ -57,15 +59,17 @@ const short = (why: string): string => SHORT[why] ?? 'нельзя';
 // Ход этого вида ещё возможен; вето и тихий час — отметка на карте, а не пустое место.
 function open(g: Game, kind: 'force' | 'move' | 'send'): boolean {
   const turn = g.turn!, why = whyNotSpecial(g, turn, kind);
-  return why === null || turn.actions > 0 && turn.specials.length < g.rules.options.specialsPerTurn;
+  return why === null || turn.actions > 0 && specialsLeft(g, turn) > 0 && !turn.specials.includes(kind);
 }
 
 const fitForMeeting = (g: Game, place: PlaceId): Case[] =>
   workplaces(g, ME)['zone' in place ? place.zone + 1 : 0]!.filter((c) => c.thickness <= g.rules.numbers.meetingMaxThickness);
 
-export function aims(party: Party, { place, case: id }: Chosen, picked: readonly number[] | null, does: AimDoes): Aims {
+// certifying — выбирают дело для «Справки»: светятся только они, прочих ходов на карте нет.
+export function aims(party: Party, { place, case: id }: Chosen, picked: readonly number[] | null, does: AimDoes, certifying = false): Aims {
   const g = party.game, mine = isMyTurn(g);
-  const none: Aims = { ready: mine && legalMoves(g).some((m) => m.kind === 'sign'), owes: payable(g), sign: null, seats: new Map(), pointed: null, station: null, chips: [], gather: null };
+  const none: Aims = { ready: mine && legalMoves(g).some((m) => m.kind === 'sign'), owes: payable(g), sign: null, seats: new Map(), pointed: null, station: null, chips: [], gather: null, certify: null };
+  if (mine && certifying) return { ...none, ready: false, owes: null, certify: certifiable(g) };
   if (!mine || !place) return none;
   if (picked) return { ...none, owes: null, gather: { fit: fitForMeeting(g, place).map((c) => c.id), picked } };
   // Дело кредитора: с ним можно только одно.
@@ -79,7 +83,7 @@ export function aims(party: Party, { place, case: id }: Chosen, picked: readonly
 
 function forCase(party: Party, c: Case, here: PlaceId, inZone: boolean, does: AimDoes): Partial<Aims> {
   const g = party.game, seats = new Map<number, Aim>();
-  const last = c.signs + 1 >= c.thickness, plan = planBonus(g, c);
+  const last = signsToGo(c) <= 1, plan = planBonus(g, c);
   const worth = caseValue(g, c) + jubileeValue(g, c) + plan;
   const moves = open(g, 'move') ? moveOffers(party, c) : [], sends = inZone && open(g, 'send') ? sendOffers(g, c) : [];
   for (const to of neighbours(g, ME)) {
@@ -93,7 +97,7 @@ function forCase(party: Party, c: Case, here: PlaceId, inZone: boolean, does: Ai
     seats.set(to, {
       id: `go-${kind}-${to}`, at: { seat: to }, icon: kind, why: offer.why, run: () => does.deal(kind, c.id, offer),
       note: [...offer.lines, ...(noted && !only ? [`Или ${noted}`] : [])].join('. '),
-      words: offer.why === alreadyHosted(g, to) ? hostedShort(g, to) : offer.why ? short(offer.why) : kind === 'send' ? 'переслать' : only ? only : offer.fee ? `за печать ${gain}` : `поселить ${gain}`,
+      words: offer.why === alreadyHosted(g, to) ? hostedShort(g, to) : offer.why ? short(offer.why) : kind === 'send' ? usual.gain ? `переслать ${gain}` : 'переслать' : only ? only : offer.fee ? `за печать ${gain}` : `поселить ${gain}`,
     });
   }
   const noForce = vetoReason(g, whyNot(g, { kind: 'force', case: c.id }));

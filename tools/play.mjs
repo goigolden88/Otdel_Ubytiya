@@ -656,6 +656,45 @@ export function takeFaults(lines) {
   return out;
 }
 
+// Мой ход с такими приказами и делами: стол разложен в записи партии, её открывают заново. hands и
+// open — по местам, veto — моё; в этом ходу ещё ничего не сделано. «Лишний» с привычками LOUD — у
+// всех: их и дают делам.
+export const LOUD = ['tail', 'sleep'];
+export async function layOrders(game, { hands = {}, open = {}, zone = null, veto = {}, seals = 2 }) {
+  await game.page.evaluate((loud, next) => {
+    const record = JSON.parse(localStorage.getItem('ou_game')), { game: g } = record.value, full = (c) => ({ habits: loud, signs: 0, ...c });
+    g.districts.forEach((d, seat) => {
+      d.hand = (next.hands[seat] ?? []).map((order) => (typeof order === 'string' ? { order, open: false } : order));
+      d.bans = [...loud];
+      d.owes = null;
+      if (next.open[seat]) d.open = next.open[seat].map(full);
+    });
+    Object.assign(g.districts[0], { veto: next.veto, seals: next.seals, streak: 0, plan: null });
+    if (next.zone) g.zones[0] = next.zone.map(full);
+    Object.assign(g.turn, { actions: 3, signed: 0, specials: [], clean: true, refused: false, played: null });
+    localStorage.setItem('ou_game', JSON.stringify(record));
+  }, LOUD, { hands, open, zone, veto, seals });
+  await game.page.reload();
+  await game.see('#yard-0');
+}
+// Раскрыть свой приказ и нажать «Сыграть».
+export async function playOrder(game, i = 0) {
+  await look(game, 'place-d0');
+  await game.click(`#order-${i}`);
+  await game.click(`#playOrder-${i}`);
+}
+export const gameNow = (game) => game.page.evaluate(() => JSON.parse(localStorage.getItem('ou_game')).value.game);
+
+// Карта квартала на самой карте: касаются ли слова названия рисунка. Выполняется в странице.
+export function cardFaults() {
+  const card = document.querySelector('.event-card'), art = card.querySelector('.event-art').getBoundingClientRect(), all = card.getBoundingClientRect();
+  return [...card.querySelectorAll('text.strong')].flatMap((node) => {
+    const box = node.getBoundingClientRect();
+    return [...(box.left < art.right && art.left < box.right && box.top < art.bottom && art.top < box.bottom ? [`«${node.textContent}» заходит на рисунок на ${(art.right - box.left).toFixed(1)}`] : []),
+      ...(box.right > all.right - 2 ? [`«${node.textContent}» за краем карты`] : [])];
+  });
+}
+
 // Закончить ход, даже если есть что подписать.
 export async function passTurn(game) {
   for (;;) {

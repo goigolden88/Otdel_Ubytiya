@@ -12,6 +12,7 @@ import type { Case, Game, LogEntry } from '../rules/types.ts';
 import { visibleLog } from '../rules/view.ts';
 import { button, el } from './dom.ts';
 import { casesOf, parts, sum, type Entry, type Part } from './log.ts';
+import { closedByVoid } from './order-words.ts';
 import { orderLines, withPictures } from './orders.ts';
 import { details } from './quarter.ts';
 import { caseText, chief, count, place, signed } from './words.ts';
@@ -48,8 +49,9 @@ export function protocol(g: Game, me = ME): Block[] {
     const done: string[] = orderLines(g, entries, seat, me, { name, where }), aside: string[] = []; // приказ берут первым делом
 
     for (const e of all('drawn')) if (e.zone !== null) done.push(`в зону ${zone(e.zone)} — ${caseText(g, e.case).name}`);
-    const signs = all('signed').length;
-    if (signs) done.push([`подписей — ${signs}`, ...(closed('sign').length ? [left(closed('sign'))] : [])].join(', '));
+    // Дело, которое закрыл приказ, снявший лишнюю подпись, уже названо вместе с ним.
+    const signs = all('signed').length, voided = closedByVoid(entries)?.case, byHand = closed('sign').filter((c) => c !== voided);
+    if (signs) done.push([`подписей — ${signs}`, ...(byHand.length ? [left(byHand)] : [])].join(', '));
 
     // За каждым броском в журнале — его итог.
     const rolls = all('roll');
