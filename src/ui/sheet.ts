@@ -63,7 +63,11 @@ export function sheetWindow(screen: HTMLElement, does: SheetDoes, hint: Sheet['h
   return {
     shade,
     hint,
-    placed: reveal,
+    // …или экран сменил размер, а окно открыто: ответ из совета снова на виду.
+    placed() {
+      if (shade.parentNode) advised = answer;
+      reveal();
+    },
     hold() {
       if (held) return;
       held = true;
