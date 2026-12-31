@@ -103,12 +103,34 @@ function beforeNotes(game: Game, { rules: { numbers, penalty } }: Game): Game {
   };
 }
 
+// То же с приказами (У-27): партия, начатая до них, доигрывается без них. Начатая ещё до расписок —
+// и без тех, и без других.
+function beforeCards(game: Game, { rules: { numbers, orders } }: Game): Game {
+  const { options } = game.rules;
+  if (options.cards !== undefined) return game;
+  const {
+    handLimit, boardSize, orderQuarters, backdateFee, tripSigns, certificateSigns, voidSeals, candyCut, candySeals, seizeSeals,
+  } = numbers;
+  return {
+    ...game,
+    rules: {
+      ...game.rules, orders, options: { ...options, cards: false },
+      numbers: {
+        ...game.rules.numbers, handLimit, boardSize, orderQuarters, backdateFee, tripSigns, certificateSigns, voidSeals, candyCut, candySeals, seizeSeals,
+      },
+    },
+    inbox: [], board: [], discard: [],
+    turn: game.turn && { ...game.turn, played: null },
+    districts: game.districts.map((d) => ({ ...d, hand: [] })),
+  };
+}
+
 // null — продолжить это нельзя: запись битая или от другой сборки правил.
 export function restoreParty(value: unknown): Party | null {
   try {
     const { game: { faces, words, ...saved }, styles, read, watch, decisions, watched } = value as Party & { watched?: unknown };
     const { faces: _, words: __, ...sample } = createParty(saved.players, 0).game;
-    const game = beforeNotes(saved, sample);
+    const game = beforeCards(beforeNotes(saved, sample), sample);
     const good = styles.length === game.players - 1 && styles.every((style) => STYLES.includes(style))
       && alike(game, sample) && alike(game.random, sample.random)
       && alike(game.rules, sample.rules) && alike(game.rules.numbers, sample.rules.numbers)

@@ -8,7 +8,7 @@ import { BOTS, type BotStyle, type Word } from '../data/bots.ts';
 import { asksFee, botMove, breaksWord, scorer, worthOf, type Part } from './bots.ts';
 import { act } from './game.ts';
 import { legalMoves } from './moves.ts';
-import { district, findCase, isLast, isVetoed } from './state.ts';
+import { district, findCase, isLast, isVetoed, signsToGo } from './state.ts';
 import type { Game, LogEntry, Move } from './types.ts';
 
 // Восемь действий правил; приписка — двумя видами: в отчёт и за закрытую дверь. С расписками —
@@ -81,8 +81,7 @@ export function signsLeft(g: Game): number {
 // Бот этого под вето не видит — ему всё равно, а человеку такой совет ни к чему.
 function isIdle(g: Game, seat: number, move: Move): boolean {
   if (move.kind !== 'sign' || !isLast(g)) return false;
-  const { thickness, signs } = findCase(g, seat, move.case)!.case;
-  return thickness - signs > signsLeft(g);
+  return signsToGo(findCase(g, seat, move.case)!.case) > signsLeft(g);
 }
 
 // Подписи до конца хода по советам и то, что после них: случай и соседи сюда не входят.

@@ -1,6 +1,7 @@
 // Что можно ответить на текущий вопрос. whyNot — причина отказа словами,
 // legalMoves — все ответы; оба стоят на одних и тех же проверках.
 
+import { isPaper, playMoves, takeMoves, whyNotPlay, whyNotTake } from './orders.ts';
 import {
   district, findCase, isEvent, isLast, isLawful, isSmezhnik, isVetoed, neighbours, workplaces,
 } from './state.ts';
@@ -24,10 +25,12 @@ export const VETOED = 'вето суда';
 
 // Каждое особое действие — раз за ход, даже когда их число не ограничено (У-02):
 // иначе приписка, которая ничего не стоит, не кончалась бы. Переселений — сколько
-// примут соседи.
+// примут соседи. «Задним числом» прибавляет ещё одно, и тогда не повторяют и переселение.
 export function whyNotSpecial(g: Game, turn: Turn, kind: Special): string | null {
-  if (turn.specials.length >= g.rules.options.specialsPerTurn) return 'особое действие уже было';
-  if (kind !== 'move' && turn.specials.includes(kind)) return 'такое действие в этом ходу уже было';
+  const backdated = turn.played === 'backdate';
+  if (backdated && isPaper(kind)) return 'после «Задним числом» в этом ходу ни приписки, ни двери';
+  if (turn.specials.length >= g.rules.options.specialsPerTurn + (backdated ? 1 : 0)) return 'особое действие уже было';
+  if ((kind !== 'move' || backdated) && turn.specials.includes(kind)) return 'такое действие в этом ходу уже было';
   const cost = specialCost(g, kind);
   if (turn.actions < cost) return turn.actions > 0 ? `стоит ${cost} действия, осталось ${turn.actions}` : 'действия кончились';
   switch (kind) {
@@ -162,6 +165,8 @@ function whyNotTurnMove(g: Game, turn: Turn, move: Move): string | null {
       if (!spot || spot.zone === null) return 'пересылают только дело из зоны';
       return isLawful(district(g, move.to), spot.case) ? 'у соседа этот зверь законен' : null;
     }
+    case 'play':
+      return whyNotPlay(g, turn, move);
     default:
       return 'сейчас ход, а не ответ на вопрос';
   }
@@ -173,6 +178,8 @@ export function whyNot(g: Game, move: Move): string | null {
   switch (ask.kind) {
     case 'turn':
       return g.turn ? whyNotTurnMove(g, g.turn, move) : 'хода нет';
+    case 'take':
+      return whyNotTake(g, move);
     case 'risk':
       return move.kind === 'risk' && typeof move.take === 'boolean' ? null : 'сначала ответ о риске события';
     case 'rollSeal':
@@ -242,7 +249,7 @@ function turnMoves(g: Game, turn: Turn): Move[] {
     if (!isSafeFull(g, seat)) out.push({ kind: 'door', folder: true });
     out.push({ kind: 'door', folder: false });
   }
-  out.push({ kind: 'end' });
+  out.push(...playMoves(g, turn), { kind: 'end' });
   return out;
 }
 
@@ -252,6 +259,8 @@ export function legalMoves(g: Game): Move[] {
   switch (ask.kind) {
     case 'turn':
       return g.turn ? turnMoves(g, g.turn) : [];
+    case 'take':
+      return takeMoves(g);
     case 'risk':
       return [{ kind: 'risk', take: true }, { kind: 'risk', take: false }];
     case 'rollSeal':

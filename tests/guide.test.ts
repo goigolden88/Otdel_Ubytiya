@@ -48,8 +48,15 @@ for (const noted of [true, false]) test(`каждое число раздела 
     'eventSeals', 'eventFewerActions', 'jubileeGain'];
   // Числа расписки — только там, где она есть: в партии, начатой до неё, их быть не должно.
   const notes = ['noteCut', 'suitFee', 'suitGain', 'suitLastFee', 'penaltyFee', 'penaltyGain', 'penaltyVetoQuarters'];
+  // Раздела о приказах ещё нет — значит, и чисел их в тексте быть не должно.
+  const orders = ['handLimit', 'boardSize', 'orderQuarters', 'backdateFee', 'tripSigns', 'certificateSigns', 'voidSeals',
+    'candyCut', 'candySeals', 'seizeSeals'];
   for (const [key, value] of Object.entries(numbers)) {
     if (silent.includes(key)) continue;
+    if (orders.includes(key)) {
+      for (const n of [value].flat()) assert.ok(!shown.includes(n as number), `${key}: раздела о приказах нет, а число их в «Правилах» есть`);
+      continue;
+    }
     if (notes.includes(key) && !noted) {
       assert.ok(!shown.includes(value as number), `${key}: расписок нет, а в «Правилах» их число есть`);
       continue;

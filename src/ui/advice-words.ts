@@ -13,7 +13,7 @@ import { ladderTotal, stepGain } from '../rules/ladder.ts';
 import { raidCases, specialCost } from '../rules/moves.ts';
 import { DIE_FACES } from '../rules/random.ts';
 import {
-  caseValue, district, findCase, isLast, isThick, isVetoed, jubileeValue, moveValue, raidValue, workplaces,
+  caseValue, district, findCase, isLast, isThick, isVetoed, jubileeValue, moveValue, raidValue, signsToGo, workplaces,
 } from '../rules/state.ts';
 import type { Bet, Case, Game, Move, RollFor, Special } from '../rules/types.ts';
 import { safeView } from '../rules/view.ts';
@@ -131,15 +131,18 @@ export function whatWords(g: Game, move: Move): string {
       return move.answer === 'accept' ? `Примите зверя${isNoted(g) ? ' под расписку' : ''}` : move.answer === 'fee' ? 'Примите, но за печать' : 'Откажите соседу';
     case 'repay':
       return `Подпишите по расписке: ${nameOf(g, move.case)}, сосед ${chief(district(g, seatOf(g)).owes!.to, g)}`;
+    case 'take':                            // слова о приказах — вместе с советами о них
+    case 'play':
+      return '';
   }
 }
 
 // ── Почему ──
 
 function whySign(g: Game, { move, parts }: Choice): string {
-  const { id, thickness, signs } = caseOf(g, (move as Turn<'sign'>).case), c = caseOf(g, id);
+  const { case: id } = move as Turn<'sign'>, c = caseOf(g, id);
   const { zone } = findCase(g, seatOf(g), id)!, can = signsLeft(g);
-  const rest = thickness - signs, plan = planGain(g, [c]), gain = caseValue(g, c) + jubileeValue(g, c) + plan;
+  const rest = signsToGo(c),plan = planGain(g, [c]), gain = caseValue(g, c) + jubileeValue(g, c) + plan;
   // Вымпел обещаем, только если до конца хода советчик и сам не позовёт к броску или бумаге.
   const toPennant = biggest(parts) === 'pennant' && restOfTurn(g, move).pennant;
   if (rest === 1) {
@@ -184,7 +187,7 @@ function whyMove(g: Game, move: Turn<'move'>): string {
 
 // Обещанная подпись: что она даёт соседу и во что обойдётся её не поставить.
 function whyRepay(g: Game, { case: id }: Turn<'repay'>): string {
-  const c = caseOf(g, id), { suitFee, suitLastFee } = g.rules.numbers, closes = c.thickness - c.signs === 1;
+  const c = caseOf(g, id), { suitFee, suitLastFee } = g.rules.numbers, closes = signsToGo(c) === 1;
   const start = closes ? `Обещано за переселение. Подпись последняя: ${points(caseValue(g, c) + jubileeValue(g, c))} — соседу.` : 'Обещано за переселение, стоит одного действия.';
   return `${start} Не поставите — вам ${isLast(g) ? `${signed(-suitFee - suitLastFee)}, и отыграть уже не успеть.`
     : `${signed(-suitFee)}, карта «Взыскание» и клеймо${closes ? ' до конца года' : ': расписок с вас больше не возьмут'}.`}`;
@@ -264,6 +267,7 @@ function whyAnswer(g: Game, move: Turn<'risk' | 'seal' | 'consent'>): string {
         : `${much} Печати за это у него нет, а даром помогать сопернику незачем.`;
     }
     case 'turn':
+    case 'take':
       return '';
   }
 }
@@ -282,6 +286,7 @@ export function whyWords(g: Game, choice: Choice): string {
     case 'send': return whySend(g, move);
     case 'end': return whyEnd(g);
     case 'repay': return whyRepay(g, move);
+    case 'take': case 'play': return '';
     default: return whyAnswer(g, move);
   }
 }

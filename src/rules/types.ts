@@ -8,6 +8,7 @@ import type { CalmEvent } from '../data/events.ts';
 import type { Habit } from '../data/habits.ts';
 import type { LADDERS, NUMBERS } from '../data/numbers.ts';
 import type { Options } from '../data/options.ts';
+import type { OrderKind } from '../data/orders.ts';
 import type { PenaltyKind } from '../data/penalty.ts';
 import type { Players } from '../data/tables.ts';
 import type { Random } from './random.ts';
@@ -25,6 +26,7 @@ export type EventRule =
 export interface CourtRule { veto: VetoKind; count: number }
 export interface ConsequenceRule { kind: ConsequenceKind; count: number }
 export interface PenaltyRule { kind: PenaltyKind; count: number }
+export interface OrderRule { kind: OrderKind; count: number }
 
 export interface Rules {
   numbers: Numbers;
@@ -37,6 +39,7 @@ export interface Rules {
   court: readonly CourtRule[];
   consequences: readonly ConsequenceRule[];
   penalty: readonly PenaltyRule[];
+  orders: readonly OrderRule[];
 }
 
 // ── Поле ──
@@ -46,7 +49,13 @@ export interface Case {
   readonly habits: readonly [Habit, Habit];
   readonly thickness: number;             // сколько нужно подписей
   readonly signs: number;
+  // Чужая «Справка о справке»: столько подписей нужно сверх толщины. Нет поля — нет и её; цену и
+  // толщину дела она не меняет. «Подписи собраны» спрашивают у signsToGo (state.ts).
+  readonly extra?: number;
 }
+
+// Приказ на руке: open — взят с Доски, его видели все; закрытый — тайна хозяина (view.ts).
+export interface HeldOrder { readonly order: OrderKind; readonly open: boolean }
 
 export interface District {
   bans: Habit[];
@@ -68,6 +77,7 @@ export interface District {
   hosted: number;                         // принято переселений в этом квартале
   owes: { to: number; quarter: number } | null; // расписка: кому подпись и в каком квартале срок
   branded: boolean;                       // клеймо: слова не сдержал, расписок с него не берут
+  hand: HeldOrder[];                      // приказы; чужие — только через handView (view.ts)
 }
 
 export type Special = 'force' | 'meeting' | 'raid' | 'move' | 'folder' | 'door' | 'complaint' | 'send';
@@ -79,6 +89,7 @@ export interface Turn {
   specials: Special[];
   clean: boolean;                         // вымпел ещё возможен
   refused: boolean;                       // сосед отказал: больше не просить
+  played: OrderKind | null;               // приказ этого хода: он один
 }
 
 // ── Вопрос и ответы ──
@@ -97,6 +108,7 @@ export type Venture = Bet | Extract<RollFor, { for: 'risk' }>;
 
 export type Ask =
   | { kind: 'turn'; seat: number }
+  | { kind: 'take'; seat: number }        // какой приказ взять: до дел хода, отказаться нельзя
   | { kind: 'risk'; seat: number; gain: number; loss: number }
   | { kind: 'rollSeal'; seat: number; die: number; bonus: number; cost: number; roll: RollFor }
   | { kind: 'auditSeal'; seat: number; die: number; by: number | null }
@@ -117,7 +129,11 @@ export type Move =
   | { kind: 'door'; folder: boolean }     // закрыть дверь: папка в сейф или ничего
   | { kind: 'complaint'; target: number; safe: boolean } // на отчёт или на сейф
   | { kind: 'send'; case: number; to: number }
+  | { kind: 'play'; order: 'backdate' | 'trip' | 'candy' | 'seize' }
+  | { kind: 'play'; order: 'certificate'; case: number } // открытое дело участка, своё или соперника
+  | { kind: 'play'; order: 'void'; from: number | null } // с какого дела снять лишнюю подпись; null — снять вето, а нет их — печать
   | { kind: 'end' }
+  | { kind: 'take'; place: number | null } // ответ на 'take': место на Доске; null — вслепую из «Входящих»
   | { kind: 'risk'; take: boolean }       // ответ на 'risk'
   | { kind: 'seal'; use: boolean }        // ответ на 'rollSeal' и 'auditSeal'
   | { kind: 'consent'; answer: ConsentAnswer };
@@ -130,9 +146,10 @@ export type ClosedBy = 'sign' | 'force' | 'meeting' | 'raid' | 'move';
 export type PointsFor =
   | ClosedBy | 'record' | 'jubilee' | 'plan' | 'host' | 'risk' | 'court' | 'consequence' | 'raidFailed' | 'safe'
   | 'complaint' | 'audit' | 'pennant' | 'openCases' | 'seals' | 'folders' | 'contracts'
-  | 'suit';                               // иск по расписке и «Взыскание»
+  | 'suit'                                // иск по расписке и «Взыскание»
+  | 'order';                              // цена приказа
 
-export type SealsFor = 'quarter' | 'event' | 'roll' | 'audit' | 'fee' | 'consequence' | 'raidFailed' | 'suit';
+export type SealsFor = 'quarter' | 'event' | 'roll' | 'audit' | 'fee' | 'consequence' | 'raidFailed' | 'suit' | 'order';
 
 export type LogEntry =
   | { kind: 'dealt'; case: Case; seat: number | null; zone: number | null } // раздача: на участок или в зону
@@ -164,6 +181,12 @@ export type LogEntry =
   | { kind: 'folder'; seat: number; folders: number }
   | { kind: 'door'; seat: number }        // закрыл дверь — это видят все
   | { kind: 'safe'; seat: number; folder: boolean; folders: number } // что за дверью: чужому — visibleLog (view.ts)
+  | { kind: 'took'; seat: number; order: OrderKind } // с Доски — видят все
+  | { kind: 'tookBlind'; seat: number }   // из «Входящих» — это тоже видят все…
+  | { kind: 'inbox'; seat: number; order: OrderKind } // …а что там было: чужому — visibleLog (view.ts)
+  // to и case — чьё дело и какое; veto — какие вето сняты. Печать — следом, записью seals
+  | { kind: 'played'; seat: number; order: OrderKind; to?: number; case?: number; veto?: VetoKind[] }
+  | { kind: 'burnt'; seat: number; orders: OrderKind[] } // не сыграно до конца года
   | { kind: 'safeOpened'; seat: number; by: number | null; lost: number }
   | { kind: 'complaint'; seat: number; target: number; safe: boolean }
   | { kind: 'audit'; seat: number; by: number | null; die: number; folders: number }
@@ -206,6 +229,10 @@ export interface Game {
   quarter: number;                        // с единицы
   event: number | null;                   // карта квартала; в последнем её нет
   deck: readonly number[];                // номера карт событий; карта квартала q — deck[q − 1]
+  // Приказы: без ключа options.cards все три списка пусты.
+  inbox: OrderKind[];                     // стопка «Входящие», первая — верхняя: порядка не знает никто
+  board: OrderKind[];                     // Доска: лежат открыто
+  discard: OrderKind[];                   // сброс: кончилась стопка — замешивают его
   districts: District[];                  // по кругу; вдвоём последний — «Смежник»
   zones: Case[][];
   nextCase: number;

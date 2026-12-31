@@ -10,7 +10,8 @@ import { ladderTotal, stepGain } from './ladder.ts';
 import { legalMoves, raidCases, specialCost } from './moves.ts';
 import { below, next, type Random } from './random.ts';
 import {
-  caseValue, district, findCase, isEvent, isLast, isSmezhnik, isThick, isVetoed, moveValue, raidValue, workplaces,
+  caseValue, district, findCase, isEvent, isLast, isSmezhnik, isThick, isVetoed, moveValue, raidValue, signsToGo,
+  workplaces,
 } from './state.ts';
 import type { Case, Game, Move } from './types.ts';
 import { safeView } from './view.ts';
@@ -46,6 +47,9 @@ export function botMove(game: Game, style: BotStyle, word: Word = wordOf(game, g
   const bot = BOTS[style];
   const random = ownRandom(game);
   switch (ask.kind) {
+    // Выбирать и играть приказы боты пока не умеют: берут первый с Доски, пуста — вслепую.
+    case 'take':
+      return { kind: 'take', place: game.board.length ? 0 : null };
     case 'rollSeal':
     case 'auditSeal':
       return { kind: 'seal', use: true };
@@ -179,7 +183,7 @@ export function scorer(g: Game, seat: number, bot: Bot, word: Word = 'honest'): 
   }
 
   // Сколько подписей до вымпела и во что обойдётся его потерять.
-  const left = me.open.map((c) => c.thickness - c.signs).sort((a, b) => a - b);
+  const left = me.open.map(signsToGo).sort((a, b) => a - b);
   const need = left.slice(0, Math.max(0, left.length - numbers.openCasesForPennant)).reduce((a, b) => a + b, 0);
   let pennant = 0;
   if (turn.clean && need <= actions && !isVetoed(g, seat, 'sign')) {
@@ -207,7 +211,7 @@ export function scorer(g: Game, seat: number, bot: Bot, word: Word = 'honest'): 
   }
   function repay(id: number): Part[] | null {
     if (word === 'never' || !isDue(g, seat)) return null;
-    const { case: c } = findCase(g, me.owes!.to, id)!, closes = c.thickness - c.signs === 1;
+    const { case: c } = findCase(g, me.owes!.to, id)!, closes = signsToGo(c) === 1;
     return [part('word', breach()), part('harm', -(0.5 + (closes ? 0.5 * caseValue(g, c) : 0)) / rivals)];
   }
 
@@ -217,14 +221,14 @@ export function scorer(g: Game, seat: number, bot: Bot, word: Word = 'honest'): 
     switch (move.kind) {
       case 'sign': {
         const { case: c, zone } = findCase(g, seat, move.case)!;
-        const own = zone === null, rest = c.thickness - c.signs;
+        const own = zone === null, rest = signsToGo(c);
         const chance = rest <= actions ? 1 : last ? 0 : own ? 0.8 : 0.3;
         const step = own ? (need ? pennant / need : 0) : need + 1 > actions ? -pennant : 0;
         return [part('case', worth(c, own) / rest * chance), part('pennant', step)];
       }
       case 'force': {
         const { case: c, zone } = findCase(g, seat, move.case)!;
-        if (c.thickness - c.signs < 2) return null; // последнюю подпись проще поставить
+        if (signsToGo(c) < 2) return null; // последнюю подпись проще поставить
         return bold(rollWorth(g, seat, numbers.successFrom, c.signs, worth(c, zone === null) + numbers.forceBonus, 1.2 + c.signs * 1.5 + numbers.courtFee));
       }
       case 'meeting': {
@@ -289,7 +293,7 @@ export function scorer(g: Game, seat: number, bot: Bot, word: Word = 'honest'): 
     }
   };
   return (move) => {
-    if (move.kind === 'end' || move.kind === 'seal' || move.kind === 'consent' || move.kind === 'risk') return null;
+    if (move.kind === 'end' || move.kind === 'seal' || move.kind === 'consent' || move.kind === 'risk' || move.kind === 'take' || move.kind === 'play') return null;
     // Долг — не путь и не вкус: платит любой стиль, а платить ли — решает нрав.
     if (move.kind === 'repay') return repay(move.case);
     const kind = move.kind === 'door' ? 'folder' : move.kind; // приписчику всё равно, в отчёт или в сейф

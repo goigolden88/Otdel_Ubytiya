@@ -9,7 +9,7 @@ import { legalMoves } from '../src/rules/moves.ts';
 import type { Game } from '../src/rules/types.ts';
 import { erase, load, save } from '../src/save.ts';
 import { startedNote } from '../src/ui/title.ts';
-import { END, lay, LOOSE, paper, playToTurn, reply } from './table.ts';
+import { END, lay, LOOSE, paper, playToTurn, reply, withCards } from './table.ts';
 
 const KEY = 'ou_game';
 const TABLES: Players[] = [2, 3, 4, 5, 6];
@@ -129,9 +129,23 @@ test('номер вида свой, а внутри не партия — про
 // ── Расписки (У-21) ──
 
 const NOTE_NUMBERS = ['noteCut', 'suitFee', 'suitGain', 'suitLastFee', 'penaltyFee', 'penaltyGain', 'penaltyVetoQuarters'];
-// Та же партия, какой её записала бы сборка до расписок.
+const ORDER_NUMBERS = ['handLimit', 'boardSize', 'orderQuarters', 'backdateFee', 'tripSigns', 'certificateSigns', 'voidSeals', 'candyCut', 'candySeals', 'seizeSeals'];
+
+// Та же партия, какой её записала бы сборка до приказов…
+function beforeCards(party: Party): any {
+  const old = JSON.parse(JSON.stringify(party)), { rules, districts, turn } = old.game;
+  delete rules.options.cards;
+  delete rules.orders;
+  for (const name of ORDER_NUMBERS) delete rules.numbers[name];
+  for (const name of ['inbox', 'board', 'discard']) delete old.game[name];
+  for (const d of districts) delete d.hand;
+  if (turn) delete turn.played;
+  return old;
+}
+
+// …и ещё старше — до расписок: ни того, ни другого.
 function beforeNotes(party: Party): any {
-  const old = JSON.parse(JSON.stringify(party)), { rules, districts } = old.game;
+  const old = beforeCards(party), { rules, districts } = old.game;
   delete rules.options.notes;
   delete rules.penalty;
   for (const name of NOTE_NUMBERS) delete rules.numbers[name];
@@ -175,6 +189,76 @@ test('в новой записи пропало поле расписок — э
     spoil(party.game);
     assert.equal(restoreParty(party), null, String(spoil));
   }
+});
+
+// ── Приказы (У-27) ──
+
+test('запись до приказов открывается и доигрывается без них, что бы ни стояло в ключе', () => {
+  for (const players of TABLES) {
+    const party = midTurn(players), end = toEnd(party), old = beforeCards(party), text = JSON.stringify(old);
+    assert.ok(party.game.rules.options.notes, 'расписки в ней уже есть');
+    const check = () => {
+      const again = restoreParty(old);
+      assert.deepEqual(again, party, `участков ${players}, ключ ${OPTIONS.cards}`);
+      assert.deepEqual(toEnd(again!), end);
+      assert.ok(!end.log.some((e) => e.kind === 'took' || e.kind === 'tookBlind' || e.kind === 'burnt'));
+      // До расписок — то же, даже если сегодня включено и то, и другое.
+      const oldest = restoreParty(beforeNotes(party))!;
+      assert.deepEqual([oldest.game.rules.options.notes, oldest.game.rules.options.cards], [false, false]);
+      assert.ok(toEnd(oldest).result);
+    };
+    check();
+    withCards(check);
+    assert.equal(JSON.stringify(old), text, 'сама запись цела');
+    // На карте квартала хода ещё нет: дописывать в него нечего.
+    const between = beforeCards({ ...party, game: { ...party.game, turn: null, ask: { kind: 'risk', seat: 0, gain: 3, loss: 2 } } });
+    assert.equal(restoreParty(between)!.game.turn, null);
+  }
+});
+
+test('в новой записи пропало поле приказов — это поломка, а не старая сборка', () => {
+  const spoiled: ((game: any) => void)[] = [
+    (g) => { delete g.rules.numbers.boardSize; }, (g) => { delete g.rules.numbers.orderQuarters; }, (g) => { delete g.rules.orders; },
+    (g) => { delete g.inbox; }, (g) => { delete g.board; }, (g) => { delete g.discard; }, (g) => { delete g.districts[1].hand; },
+  ];
+  for (const spoil of spoiled) {
+    const party = JSON.parse(JSON.stringify(midTurn(4)));
+    spoil(party.game);
+    assert.equal(restoreParty(party), null, String(spoil));
+  }
+});
+
+test('партия с приказами переживает закрытие: на вопросе «взять», с картами на руке, со «Справкой» на деле', () => {
+  const met = { ask: 0, hand: 0, extra: 0, played: 0 };
+  for (const players of TABLES) {
+    for (const key of [true, false]) {
+      const { game, styles } = createParty(players, 11, null, { cards: true });
+      const order = (g: Game) => legalMoves(g).find((m) => m.kind === 'play');
+      const step = (g: Game): Game => {
+        const mine = isMyTurn(g) ? order(g) ?? firstSign(g) ?? END : g.ask!.kind === 'take' && g.ask!.seat === 0 ? { kind: 'take', place: null } as const : reply(g);
+        // Берут вслепую, а боты играют свои карты: иначе «Справки» на чужом деле не дождаться.
+        const theirs = !mine && g.ask!.kind === 'turn' ? order(g) : undefined;
+        return mine ?? theirs ? act(g, (mine ?? theirs)!) : playOn(g, styles);
+      };
+      let open = game, closed = game;
+      const run = () => {
+        while (open.ask) {
+          if (open.ask.kind === 'take') met.ask++;
+          if (open.districts.some((d) => d.hand.length)) met.hand++;
+          if (open.turn?.played) met.played++;
+          if (open.districts.some((d) => d.open.some((c) => c.extra))) met.extra++;
+          open = step(open);
+          closed = step(reopen({ game: closed, styles }).game);
+        }
+      };
+      // Ключ сегодня — любой: доигрывают по своим настройкам.
+      if (key) withCards(run);
+      else run();
+      assert.deepEqual(closed, open);
+      assert.equal(reopen({ game: closed, styles }).game.rules.options.cards, true);
+    }
+  }
+  for (const [what, times] of Object.entries(met)) assert.ok(times, `ни разу: ${what} ${JSON.stringify(met)}`);
 });
 
 test('долг и вопрос «примите под расписку» переживают закрытие', () => {

@@ -4,9 +4,13 @@ import type { BotStyle } from '../src/data/bots.ts';
 import type { Habit } from '../src/data/habits.ts';
 import { OPTIONS } from '../src/data/options.ts';
 import type { Players } from '../src/data/tables.ts';
-import { isMyTurn, myAuditAsk, myConsentAsk, myRiskAsk, playToMe } from '../src/party.ts';
+import { isMyTurn, ME, myAuditAsk, myConsentAsk, myRiskAsk, playToMe } from '../src/party.ts';
 import { act, newGame, type Setup } from '../src/rules/game.ts';
 import type { Case, Game, Move } from '../src/rules/types.ts';
+
+// Проверки прежних этапов идут без приказов (У-27), что бы ни стояло в ключе: каждый файл тестов —
+// свой процесс, а партии заводят уже после этой строки. Проверки приказов называют ключ сами.
+OPTIONS.cards = false;
 
 // «Лишний» у всех / законен там, где запреты LOOSE.
 export const BANNED: [Habit, Habit] = ['tail', 'moult'];
@@ -45,25 +49,28 @@ export function withDie(g: Game, move: Move, die: number, wanted: (after: Game) 
     after.log.slice(g.log.length).some((e) => (e.kind === 'roll' || e.kind === 'audit') && e.die === die) && wanted(after));
 }
 
-// Партии, созданные внутри, — без расписок: такие доигрывают те, кто начал до них (У-21).
-export const PLAIN = { options: { notes: false } };
-export function withoutNotes<T>(run: () => T): T {
-  const was = OPTIONS.notes;
-  OPTIONS.notes = false;
+// Партия без расписок и приказов: такие доигрывают те, кто начал до них (У-21, У-27).
+export const PLAIN = { options: { notes: false, cards: false } };
+function withKey<T>(key: 'notes' | 'cards', value: boolean, run: () => T): T {
+  const was = OPTIONS[key];
+  OPTIONS[key] = value;
   try {
     return run();
   } finally {
-    OPTIONS.notes = was;
+    OPTIONS[key] = was;
   }
 }
+// Партии, созданные внутри, — без расписок; с приказами.
+export const withoutNotes = <T>(run: () => T): T => withKey('notes', false, run);
+export const withCards = <T>(run: () => T): T => withKey('cards', true, run);
 
 export const play = (g: Game, ...moves: Move[]): Game => moves.reduce(act, g);
 export const END: Move = { kind: 'end' };
 
 // Ответ человека не в свой ход: соседям не отказывает, в риск не ввязывается, от проверки
-// отбивается.
+// отбивается, приказ берёт с Доски, а пуста она — вслепую.
 export const reply = (g: Game): Move | null =>
-  (myConsentAsk(g) ? { kind: 'consent', answer: 'accept' } : myRiskAsk(g) ? { kind: 'risk', take: false }
+  (g.ask?.kind === 'take' && g.ask.seat === ME ? { kind: 'take', place: g.board.length ? 0 : null } : myConsentAsk(g) ? { kind: 'consent', answer: 'accept' } : myRiskAsk(g) ? { kind: 'risk', take: false }
     : myAuditAsk(g) ? { kind: 'seal', use: true } : null);
 
 // До своего хода или конца партии.

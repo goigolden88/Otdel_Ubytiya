@@ -15,7 +15,7 @@ const ARTICLE_OF: Readonly<Record<PointsFor, Article>> = {
   pennant: 'pennants', contracts: 'contracts', folders: 'folders', plan: 'plan',
   host: 'other', risk: 'other', seals: 'other', complaint: 'other', consequence: 'other', suit: 'other',
   // Эти только отнимают.
-  court: 'failures', raidFailed: 'failures', safe: 'failures', audit: 'failures', openCases: 'failures',
+  court: 'failures', raidFailed: 'failures', safe: 'failures', audit: 'failures', openCases: 'failures', order: 'failures',
 };
 
 export type Account = Record<Article, number>;
