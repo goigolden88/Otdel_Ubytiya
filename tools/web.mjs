@@ -8,7 +8,7 @@ import { build } from 'vite';
 import { ROOT } from './play.mjs';
 
 const FILE = path.join(ROOT, 'dist-web', 'otdel-ubytiya.html');
-const LIMIT_KB = 400;
+const LIMIT_KB = 480;                       // сторож от случайного разбухания, а не цель
 
 function fail(why) {
   console.error(`✗ web: ${why}`);

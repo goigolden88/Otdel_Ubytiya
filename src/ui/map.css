@@ -478,6 +478,10 @@ button.advised, .choice.advised { outline: 3px solid var(--m-advice); outline-of
   .three-asked .asked h2 { line-height: 1.1; }
   .three-asked .bargain.three { gap: 0.125rem 0.5rem; }
 }
+@media (max-width: 22rem) and (max-height: 43rem) { /* столбец кнопок и строка «Ниже есть ещё» под ним */
+  .field.three-asked { --panel: 11.1rem; }
+  .advised-field.three-asked { --panel: 14.25rem; }
+}
 .option:disabled { color: var(--ink-soft); border-style: dashed; border-color: var(--line); background: transparent; }
 .acts-row.many { flex-wrap: wrap; }
 .option { width: 100%; min-height: 2.75rem; display: grid; gap: 0.125rem; padding: 0.25rem 0.625rem; font-size: 1rem; line-height: 1.2; text-align: left; border-color: var(--ink-soft); background: var(--paper); }

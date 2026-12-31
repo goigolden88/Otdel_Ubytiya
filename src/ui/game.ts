@@ -301,8 +301,10 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
   }
 
   // Приказ взят — с него мой ход и начался: дела хода открыты только теперь.
+  // Соседа, который не сдержал слово прямо перед моим ходом, заслонило окно: строка сперва о нём, а
+  // что взято, видно на своём участке.
   function orderTaken(words: string): void {
-    last = { cases: [], points: 0, plan: 0, words };
+    last = { cases: [], points: 0, plan: 0, words: wronged || words };
     arrive();
     focusField();
     wait();
@@ -651,9 +653,10 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
   function reveal(): void {
     if (question?.kind === 'deal' && conditions(question.offer).length) document.getElementById(`piece-${question.id}`)?.scrollIntoView?.({ block: 'nearest' });
   }
-  // Не все ответы встали на лист — он говорит, что ниже есть ещё.
+  // Не все ответы встали на лист — он говорит, что ниже есть ещё. У трёх условий ниже кнопок —
+  // что они значат, и «Не сейчас»: это тоже надо увидеть.
   function cue(): void {
-    const body = sheetBox.querySelector('.panel-body'), options = sheetBox.querySelectorAll('.option, .three button'), last = options[options.length - 1];
+    const body = sheetBox.querySelector('.panel-body'), options = sheetBox.querySelectorAll('.option, .three, .three ~ *'), last = options[options.length - 1];
     sheetBox.classList.toggle('more', last ? last.getBoundingClientRect().bottom > body!.getBoundingClientRect().bottom + 2 : false);
   }
   const breaks = (g: Game): boolean => g.turn!.clean && district(g, ME).streak > 0;

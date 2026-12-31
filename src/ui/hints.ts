@@ -140,6 +140,14 @@ export function hintGuide(screen: HTMLElement, memory: Hints | null): Guide {
     node.style.setProperty('--tail', `${Math.min(own.width - 16, Math.max(16, middle - left))}px`);
   }
 
+  // Окно другое, а карта бывает той же величины и сама не перерисуется.
+  if (typeof ResizeObserver !== 'undefined') {
+    new ResizeObserver(() => {
+      const target = live?.target && document.getElementById(live.target);
+      if (live && target) stand(live.node, target);
+    }).observe(screen);
+  }
+
   return {
     frame(g, picked) {
       drop();

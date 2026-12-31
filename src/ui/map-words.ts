@@ -23,15 +23,19 @@ export const LAPS = 50;
 export interface Words { name: string; means: string }
 
 // Предметы с рисунком в «Правилах», по порядку показа.
-export const DRAWN = ['case', 'star', 'twin', 'more', 'ban', 'pen', 'stamp', 'plan', 'tray', 'safe', 'line', 'hut', 'veto', 'slip', 'brand', 'pawn', 'pill'] as const;
+export const DRAWN = ['case', 'star', 'twin', 'extra', 'more', 'ban', 'pen', 'stamp', 'plan', 'tray', 'safe', 'hand', 'line', 'hut', 'veto', 'slip', 'brand', 'pawn', 'pill'] as const;
 export type Drawn = (typeof DRAWN)[number];
-export const ABOUT_NOTES: readonly Drawn[] = ['slip', 'brand'];
+// Чего на карте не бывает без расписок и без приказов: у партии без них об этом ни слова.
+const ABOUT_NOTES: readonly Drawn[] = ['slip', 'brand'], ABOUT_ORDERS: readonly Drawn[] = ['extra', 'hand'];
+export const drawnWith = ({ notes, cards }: Options): readonly Drawn[] =>
+  DRAWN.filter((what) => (notes || !ABOUT_NOTES.includes(what)) && (cards || !ABOUT_ORDERS.includes(what)));
 
 export function thingWords(n: Numbers, { notes }: Options): Readonly<Record<Drawn, Words>> {
   return {
     case: { name: 'Зверь на папках', means: 'Открытое дело. Папок столько, сколько нужно подписей; красная отметка — подпись есть.' },
     star: { name: 'Звёздочка', means: 'Этот зверь идёт в ваш личный план.' },
     twin: { name: 'Голубой фон', means: 'Такой же зверь рядом, а имя и дело другие.' },
+    extra: { name: `Лишняя папка: ${named('certificate')}`, means: `Соперник добавил делу подпись: её ставят, как обычную. Хозяин дела может снять её приказом ${named('void')}.` },
     more: { name: 'Папка «ещё»', means: 'Дела, которым не хватило места. Коснитесь участка — все они на вкладках листа.' },
     ban: { name: 'Дорожный знак', means: 'Привычка под запретом. Застигнутый с ней — «лишний».' },
     pen: { name: 'Перо в чернильнице', means: 'Действие, которое вы ещё не потратили.' },
@@ -39,6 +43,8 @@ export function thingWords(n: Numbers, { notes }: Options): Readonly<Record<Draw
     plan: { name: 'Личный план', means: `Соберите убывших с этой привычкой — ${points(n.planGain)} и новый план.` },
     tray: { name: 'Синие папки', means: 'Приписки в отчёте. Лежат на виду: их считают соперники и проверка.' },
     safe: { name: 'Сейф', means: 'Меловые черты — сколько раз закрывали дверь. Что внутри, знает только хозяин.' },
+    // Верно для любого приказа: чего он стоит, сказано на нём самом — «Конфеты» и действие тратят.
+    hand: { name: 'Карточки у участка', means: 'Приказы на руке. С замком — закрытый: какой, знает только хозяин. Открытые названы на листе участка, а свои там и играют.' },
     line: { name: 'Верёвка', means: 'Вымпелы — ходы подряд без особых действий, листки — договоры.' },
     hut: { name: 'Домик', means: 'Законный жилец: оформлять нечего. Всех поимённо называет лист.' },
     veto: { name: 'Вето', means: `Суд ${notes ? 'или «Взыскание» закрыли' : 'запретил'} участку некоторые ходы. Какие — на листе.` },
@@ -128,26 +134,16 @@ function beast(g: Game, id: number, drawn: Words, owed: number | null, order: Po
   };
 }
 
-// Лишняя папка: чужая «Справка» на деле. Снимает её приказ — и только со своего дела.
-function extraFolder(g: Game, id: number): Tip | null {
-  const found = findCase(g, id);
-  if (!found?.c.extra) return null;
-  const { c, seat } = found;
-  return {
-    name: 'Лишняя папка: «Справка о справке»', now: `${caseText(g, c).name}: подписей ${signsWords(c)}, а баллы прежние — ${signed(caseValue(g, c) + jubileeValue(g, c))}.`,
-    means: seat === ME ? 'Соперник добавил подпись. Поставьте её, как обычную, или снимите приказом «Утратило силу».' : 'Хозяину нужно на подпись больше. Второй чужой «Справки» на деле не бывает.',
-  };
+// Лишняя папка: чужая «Справка» на деле.
+function extraFolder(g: Game, id: number, drawn: Words): Tip | null {
+  const c = findCase(g, id)?.c;
+  return c?.extra ? { ...drawn, now: `${caseText(g, c).name}: подписей ${signsWords(c)}, а баллы прежние — ${signed(caseValue(g, c) + jubileeValue(g, c))}.` } : null;
 }
 
 // Метка руки: о закрытом приказе соперника — только число.
-function handTip(g: Game, seat: number): Tip | null {
+function handTip(g: Game, seat: number, { means }: Words): Tip | null {
   const { open, closed } = handView(g, ME, seat);
-  if (!open.length && !closed) return null;
-  return {
-    name: seat === ME ? 'Ваши приказы' : `Приказы: ${chief(seat, g)}`, now: handWords(g, seat),
-    means: seat === ME ? 'Коснитесь участка: приказы — на листе, там их и играют. Один за ход, действий не тратит.'
-      : closed ? 'Коснитесь участка: открытые названы на листе. Карта с замком — закрытая: какая, знает хозяин.' : 'Коснитесь участка: на листе они названы.',
-  };
+  return open.length || closed ? { name: seat === ME ? 'Ваши приказы' : `Приказы: ${chief(seat, g)}`, now: handWords(g, seat), means } : null;
 }
 
 // Слова под мышью; null — сказать нечего: предмета уже нет. aims — жетоны, которые сейчас на
@@ -158,8 +154,8 @@ export function tipWords(g: Game, key: string, aims: readonly Aim[] = [], owed: 
   switch (kind) {
     case 'yard': return yard(g, seat);
     case 'case': return beast(g, seat, words.case, owed, order);
-    case 'extra': return extraFolder(g, seat);
-    case 'hand': return handTip(g, seat);
+    case 'extra': return extraFolder(g, seat, words.extra);
+    case 'hand': return handTip(g, seat, words.hand);
     case 'more': return words.more;
     case 'ban': {
       const habit = rest.join('-') as Habit;

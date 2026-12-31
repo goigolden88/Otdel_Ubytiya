@@ -1,14 +1,16 @@
 // «Правила» на экране и подсказки первой партии: числа — из таблиц, память переживает
 // битую запись и закрытое хранилище, каждая подсказка — в свой момент.
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { test } from 'node:test';
 import { adviceMemory } from '../src/advice.ts';
 import { LADDERS, NUMBERS } from '../src/data/numbers.ts';
 import { OPTIONS, type Options } from '../src/data/options.ts';
+import { ORDERS } from '../src/data/orders.ts';
 import { PENALTIES } from '../src/data/penalty.ts';
 import { TABLES, type Players, type Table } from '../src/data/tables.ts';
 import { hintMemory } from '../src/hints.ts';
-import { createParty, ME } from '../src/party.ts';
+import { createParty, ME, partyWithOrders } from '../src/party.ts';
 import type { Game, Move, Numbers } from '../src/rules/types.ts';
 import { gameScreen, type FieldDoes } from '../src/ui/game.ts';
 import { dueHint, HINT_TEXTS, type HintId } from '../src/ui/hints.ts';
@@ -21,11 +23,13 @@ installDom();
 
 // ── «Правила» ──
 
+const ABOUT_ORDERS = /приказ|«Входящие»|(^|[^а-яё])Доск/im;
+
 const all = (sections: ReturnType<typeof rulesText>): string =>
   sections.flatMap((s) => [s.title, s.lead ?? '', ...(s.steps ?? []).flat(), ...(s.pairs ?? []).flat(), ...(s.items ?? []).flat(), ...s.lines, ...(s.rows ?? []).flat()]).join('\n');
 const text = (options: Partial<Options> = {}) => all(rulesText(NUMBERS, LADDERS, TABLES, { ...OPTIONS, ...options }));
 
-for (const noted of [true, false]) test(`каждое число раздела «Правила» — из таблицы: своих чисел у текста нет${noted ? '' : '; без расписок о них ни слова'}`, () => {
+for (const [noted, carded] of [[true, true], [true, false], [false, false]] as const) test(`каждое число раздела «Правила» — из таблицы: своих чисел у текста нет; расписки ${noted ? 'есть' : '— ни слова'}, приказы ${carded ? 'есть' : '— ни слова'}`, () => {
   // Каждому числу таблиц — своё, ни на что не похожее: по тексту видно, откуда оно.
   let last = 100;
   const own = () => ++last;
@@ -35,11 +39,14 @@ for (const noted of [true, false]) test(`каждое число раздела 
   const tables = Object.fromEntries(Object.keys(TABLES).map((players) =>
     [players, { ...TABLES[Number(players) as Players], quarters: own(), usual: own() }])) as Record<number, Table>;
   const options: Options = {
-    ...OPTIONS, notes: noted, specialsPerTurn: own(), instantWin: { contracts: own(), pennants: own(), folders: own(), forced: own() },
+    ...OPTIONS, notes: noted, cards: carded, specialsPerTurn: own(), instantWin: { contracts: own(), pennants: own(), folders: own(), forced: own() },
   };
+  const copies = own(), deck = ORDERS.map((card) => ({ ...card, count: copies }));
   // Пример хода складывает числа, поэтому проверен отдельно — розыгрышем по правилам.
-  const now = all(rulesText(numbers, ladders, tables, options).filter(({ id }) => id !== 'example')), shown = now.match(/\d+/g)!.map(Number);
+  const now = all(rulesText(numbers, ladders, tables, options, deck).filter(({ id }) => id !== 'example')), shown = now.match(/\d+/g)!.map(Number);
   assert.equal(/расписк/i.test(now), noted);
+  assert.equal(ABOUT_ORDERS.test(now), carded);
+  assert.equal(shown.includes(copies), carded, 'карт каждого приказа');
   // Единица — не из таблиц: чистая 1, +1 за подпись и печать, цена действия.
   for (const n of shown) assert.ok(n === 1 || (n > 100 && n <= last), `число ${n} не из таблиц`);
   // …и в обратную сторону: всё, о чём правила говорят, в тексте есть. Чего не говорят —
@@ -48,13 +55,13 @@ for (const noted of [true, false]) test(`каждое число раздела 
     'eventSeals', 'eventFewerActions', 'jubileeGain'];
   // Числа расписки — только там, где она есть: в партии, начатой до неё, их быть не должно.
   const notes = ['noteCut', 'suitFee', 'suitGain', 'suitLastFee', 'penaltyFee', 'penaltyGain', 'penaltyVetoQuarters'];
-  // Раздела о приказах ещё нет — значит, и чисел их в тексте быть не должно.
+  // …и числа приказов — тоже.
   const orders = ['handLimit', 'boardSize', 'orderQuarters', 'backdateFee', 'tripSigns', 'certificateSigns', 'voidSeals',
     'candyCut', 'candySeals', 'seizeSeals'];
   for (const [key, value] of Object.entries(numbers)) {
     if (silent.includes(key)) continue;
-    if (orders.includes(key)) {
-      for (const n of [value].flat()) assert.ok(!shown.includes(n as number), `${key}: раздела о приказах нет, а число их в «Правилах» есть`);
+    if (orders.includes(key) && !carded) {
+      for (const n of [value].flat()) assert.ok(!shown.includes(n as number), `${key}: приказов нет, а в «Правилах» их число есть`);
       continue;
     }
     if (notes.includes(key) && !noted) {
@@ -94,9 +101,45 @@ test('«Правила» партии — по её ключу: начата б�
   assert.doesNotMatch(page(createParty(3, 1, null, { notes: false }).game.rules.options), /rules-notes|[Рр]асписк/);
 });
 
+test('приказы в «Правилах»: откуда, когда, сколько и таблица шести — имя и правило с самой карты; без ключа — ни слова', () => {
+  const now = text({ cards: true }), old = text({ cards: false });
+  for (const words of ['каждого приказа — по 3 карты', 'На Доске открыто лежат 3', 'В кварталах 2, 4 и 6', 'Отказаться нельзя', 'Не больше 2. Рука полна', 'один за ход: коснитесь своего участка',
+    'На деле бывает одна чужая «Справка»', '«Командировка» и «Коробка конфет» — просьбы, и сосед отвечает только «да» или «нет»', 'Вдвоём колода без приказа «Командировка»', 'меняют целиком',
+    'Возьмите приказ.', '−2 за второе особое действие', 'Он сгорает?', 'Карточки у участка', 'Лишняя папка: «Справка о справке»']) {
+    assert.ok(now.includes(words), words);
+    assert.ok(!old.includes(words), `${words} — а приказов нет`);
+  }
+  assert.doesNotMatch(old, ABOUT_ORDERS);
+  const { rows } = rulesText(NUMBERS, LADDERS, TABLES, { ...OPTIONS, cards: true }).find(({ id }) => id === 'orders')!;
+  assert.deepEqual(rows!.map(([name, , gives]) => [name, gives]), ORDERS.map(({ title, rule, play }) => [title, (play ?? rule)(NUMBERS)]));
+  assert.ok(rows!.every(([, cost]) => cost.length > 3), 'цена не названа');
+  // Остальные разделы — те же слово в слово, пример хода тоже; прибавились только строки.
+  assert.deepEqual(old.split('\n').filter((line) => !now.split('\n').includes(line)), []);
+  assert.doesNotMatch(now, /вдвоём[^.]*просьб/i, 'вдвоём «Конфетами» просят');
+});
+
+test('раздел о приказах — по ключу партии: с титула, пока он выключен, и в партии без них его нет', () => {
+  memoryStorage();
+  const page = (options?: Options) => show(rulesScreen(hintMemory(), () => {}, null, null, options)).html();
+  assert.match(page(partyWithOrders(3, 1).game.rules.options), /rules-orders/);
+  for (const html of [page(), page(createParty(3, 1, null, { cards: false }).game.rules.options)]) {
+    assert.doesNotMatch(html, /rules-orders/);
+    assert.doesNotMatch(html, ABOUT_ORDERS);
+  }
+});
+
+test('docs/Правила.md: те же числа приказов и все шесть — по имени', () => {
+  const doc = fs.readFileSync(new URL('../docs/Правила.md', import.meta.url), 'utf8'), part = doc.slice(doc.indexOf('## 12. Приказы'));
+  for (const { title } of ORDERS) assert.ok(part.includes(`**${title}**`), title);
+  for (const words of [`по ${ORDERS[0]!.count} карты каждого`, 'во 2, 4 и 6-м квартале', `не больше ${NUMBERS.handLimit}`, `**−${NUMBERS.backdateFee}**`, `баллы дела −${NUMBERS.candyCut}`]) assert.ok(part.includes(words), words);
+  if (!OPTIONS.cards) assert.match(part, /пока выключены/);
+});
+
 test('порядок — как в коробочных играх: кто вы и цель, ход, пример, пути, баллы; раскрыто только начало', () => {
-  const sections = rulesText(NUMBERS, LADDERS, TABLES, OPTIONS);
-  assert.deepEqual(sections.map(({ id }) => id), ['goal', 'turn', 'example', 'paths', 'points', 'notes', 'actions', 'die', 'map', 'end', 'faq']);
+  const ids = (cards: boolean) => rulesText(NUMBERS, LADDERS, TABLES, { ...OPTIONS, cards }).map(({ id }) => id);
+  assert.deepEqual(ids(false), ['goal', 'turn', 'example', 'paths', 'points', 'notes', 'actions', 'die', 'map', 'end', 'faq']);
+  assert.deepEqual(ids(true), ['goal', 'turn', 'example', 'paths', 'points', 'notes', 'orders', 'actions', 'die', 'map', 'end', 'faq']);
+  const sections = rulesText(NUMBERS, LADDERS, TABLES, { ...OPTIONS, cards: true });
   assert.deepEqual(sections.filter(({ folded }) => !folded).map(({ id }) => id), ['goal', 'turn', 'example']);
   assert.match(sections[0]!.lead!, /^Вы — начальник участка/);
 });

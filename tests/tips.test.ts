@@ -14,6 +14,7 @@ import { aims, pillsOf, type AimDoes } from '../src/ui/aims.ts';
 import { gameScreen, type FieldDoes } from '../src/ui/game.ts';
 import { LAPS, lapWords, tipWords } from '../src/ui/map-words.ts';
 import { newGameScreen } from '../src/ui/new-game.ts';
+import { rulesText } from '../src/ui/rules-text.ts';
 import { installDom, show } from './dom.ts';
 import { lay, paper } from './table.ts';
 
@@ -121,6 +122,21 @@ test('чужая закрытая карта: подмена вида ни од�
   assert.deepEqual(words(table('void')), words(table('seize')));
   assert.match(tipWords(table('void'), 'hand-1')!.now!, /2 приказа, из них закрытых — 1\./);
   assert.equal(tipWords(table('void'), 'hand-2'), null);
+});
+
+test('слова о руке и лишней папке — одни и те же в подсказке и в «Правилах» и верны для любого приказа, «Конфет» тоже', () => {
+  const g = lay(4, (t) => {
+    t.districts[ME]!.hand = [{ order: 'candy', open: true }];
+    t.districts[1]!.hand = [{ order: 'void', open: false }];
+    t.districts[ME]!.open = [{ ...paper(1, 1), extra: 1 }];
+  }, { options: { cards: true, notes: true } });
+  const said = new Map(rulesText(g.rules.numbers, g.rules.ladders, TABLES, g.rules.options).find(({ id }) => id === 'map')!.items!.map(([what, name, means]) => [what, { name, means }]));
+  for (const key of ['hand-0', 'hand-1']) {
+    assert.equal(tipWords(g, key)!.means, said.get('hand')!.means);
+    assert.doesNotMatch(Object.values(tipWords(g, key)!).join(' '), /действи/i, key);
+  }
+  assert.equal(tipWords(g, 'extra-1')!.means, said.get('extra')!.means);
+  assert.equal(tipWords(g, 'extra-1')!.name, said.get('extra')!.name);
 });
 
 test('жетон хода: что это за ход, а серый — ещё и почему нельзя', () => {
