@@ -11,8 +11,8 @@ test('список частей — одной строкой; опечатка 
   const listed = tool('parts.mjs');
   assert.equal(listed.status, 0);
   assert.equal(listed.stdout, '["dogovor","pole","prikazy","sosedi","sovet","web"]\n');
-  // Ключ --karty — не часть: рядом с ним слова проверяются так же, а похожий ключ — опечатка.
-  for (const args of [['dogovr'], ['site'], ['pole', 'web'], ['sovt', '--karty'], ['--karty', 'pole', 'web'], ['sovet', '--kart']]) {
+  // Ключей у прогона нет: и прежний --karty — лишнее слово.
+  for (const args of [['dogovr'], ['site'], ['pole', 'web'], ['--karty'], ['sovet', '--karty']]) {
     const run = tool('smoke.mjs', ...args);
     assert.equal(run.status, 1, args.join(' '));
     assert.match(run.stderr, /Части: dogovor, pole, prikazy, sosedi, sovet, web/);

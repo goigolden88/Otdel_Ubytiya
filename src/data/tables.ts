@@ -7,7 +7,7 @@ export interface Table {
   zones: readonly string[];
   smezhnik: boolean;
   minutes: number;            // прикидка длины из расчёта
-  usual: number;              // сколько баллов обычно у победителя: замер tools/intrigue.mjs, до пяти
+  usual: number;              // сколько баллов обычно у победителя: замер tools/intrigue.mjs без приказов, до пяти
 }
 
 export type Players = 2 | 3 | 4 | 5 | 6;

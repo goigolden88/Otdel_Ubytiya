@@ -16,7 +16,7 @@ export interface Options {
   specialsPerTurn: number;                  // У-02: Infinity — особых действий без предела
   courtHero: { name: string; role: string } | null; // У-05: null — безликий суд
   notes: boolean;                           // У-21: расписки; false — игра этапа 1
-  cards: boolean;                           // У-27: приказы; false — ни Доски, ни «Входящих»
+  cards: boolean;                           // У-27: приказы; false — партия, начатая до них
 }
 
 export const OPTIONS: Options = {
@@ -24,5 +24,5 @@ export const OPTIONS: Options = {
   specialsPerTurn: 1,
   courtHero: { name: 'гр. Зайцева', role: 'активистка и юрист, дел не проигрывает' },
   notes: true,
-  cards: false,
+  cards: true,
 };

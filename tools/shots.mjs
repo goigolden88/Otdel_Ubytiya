@@ -12,7 +12,7 @@ import {
   DEALS, PAPERS, QUARTERS, RISKS, ROOT, choose, endTurn, hurryOn, litPlaces, look, measure, motionOver, nowOn, openComplaint, openDeal,
   openFolder, openGame as open, openRisk, passTurns, pieceId, playByAdvice, playToReport, quietRound, readCard,resizeTo, seeStep, serve, sign, startParty, toFinalAudit, watchSteps,
   belowNow, unfoldRules,
-  cardFaults, layOrders, orderAdvice, playOrder, rivalHands, takeFaults, toTake, withOrders, withSeed, writeFolders,
+  cardFaults, layOrders, orderAdvice, playOrder, rivalHands, takeFaults, toTake, withSeed, writeFolders,
 } from './play.mjs';
 
 const DIR    = path.join(ROOT, 'shots');
@@ -69,7 +69,7 @@ async function firstParty(context, url) {
   await game.click('#back');
   await game.click('#rules');
   await shoot(game, 'rules');
-  await unfoldRules(game, await game.has('#rules-orders'));
+  await unfoldRules(game);
   await shoot(game, 'rules-open');
   await game.click('#back');
   await startParty(game, 3);
@@ -566,6 +566,7 @@ async function owed(url) {
   while (!(await nowOn(wronged.game)).window) await hurryOn(wronged.game);
   await wronged.game.click('#acceptIt');
   await toMyTurn(wronged.game);
+  await wronged.game.see('#takenOrder');    // строка — об иске, взятый приказ — на листе
   await shoot(wronged.game, 'debt-wronged', NARROW);
   await closePapers(wronged.game);
 
@@ -587,7 +588,7 @@ async function owed(url) {
 // Приказы: окно «взять» — до выбора, с правилом, крупным шрифтом и в тёмной теме; своя и чужая рука,
 // протокол. Виды, которых в пробной колоде нет, разложены руками: рисунков шесть.
 async function orders(url) {
-  const { seed, bots, turns, seat } = rivalHands(), game = await openGame(await browser.newContext(), withOrders(url, seed));
+  const { seed, bots, turns, seat } = rivalHands(), game = await openGame(await browser.newContext(), withSeed(url, seed));
   const faults = async (name, lines) => {
     for (const what of await game.page.evaluate(takeFaults, lines)) problems.push(`${name}: ${what}`);
   };
@@ -617,15 +618,16 @@ async function orders(url) {
     await game.page.reload();
     await game.see('#yard-0');
   };
-  await startParty(game, bots);
-  // «Правила» партии с приказами: раздел о них — один, потом всё раскрыто, с предметами карты.
+  // «Правила» с титула: раздел о приказах — один, потом всё раскрыто, с предметами карты.
   await game.click('#rules');
   await game.click('#rules-orders summary');
   await shoot(game, 'rules-orders', NARROW);
   await game.click('#rules-orders summary');
-  await unfoldRules(game, true);
+  await unfoldRules(game);
   await shoot(game, 'rules-orders-all', NARROW);
   await game.click('#back');
+  await game.see('#newGame');
+  await startParty(game, bots);
   await toTake(game);
   await shootTake('orders-take');
   await game.click('#take-0');
@@ -649,7 +651,7 @@ async function orders(url) {
   await shoot(game, 'orders-own', NARROW);
   await closePapers(game);
 
-  const rival = await openGame(await browser.newContext(), withOrders(url, seed));
+  const rival = await openGame(await browser.newContext(), withSeed(url, seed));
   await startParty(rival, bots);
   await toMyTurn(rival);
   await passTurns(rival, turns);
@@ -661,7 +663,7 @@ async function orders(url) {
 
   // Сыграть: рука с «Сыграть», второе особое впереди и в окне, дело для «Справки», лишняя подпись,
   // что снять, «Изъять» и что досталось.
-  const player = await openGame(await browser.newContext(), withOrders(url, seed));
+  const player = await openGame(await browser.newContext(), withSeed(url, seed));
   await startParty(player, 3);
   await toMyTurn(player);
   const lay = (hands, more = {}) => layOrders(player, { hands, zone: [{ id: 9031, thickness: 1 }], ...more, open: {
@@ -740,14 +742,14 @@ async function orderAdviser(url) {
     await resizeTo(game, 390, 844);
     console.log(`✓ ${name}`);
   };
-  const first = await open(await browser.newContext(), withOrders(url, seed));
+  const first = await open(await browser.newContext(), withSeed(url, seed));
   await startParty(first, bots);
   await toTake(first);
   await first.see('#window [data-hint="take"]');
   await low(first, 'hint-take');
   await closePapers(first);
 
-  const helped = await openGame(await browser.newContext(), withOrders(url, seed)), shown = new Set();
+  const helped = await openGame(await browser.newContext(), withSeed(url, seed)), shown = new Set();
   await startParty(helped, bots, { adviser: true });
   await playByAdvice(helped, async ({ window: where, target }) => {
     const card = /Сыграйте/.test(await helped.text('#advice .advice-what') ?? '');
@@ -758,7 +760,7 @@ async function orderAdviser(url) {
   });
   await closePapers(helped);
 
-  const asked = await openGame(await browser.newContext(), withOrders(url, seed));
+  const asked = await openGame(await browser.newContext(), withSeed(url, seed));
   await startParty(asked, 3, { adviser: true });
   await toMyTurn(asked);
   for (const order of ['trip', 'candy']) {
@@ -768,7 +770,7 @@ async function orderAdviser(url) {
   }
   await closePapers(asked);
 
-  const watched = await openGame(await browser.newContext(), withOrders(url, seed)), seen = new Set();
+  const watched = await openGame(await browser.newContext(), withSeed(url, seed)), seen = new Set();
   await startParty(watched, bots, { watch: true });
   await watched.click('#watchPause');
   await watchSteps(watched, async ({ window: where, plan, line }) => {

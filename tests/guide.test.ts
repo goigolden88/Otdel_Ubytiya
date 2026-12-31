@@ -10,14 +10,14 @@ import { ORDERS } from '../src/data/orders.ts';
 import { PENALTIES } from '../src/data/penalty.ts';
 import { TABLES, type Players, type Table } from '../src/data/tables.ts';
 import { hintMemory } from '../src/hints.ts';
-import { createParty, ME, partyWithOrders } from '../src/party.ts';
+import { createParty, ME } from '../src/party.ts';
 import type { Game, Move, Numbers } from '../src/rules/types.ts';
 import { gameScreen, type FieldDoes } from '../src/ui/game.ts';
 import { dueHint, HINT_TEXTS, type HintId } from '../src/ui/hints.ts';
 import { rulesScreen } from '../src/ui/rules.ts';
 import { ladderWords, rulesText, specialsWords } from '../src/ui/rules-text.ts';
 import { installDom, show } from './dom.ts';
-import { END, lay, LOOSE, paper, play, withDie } from './table.ts';
+import { END, lay, LOOSE, paper, partyWithOrders, play, withCards, withDie } from './table.ts';
 
 installDom();
 
@@ -118,21 +118,23 @@ test('приказы в «Правилах»: откуда, когда, скол
   assert.doesNotMatch(now, /вдвоём[^.]*просьб/i, 'вдвоём «Конфетами» просят');
 });
 
-test('раздел о приказах — по ключу партии: с титула, пока он выключен, и в партии без них его нет', () => {
+test('раздел о приказах — по ключу партии: с титула он есть, а в партии, начатой без них, о них ни слова', () => {
   memoryStorage();
   const page = (options?: Options) => show(rulesScreen(hintMemory(), () => {}, null, null, options)).html();
   assert.match(page(partyWithOrders(3, 1).game.rules.options), /rules-orders/);
-  for (const html of [page(), page(createParty(3, 1, null, { cards: false }).game.rules.options)]) {
-    assert.doesNotMatch(html, /rules-orders/);
-    assert.doesNotMatch(html, ABOUT_ORDERS);
-  }
+  withCards(() => {                          // ключ — каким он стоит в игре
+    assert.match(page(), /rules-orders/);
+    const old = page(createParty(3, 1, null, { cards: false }).game.rules.options);
+    assert.doesNotMatch(old, /rules-orders/);
+    assert.doesNotMatch(old, ABOUT_ORDERS);
+  });
 });
 
 test('docs/Правила.md: те же числа приказов и все шесть — по имени', () => {
   const doc = fs.readFileSync(new URL('../docs/Правила.md', import.meta.url), 'utf8'), part = doc.slice(doc.indexOf('## 12. Приказы'));
   for (const { title } of ORDERS) assert.ok(part.includes(`**${title}**`), title);
   for (const words of [`по ${ORDERS[0]!.count} карты каждого`, 'во 2, 4 и 6-м квартале', `не больше ${NUMBERS.handLimit}`, `**−${NUMBERS.backdateFee}**`, `баллы дела −${NUMBERS.candyCut}`]) assert.ok(part.includes(words), words);
-  if (!OPTIONS.cards) assert.match(part, /пока выключены/);
+  assert.doesNotMatch(part, /выключены|karty=/, 'приказы — у всех');
 });
 
 test('порядок — как в коробочных играх: кто вы и цель, ход, пример, пути, баллы; раскрыто только начало', () => {

@@ -6,7 +6,7 @@ import type { Habit } from '../src/data/habits.ts';
 import { CHIEFS, type Players } from '../src/data/tables.ts';
 import type { OrderKind } from '../src/data/orders.ts';
 import {
-  answerNeighbour, createParty, isMyTurn, ME, myConsentAsk, partyWithOrders, playOn, playToMe, restoreParty, waitsForMe, type Party,
+  answerNeighbour, createParty, isMyTurn, ME, myConsentAsk, playOn, playToMe, restoreParty, waitsForMe, type Party,
 } from '../src/party.ts';
 import { botMove, paysFee } from '../src/rules/bots.ts';
 import { act } from '../src/rules/game.ts';
@@ -24,7 +24,7 @@ import { protocol } from '../src/ui/protocol.ts';
 import { tipWords } from '../src/ui/map-words.ts';
 import { signed } from '../src/ui/words.ts';
 import { installDom, show } from './dom.ts';
-import { END, lay, LOOSE, paper, PLAIN, playToTurn, reply, STRICT, withDie } from './table.ts';
+import { END, lay, LOOSE, paper, partyWithOrders, PLAIN, playToTurn, reply, STRICT, withDie } from './table.ts';
 
 installDom();
 

@@ -7,7 +7,7 @@ import { adviceMemory } from './advice.ts';
 import { hintMemory, type Hints } from './hints.ts';
 import { markNews, seenNews, unseen } from './news.ts';
 import { NEWS } from './data/news.ts';
-import { createParty, partyWithOrders, restoreParty, type Party } from './party.ts';
+import { createParty, restoreParty, type Party } from './party.ts';
 import { erase, load, save } from './save.ts';
 import { tipsMemory } from './tips.ts';
 import { fill } from './ui/dom.ts';
@@ -36,10 +36,8 @@ const view = newView();                     // каким оставили по�
 let section: string | null = null;          // раздел «Правил», который открыл советчик
 
 // Прогон и разбор ошибок задают зерно в адресе: ?seed=7, следующая партия — 8.
-const address = new URLSearchParams(location.search), givenSeed = address.get('seed');
+const givenSeed = new URLSearchParams(location.search).get('seed');
 let nextSeed = givenSeed && /^\d+$/.test(givenSeed) ? Number(givenSeed) >>> 0 : null;
-// Новые партии этого запуска — с приказами (У-27): ?karty=1.
-const create = address.get('karty') === '1' ? partyWithOrders : createParty;
 
 function takeSeed(): number {
   return nextSeed === null ? Math.floor(Math.random() * 2 ** 32) : nextSeed++;
@@ -51,7 +49,7 @@ function takeSeed(): number {
 function start({ players, own, adviser, watch }: Start): void {
   advice.choose(adviser);
   hints.newParty();
-  party = { ...create(players, takeSeed(), own), ...(watch ? { watch } : {}) };
+  party = { ...createParty(players, takeSeed(), own), ...(watch ? { watch } : {}) };
   Object.assign(view, { paused: false, pace: 0, fresh: true });
   save(party);
   open('game', true);
@@ -92,8 +90,9 @@ function build(screen: Screen): HTMLElement {
     const { game, watch = false, decisions } = report;
     return reportScreen(game, () => start({ players: game.players, own: null, adviser: advice.on(), watch }), toTitle, decisions);
   }
-  // Начатая партия доигрывается по своим правилам (без расписок, если начата до них) — о них и речь.
-  if (screen === 'rules') return rulesScreen(hints, back, advice, section, party?.game.rules.options, tips);
+  // Начатая партия доигрывается по своим правилам (без приказов и расписок, если начата до них), и из
+  // неё речь о них; с титула — о тех, по которым начнут новую.
+  if (screen === 'rules') return rulesScreen(hints, back, advice, section, history.state?.from === 'game' ? party?.game.rules.options : undefined, tips);
   if (screen === 'news') {
     const fresh = unseen(NEWS, seenNews());
     markNews(NEWS);
@@ -139,9 +138,11 @@ function draw(screen: Screen): void {
 
 const depth = (): number => history.state?.depth ?? 0;   // сколько записей до титула
 
+// from — с какого экрана пришли: помнит и перезагрузка.
 function open(screen: Screen, replace = false): void {
-  if (replace) history.replaceState({ screen, depth: depth() }, '');
-  else history.pushState({ screen, depth: depth() + 1 }, '');
+  const from = drawn;
+  if (replace) history.replaceState({ screen, from, depth: depth() }, '');
+  else history.pushState({ screen, from, depth: depth() + 1 }, '');
   draw(screen);
 }
 

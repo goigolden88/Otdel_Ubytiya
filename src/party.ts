@@ -32,17 +32,13 @@ export interface Decisions {
 const STYLES: readonly BotStyle[] = (Object.keys(BOTS) as BotStyle[]).filter((style) => style !== 'novice');
 
 // own — участок, который человек выбрал сам; null — какой выпадет. options — другие ответы
-// развилок на эту партию: в игре их меняет только адрес (?karty=1), партию без расписок так
-// заводят проверки.
+// развилок на эту партию: их дают только проверки — партии без расписок и без приказов.
 export function createParty(players: Players, seed: number, own: number | null = null, options: Partial<Options> = {}): Party {
   // Свой случай, не партийный: стили не сдвигают кубика. Первый квартал начинает человек.
   const styles = sample(createRandom(~seed), STYLES, players - 1);
   const game: Game = { ...newGame({ players, seed, options }), faces: seating(players, seed, own), words: givenWords(players, seed) };
   return { styles, decisions: { own: 0, adviser: 0 }, game: openQuarter(game, styles) };
 }
-// …с приказами (У-27): так партию заводит адрес ?karty=1.
-export const partyWithOrders = (players: Players, seed: number, own: number | null = null): Party =>
-  createParty(players, seed, own, { cards: true });
 
 // Кто за каким местом (У-18): правила знают только номера мест, а имя, начальник, цвет и
 // знак — от участка. Случай — третий, свой: ни кубик, ни стили соседей от него не зависят.

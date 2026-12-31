@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Players } from '../src/data/tables.ts';
 import { TABLES } from '../src/data/tables.ts';
-import { createParty, isMyTurn, ME, partyWithOrders, playOn, waitsForMe, type Party } from '../src/party.ts';
+import { createParty, isMyTurn, ME, playOn, waitsForMe, type Party } from '../src/party.ts';
 import { botMove } from '../src/rules/bots.ts';
 import { act } from '../src/rules/game.ts';
 import { yearEnd } from '../src/rules/state.ts';
@@ -16,7 +16,7 @@ import { LAPS, lapWords, tipWords } from '../src/ui/map-words.ts';
 import { newGameScreen } from '../src/ui/new-game.ts';
 import { rulesText } from '../src/ui/rules-text.ts';
 import { installDom, show } from './dom.ts';
-import { lay, paper } from './table.ts';
+import { lay, paper, partyWithOrders } from './table.ts';
 
 installDom();
 const SEATS = Object.keys(TABLES).map(Number) as Players[];
@@ -186,18 +186,20 @@ test('сколько даст отчёт: подсказка своего уча
   assert.match(tipWords(lay(3, (t) => { t.districts[ME]!.seals = 0; }), 'yard-0')!.now!, /ничего бы не прибавил\./);
 });
 
-test('интрига жива: лидер дорожки перед отчётом проигрывает хотя бы пятую часть партий, а «обычно хватает» — правда', () => {
+// Партии — с приказами, как в игре. Что вышло, сказано в выводе: длинный замер — tools/intrigue.mjs.
+test('интрига жива: лидер дорожки перед отчётом проигрывает хотя бы пятую часть партий, а «обычно хватает» — правда', (t) => {
   for (const players of SEATS) {
     const GAMES = 120;
     let upset = 0, total = 0;
     for (let seed = 1; seed <= GAMES; seed++) {
-      let g = createParty(players, seed).game, was = g;
+      let g = partyWithOrders(players, seed).game, was = g;
       while (g.ask) { was = g; g = act(g, botMove(g, 'mixed')); }
       const final = g.districts.slice(0, players).map(({ points }) => points);
       const track = final.map((points, seat) => points - yearEnd(was, seat).reduce((sum, [, amount]) => sum + amount, 0));
       if (track[g.result!.winner]! < Math.max(...track)) upset++;
       total += final[g.result!.winner]!;
     }
+    t.diagnostic(`${players}: лидер сменился в ${upset} из ${GAMES}, победитель берёт ${(total / GAMES).toFixed(1)}, в таблице ${TABLES[players].usual}`);
     assert.ok(upset / GAMES >= 0.2, `${players}: лидер сменился в ${upset} из ${GAMES}`);
     assert.ok(Math.abs(total / GAMES - TABLES[players].usual) <= 10, `${players}: победитель берёт ${(total / GAMES).toFixed(0)}, в таблице ${TABLES[players].usual}`);
   }

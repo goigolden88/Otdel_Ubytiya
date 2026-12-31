@@ -130,6 +130,7 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
   let skipping = false;                     // «Дальше»: движением — только последний ход
   let mover = '';                           // кто сходил последним и что это ему дало
   let wronged = '';                         // чем кончился иск, о котором говорит строка, а не окно
+  let taken = '';                           // какой приказ взят, если строка занята иском: до первого хода
   let penalty: Penalty | null = null;       // слова не сдержал я: «Взыскание» ждёт прочтения, партия — тоже
   let stirred = false;                      // последний ход показали движением
   let still: (() => void)[] = [];           // ждёт конца движения
@@ -154,6 +155,7 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
   function become(next: Game): void {
     const before = party.game, watching = watch.on();
     party.game = next;
+    taken = '';
     if (waitsForMe(before)) party.decisions = decided(party, watching ? 'adviser' : 'own');
     if (watching) view.fresh = false;
     does.moved();
@@ -301,10 +303,12 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
   }
 
   // Приказ взят — с него мой ход и начался: дела хода открыты только теперь.
-  // Соседа, который не сдержал слово прямо перед моим ходом, заслонило окно: строка сперва о нём, а
-  // что взято, видно на своём участке. В наблюдении о нём уже прочли.
+  // Соседа, который не сдержал слово прямо перед моим ходом, заслонило окно: строка — о нём, а что
+  // взято, сказано первым на листе. В наблюдении о нём уже прочли.
   function orderTaken(words: string): void {
-    last = { cases: [], points: 0, plan: 0, words: (!watch.on() && wronged) || words };
+    const suit = watch.on() ? '' : wronged;
+    taken = suit && words.trim();
+    last = { cases: [], points: 0, plan: 0, words: suit || words };
     arrive();
     focusField();
     wait();
@@ -881,7 +885,7 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
     const mine = chosen.place !== null && !('seat' in chosen.place && chosen.place.seat !== ME);
     const asking = asked(g), options = asking?.yes && 'options' in asking.yes;
     sheetBox.className = options ? 'panel choosing' : ways || question?.kind === 'point' && chosen.case !== null ? 'panel bargaining' : 'panel';
-    fill(sheetBox, ...panel(g, { chosen, advice: { card: cardWaits(party) || reading ? [] : helper.card(), line: reading ? [] : helper.line() }, reading, acts: actsNow(g),
+    fill(sheetBox, ...panel(g, { chosen, advice: { card: cardWaits(party) || reading ? [] : helper.card(), line: reading ? [] : helper.line() }, reading, taken, acts: actsNow(g),
       extra: watching ? null : extraWords(g), orders: isMyTurn(g) && !watching ? { why: (kind) => (kind === 'trip' || kind === 'candy' ? whyNotFavour(g, kind) : whyNotOrder(g, g.turn!, kind)), run: startOrder, shown: handShown } : null, trace: traces(g), trail: papers(g), gone, asked: asking, planned: last?.plan ?? 0, refused: refused?.why ?? null, promised: mine && !watching ? promised(g) : null, pick: question?.kind === 'gather' || pointing() ? touch : pick,
       gather: targets.gather, pointed: hint ? `Ход — жетоном на карте. ${chief(pointed!, g)}: ${hint.words}${hint.note ? `. ${hint.note}` : ''}.` : null }));
     fill(journal, ...news(g));
