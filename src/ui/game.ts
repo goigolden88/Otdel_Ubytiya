@@ -8,6 +8,7 @@
 import { RISK_TEXTS } from '../data/risk.ts';
 import type { AdviceMemory } from '../advice.ts';
 import type { Hints } from '../hints.ts';
+import type { TipsMemory } from '../tips.ts';
 import {
   cardWaits, decided, ME, isMyTurn, myAuditAsk, myConsentAsk, myRiskAsk, mySafeAsk, mySealAsk, openQuarter, playOn, playToMe, waitsForMe,
   type Party,
@@ -17,7 +18,7 @@ import { legalMoves, VETOED, whyNot, whyNotSpecial } from '../rules/moves.ts';
 import { district, findCase, workplaces } from '../rules/state.ts';
 import type { Bet, Case, Game, Move } from '../rules/types.ts';
 import { adviser } from './adviser.ts';
-import { aims, STATION, type Aim, type Aims, type Chosen } from './aims.ts';
+import { aims, pillsOf, STATION, type Aim, type Aims, type Chosen } from './aims.ts';
 import type { Gone } from './case.ts';
 import { checkWindow } from './check.ts';
 import { DEAL_TEXTS, dealMove, dealWindow, type Deal, type Done } from './deal.ts';
@@ -25,6 +26,7 @@ import { debt, debtLine, endQuestion, penaltyOf, promised, suitWords, vetoReason
 import { button, el, fill, within } from './dom.ts';
 import { eventWindow } from './event.ts';
 import { hintGuide } from './hints.ts';
+import { tipWords } from './map-words.ts';
 import { artOf, board, casesAt, samePlace } from './map/board.ts';
 import { eventPicture, type ActIcon } from './map/pictures.ts';
 import { lastTurn, story, type PlaceId } from './map/story.ts';
@@ -37,6 +39,7 @@ import { protocol } from './protocol.ts';
 import { quarterCard, traces } from './quarter.ts';
 import { riskWindow } from './risk.ts';
 import { ANSWERS, sheetWindow } from './sheet.ts';
+import { mapTips } from './tips.ts';
 import { watchBar, type WatchView } from './watch.ts';
 import { caseText, chief, departure, isAutomat, place, signed } from './words.ts';
 
@@ -72,8 +75,8 @@ export interface FieldDoes {
 export interface View extends WatchView { game: Game | null; chosen: Chosen; top: number | null; left: (() => void) | null }
 export const newView = (): View => ({ game: null, chosen: { place: null, case: null }, top: null, paused: true, pace: 0, fresh: true, left: null });
 
-// hints и advice — память о подсказках и о советчике; нет её — поле без них.
-export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = null, view: View = newView(), advice: AdviceMemory | null = null): HTMLElement {
+// hints, advice и tips — память о подсказках, о советчике и о подсказках под мышью; нет её — поле без них.
+export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = null, view: View = newView(), advice: AdviceMemory | null = null, tips: TipsMemory | null = null): HTMLElement {
   const same = view.game === party.game;    // с тех пор никто не ходил
   let top = same ? view.top : null;
   const line = el('p', 'turn-line');        // не пересоздаётся: замену читалка не объявит
@@ -92,6 +95,7 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
   let pressing = false;                     // кнопку окна нажимает советчик, а не человек
   // Подсказки слушают раньше: касание, доигравшее движение, не закроет ту, что ждала его конца.
   const guide = hintGuide(screen, hints);
+  const names = mapTips(screen, tips, (key) => tipWords(party.game, key, targets ? pillsOf(targets) : [], targets?.owes ?? null), map.busy);
   const helper = adviser(advice, () => party.game, { back: () => pick(null, null), redraw: () => { answered(); chosen = { place: null, case: null }; render(); }, rules: does.rules,
     watching: watch.on, watch: startWatching });
   // Касание доигрывает движение. Если его ждало окно — оно уже открылось, и касание — не ему.
@@ -630,7 +634,7 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
     const node = button('quarterCard', '', 'quarter-card', reread);
     node.append(...(card ? [eventPicture(artOf(g))] : []), el('span', 'card-words', quarter, el('b', (card?.title.length ?? 0) > 12 ? 'long' : '', card ? card.title : 'Карта квартала')),
       ...(card ? [el('span', 'small card-rule', card.rule)] : []));
-    node.title = 'Перечитать карту квартала';
+    node.dataset.tip = 'card';
     const icon = (id: string, words: string, sign: string, run: () => void) => {
       const one = button(id, '', 'round', run), picture = el('span', 'round-sign', sign);
       picture.setAttribute('aria-hidden', 'true');
@@ -728,6 +732,7 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
     const g = party.game;
     const focused = screen.contains(document.activeElement) ? document.activeElement!.id : '';
     const steps = g === shown ? [] : story(shown, g);
+    names.drop();                           // рисунки сейчас сменятся
     if (steps.length) refused = pointed = null;
     if (g !== shown) {
       mover = moverWords(shown, g);

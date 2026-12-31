@@ -3,6 +3,7 @@
 
 import type { VetoKind } from '../data/court.ts';
 import type { CalmEvent } from '../data/events.ts';
+import { ladderTotal } from './ladder.ts';
 import type { Case, District, Game, LogEntry, PointsFor, SealsFor } from './types.ts';
 
 // ── Чтение ──
@@ -53,6 +54,18 @@ export const moveValue = (g: Game, c: Case, noted = false): number =>
 // Места, где участок работает: свои открытые дела и все зоны.
 export function workplaces(g: Game, seat: number): Case[][] {
   return [district(g, seat).open, ...g.zones];
+}
+
+// Что участку прибавит годовой отчёт, сдай он его сейчас. Чужой сейф сюда входит: экран
+// спрашивает только о своём участке.
+export function yearEnd(g: Game, seat: number): readonly (readonly [PointsFor, number])[] {
+  const { numbers, ladders } = g.rules, d = district(g, seat);
+  return [
+    ['openCases', -numbers.openCaseFee * d.open.length],
+    ['seals', Math.min(numbers.sealsCounted, d.seals)],
+    ['folders', ladderTotal(ladders.folders, d.folders + d.safe)],
+    ['contracts', ladderTotal(ladders.contracts, d.contracts)],
+  ];
 }
 
 export interface Spot { list: Case[]; index: number; case: Case; zone: number | null }

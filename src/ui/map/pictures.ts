@@ -2,7 +2,7 @@
 // папках, постройки зон. Каждый стоит на своей точке: (0, 0) — середина низа.
 
 import type { CalmEvent } from '../../data/events.ts';
-import { HABITS, type Habit } from '../../data/habits.ts';
+import type { Habit } from '../../data/habits.ts';
 import type { Case } from '../../rules/types.ts';
 import { beast, type Beast } from '../beasts.ts';
 import { at, box, group, n, oval, strokes, svg, text, type Stroke } from './svg.ts';
@@ -314,14 +314,15 @@ export const moreTag = (x: number, y: number, more: number, k = 1): SVGGElement 
   text('label soft', 0, -3, LABEL, 'ещё', 'middle'), text('label strong', 0, 13, 16, String(more), 'middle'));
 
 // Пешка на втором круге: к своей клетке прибавляет весь первый.
-export const lapTag = (from: number): SVGGElement => group('lap-tag', svg('path', { class: 'lap', d: round(-15, -8.5, 30, 17, 5) }), text('label strong', 0, 5, LABEL, `${from}+`, 'middle'));
+export const lapTag = (from: number): SVGGElement => {
+  const words = `${from}+`, width = 6 + words.length * 8; // «100+» шире, чем «50+»
+  return group('lap-tag', svg('path', { class: 'lap', d: round(-width / 2, -8.5, width, 17, 5) }), text('label strong', 0, 5, LABEL, words, 'middle'));
+};
 
 // Личный план: привычка и сколько ещё надо.
 export function planCard(habit: Habit, done: number, all: number): SVGGElement {
-  const node = group('plan-card', ...strokes([['q shade', box(2, 2, 35, 50)], ['paper', 'M0 0H35L36.4 48H1Z']]),
+  return group('plan-card', ...strokes([['q shade', box(2, 2, 35, 50)], ['paper', 'M0 0H35L36.4 48H1Z']]),
     text('label soft', 18, 13, LABEL, 'план', 'middle'), at(18, 25, 0.82, habitArt(habit)),
     ...Array.from({ length: all }, (_, i) => svg('path', { class: i < done ? 'red' : 'slot', d: oval(12.6 + i * 11, 41, 3.6) })),
     ...strokes([['red', oval(18, -0.6, 2.6)]]));
-  node.append(svg('title', {}, `Личный план: ${HABITS[habit].full}, убыли ${done} из ${all}`));
-  return node;
 }

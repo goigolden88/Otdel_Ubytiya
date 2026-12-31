@@ -9,7 +9,7 @@ import { PENALTIES } from '../src/data/penalty.ts';
 import { TABLES, type Players, type Table } from '../src/data/tables.ts';
 import { hintMemory } from '../src/hints.ts';
 import { createParty, ME } from '../src/party.ts';
-import type { Game, Numbers } from '../src/rules/types.ts';
+import type { Game, Move, Numbers } from '../src/rules/types.ts';
 import { gameScreen, type FieldDoes } from '../src/ui/game.ts';
 import { dueHint, HINT_TEXTS, type HintId } from '../src/ui/hints.ts';
 import { rulesScreen } from '../src/ui/rules.ts';
@@ -22,7 +22,7 @@ installDom();
 // ── «Правила» ──
 
 const all = (sections: ReturnType<typeof rulesText>): string =>
-  sections.flatMap((s) => [s.title, ...(s.items ?? []).flat(), ...s.lines, ...(s.rows ?? []).flat()]).join('\n');
+  sections.flatMap((s) => [s.title, s.lead ?? '', ...(s.steps ?? []).flat(), ...(s.pairs ?? []).flat(), ...(s.items ?? []).flat(), ...s.lines, ...(s.rows ?? []).flat()]).join('\n');
 const text = (options: Partial<Options> = {}) => all(rulesText(NUMBERS, LADDERS, TABLES, { ...OPTIONS, ...options }));
 
 for (const noted of [true, false]) test(`каждое число раздела «Правила» — из таблицы: своих чисел у текста нет${noted ? '' : '; без расписок о них ни слова'}`, () => {
@@ -33,17 +33,18 @@ for (const noted of [true, false]) test(`каждое число раздела 
     typeof value === 'number' ? own() : key === 'caseValue' ? { 1: own(), 2: own(), 3: own() } : [own()]])) as unknown as Numbers;
   const ladders = { pennants: [own(), own()], contracts: [own(), own()], folders: [own(), own()] };
   const tables = Object.fromEntries(Object.keys(TABLES).map((players) =>
-    [players, { ...TABLES[Number(players) as Players], quarters: own() }])) as Record<number, Table>;
+    [players, { ...TABLES[Number(players) as Players], quarters: own(), usual: own() }])) as Record<number, Table>;
   const options: Options = {
     ...OPTIONS, notes: noted, specialsPerTurn: own(), instantWin: { contracts: own(), pennants: own(), folders: own(), forced: own() },
   };
-  const now = all(rulesText(numbers, ladders, tables, options)), shown = now.match(/\d+/g)!.map(Number);
+  // Пример хода складывает числа, поэтому проверен отдельно — розыгрышем по правилам.
+  const now = all(rulesText(numbers, ladders, tables, options).filter(({ id }) => id !== 'example')), shown = now.match(/\d+/g)!.map(Number);
   assert.equal(/расписк/i.test(now), noted);
   // Единица — не из таблиц: чистая 1, +1 за подпись и печать, цена действия.
   for (const n of shown) assert.ok(n === 1 || (n > 100 && n <= last), `число ${n} не из таблиц`);
   // …и в обратную сторону: всё, о чём правила говорят, в тексте есть. Чего не говорят —
   // раздача, толщина и числа карт событий: их человек видит на самих картах.
-  const silent = ['bansPerDistrict', 'zoneShare', 'startCases', 'thicknessDraw', 'maxThickness', 'thickFrom', 'startSeals',
+  const silent = ['zoneShare', 'startCases', 'thicknessDraw', 'maxThickness', 'thickFrom', 'startSeals',
     'eventSeals', 'eventFewerActions', 'jubileeGain'];
   // Числа расписки — только там, где она есть: в партии, начатой до неё, их быть не должно.
   const notes = ['noteCut', 'suitFee', 'suitGain', 'suitLastFee', 'penaltyFee', 'penaltyGain', 'penaltyVetoQuarters'];
@@ -86,12 +87,43 @@ test('«Правила» партии — по её ключу: начата б�
   assert.doesNotMatch(page(createParty(3, 1, null, { notes: false }).game.rules.options), /rules-notes|[Рр]асписк/);
 });
 
+test('порядок — как в коробочных играх: кто вы и цель, ход, пример, пути, баллы; раскрыто только начало', () => {
+  const sections = rulesText(NUMBERS, LADDERS, TABLES, OPTIONS);
+  assert.deepEqual(sections.map(({ id }) => id), ['goal', 'turn', 'example', 'paths', 'points', 'notes', 'actions', 'die', 'map', 'end', 'faq']);
+  assert.deepEqual(sections.filter(({ folded }) => !folded).map(({ id }) => id), ['goal', 'turn', 'example']);
+  assert.match(sections[0]!.lead!, /^Вы — начальник участка/);
+});
+
+test('пример хода — настоящий: разыгран по правилам, и числа сошлись', () => {
+  const said = all(rulesText(NUMBERS, LADDERS, TABLES, OPTIONS).filter(({ id }) => id === 'example'));
+  const start = lay(3, (t) => { t.districts[ME]!.open = [paper(1, 2), paper(2, 1)]; t.districts[ME]!.seals = 1; });
+  const badger: Move[] = [{ kind: 'sign', case: 1 }, { kind: 'sign', case: 1 }];
+  const points = (g: Game) => g.districts[ME]!.points;
+  // Как в примере: две подписи, выезд, на кубике на единицу меньше нужного, печать.
+  const two = play(start, ...badger);
+  assert.match(said, new RegExp(`Барсук убыл с чемоданом\\. Вам \\+${points(two)}\\.`));
+  const rolled = withDie(two, { kind: 'force', case: 2 }, NUMBERS.successFrom - 1);
+  assert.match(said, new RegExp(`нужно ${NUMBERS.successFrom}, выпало ${NUMBERS.successFrom - 1}\\.`));
+  const risky = play(rolled, { kind: 'seal', use: true });
+  assert.equal(risky.turn!.actions, 0);
+  assert.equal(risky.districts[ME]!.seals, 0);
+  assert.match(said, new RegExp(`Итого за ход — \\+${points(risky)} балл`));
+  assert.equal(play(risky, END).districts[ME]!.streak, 0, 'после выезда вымпела нет');
+  // …и спокойно: три подписи.
+  const calm = play(two, { kind: 'sign', case: 2 });
+  assert.match(said, new RegExp(`подписать и Ежа: \\+${points(calm)} балл`));
+  const done = play(calm, END);
+  assert.equal(done.districts[ME]!.streak, 1);
+  assert.equal(points(done) - points(calm), LADDERS.pennants[0]);
+  assert.match(said, new RegExp(`Первый вымпел даёт ${LADDERS.pennants[0]}, второй подряд — уже ${LADDERS.pennants[1]}\\.`));
+});
+
 test('другой ответ У-01 и У-02 — текст говорит о нём', () => {
-  assert.match(text(), /Побеждает лучший годовой отчёт/);
+  assert.match(text(), /Ваша цель — набрать за год больше баллов, чем соседи\. Победителю обычно хватает от 70 до 80\./);
   assert.match(text(), /особое действие, одно за ход/);
   const instant = text({ instantWin: { contracts: 5 } });
   assert.match(instant, /Победа сразу, кто первым наберёт: договоров — 5\./);
-  assert.doesNotMatch(instant, /Побеждает лучший годовой отчёт/);
+  assert.doesNotMatch(instant, /Ваша цель — набрать/);
   assert.match(text({ specialsPerTurn: Infinity }), /особое действие, без предела/);
   assert.match(text({ specialsPerTurn: 2 }), /особое действие, не больше 2 за ход/);
   assert.equal(specialsWords({ ...OPTIONS, specialsPerTurn: Number.MAX_SAFE_INTEGER }), 'без предела, пока есть действия');

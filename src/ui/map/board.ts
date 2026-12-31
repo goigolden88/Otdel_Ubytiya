@@ -14,6 +14,7 @@ import { STATION, type Aim, type Aims, type Chosen } from '../aims.ts';
 import { debtors } from '../debt.ts';
 import { calm } from '../die.ts';
 import { el, fill } from '../dom.ts';
+import { LAPS, tipKey } from '../map-words.ts';
 import { quarterCard } from '../quarter.ts';
 import { beastOf, twins } from '../beasts.ts';
 import { byGender, caseText, chief, count, faceOf, isAutomat, place } from '../words.ts';
@@ -55,7 +56,6 @@ export interface Board {
 
 const FIRST = 103;                            // где на своём участке стоит первое дело: левее — дом
 const ARROW = 30;                            // рост стрелки советчика, точек экрана
-const LAPS = 50;                             // клеток на счётной дорожке: с пятидесяти — второй круг
 
 export function board(does: BoardDoes): Board {
   const node = el('div', 'map-box');
@@ -112,6 +112,8 @@ export function board(does: BoardDoes): Board {
       ...(card ? [card] : []),
       ...l.zones.map((spot, z) => zoneNode(g, z, spot, chosen, aims)),
       ...l.districts.map((spot, seat) => (seat === ME ? ownNode(g, spot, chosen, beast, aims) : rivalNode(g, seat, spot, chosen, beast, aims))),
+      // Отчёт прибавит ещё: пока его не сдали, лидер дорожки — ещё не победитель (У-31).
+      fit('label track-number', l.margin + 5, l.height - 3.2, LABEL, g.result ? 'баллы, отчёт сдан' : 'баллы · отчёт ещё впереди', l.width * 0.6),
       ...pawns(g, l));
     fill(lit, ...pills(chosen, aims));
     turnOf(g.turn?.seat ?? null);
@@ -142,7 +144,7 @@ export function board(does: BoardDoes): Board {
       ...strokes([['l clip', 'M-30 -30V-42Q-30 -46 -26.4 -46Q-22.8 -46 -22.8 -42V-27Q-22.8 -24.4 -25.2 -24.4Q-27.4 -24.4 -27.4 -27V-39']]));
     node.append(hit('event', -52, -44, 104, 80, `Карта квартала: ${card?.title ?? ''}. Перечитать`, does.card));
     node.classList.add('event-card');
-    return node;
+    return tip(node, 'card');
   }
 
   // ── Места ──
@@ -179,11 +181,11 @@ export function board(does: BoardDoes): Board {
     const size = LABEL * Math.max(1, 1 / spot.scale), k = size / LABEL, width = (name.length * 7.3 + 14) * k;
     const aim = z === STATION ? aims.station : null, alike = twins(g, cases);
     const { low, thumb, half, feet, rows, tall, bottom, upper, beasts, cramped } = cells(g, z, spot, chosen);
-    const place = hit(`place-z${z}`, 50 - half, low - (rows ? thumb : tall), 2 * half, rows ? thumb : tall,
-      `${name}: нейтральная зона, дел — ${cases.length}${cramped ? '' : told(aim)}`, () => (cramped ? does.open(id) : does.pick(id, null)), open && chosen.case === null);
+    const place = tip(hit(`place-z${z}`, 50 - half, low - (rows ? thumb : tall), 2 * half, rows ? thumb : tall,
+      `${name}: нейтральная зона, дел — ${cases.length}${cramped ? '' : told(aim)}`, () => (cramped ? does.open(id) : does.pick(id, null)), open && chosen.case === null), 'zone', z);
     mark(`zone-${z}`, spot, 50, 58, ZONE);
     const node = at(spot.x - (ZONE.width * spot.scale) / 2, spot.y - (ZONE.height * spot.scale) / 2, spot.scale,
-      at(50, 58, 0.98, zoneArt(name)), ...(rows ? [] : [place]),
+      tip(at(50, 58, 0.98, zoneArt(name)), 'zone', z), ...(rows ? [] : [place]),
       ...cases.map((c, i) => piece(g, c, i ? 81 : 19, feet, 0.84, id, chosen, aims, spot, ZONE, alike[i]!,
         beasts ? { x: i ? 50 : 50 - half, y: bottom - upper, w: half, h: upper } : null)),
       // Имя — поверх папок: по нему зону узнают и нажимают.
@@ -212,6 +214,7 @@ export function board(does: BoardDoes): Board {
     const fits = gather && samePlace(id, chosen.place) && gather.fit.includes(c.id), picked = gather?.picked.includes(c.id) ?? false;
     node.setAttribute('class', ['token', mine && aims.ready ? 'can' : '', on || picked ? 'chosen-token' : fits ? 'fit-token' : owed ? 'owed-token' : ''].filter(Boolean).join(' '));
     node.dataset.case = String(c.id);
+    tip(node, 'case', c.id);
     if (picked) node.append(at(15, -tokenHeight(c) + 6, 1.1, ...strokes([['gold', oval(0, 0, 8)], ['l bold', 'M-3.6 .2L-1 3L4 -3']])));
     const put = { x: spot.x + (x - frame.width / 2) * spot.scale, y: spot.y + (y - frame.height / 2) * spot.scale };
     pieces.set(c.id, { ...put, scale: scale * spot.scale, unit: spot.scale, case: c, node, base: [x, base, scale], area: takes && area ? {
@@ -237,7 +240,7 @@ export function board(does: BoardDoes): Board {
       fit('label', 21.6, 13.8, LABEL * k, placeName(g, { seat }), width - 24 - (points ? room : 0)),
       ...(points ? [svg('path', { class: 'score', d: `M${n(width - room)} 0H${width}V18H${n(width - room)}Z` }), score] : []));
     titles[seat] = node;
-    return node;
+    return tip(node, 'yard', seat);
   }
 
   function vetoed(g: Game, seat: number): boolean {
@@ -247,9 +250,8 @@ export function board(does: BoardDoes): Board {
   function signs(g: Game, seat: number, c: Case | null, spots: readonly [number, number][], scale: number): SVGGElement[] {
     const { bans } = district(g, seat);
     return bans.map((habit: Habit, i) => {
-      const [x, y] = spots[i]!, node = at(x, y, scale, banSign(habit, c?.habits.includes(habit)));
-      node.append(svg('title', {}, `Запрет: ${HABITS[habit].full}`));
-      return node;
+      const [x, y] = spots[i]!;
+      return tip(at(x, y, scale, banSign(habit, c?.habits.includes(habit))), 'ban', seat, habit);
     });
   }
 
@@ -265,7 +267,7 @@ export function board(does: BoardDoes): Board {
     return { full: !few && open, feet: areas.map((one, i) => ({ x: one.x + w / 2, y: few ? 103 : i < 2 ? h + 4 : 2 * h - 1 })), areas: direct || open ? areas : [] };
   }
 
-  // «Цапля: должна вам подпись» — подсказка листка и подпись участка.
+  // «Цапля: должна вам подпись» — в подписи участка.
   const owing = (g: Game, who: number): string => `${chief(who, g)}: ${byGender(who, g, 'должен', 'должна')} вам подпись`;
 
   // Листки расписок: на своём участке — должников, на чужом — мой, если должен я.
@@ -275,8 +277,7 @@ export function board(does: BoardDoes): Board {
       marks.set(`slip-${seat}-${who}`, { x: spot.x + (left - frame.width / 2) * spot.scale, y: spot.y + (y - frame.height / 2) * spot.scale, scale: scale * spot.scale });
       const node = at(left, y, scale, slip(faceOf(g, who)));
       node.id = `slip-${seat}-${who}`;
-      node.append(svg('title', {}, who === ME ? 'Ваша расписка: вы должны подпись' : `Расписка, ${owing(g, who)}`));
-      return node;
+      return tip(node, 'slip', seat, who);
     });
   }
   const noted = (g: Game, seat: number): string => debtors(g, seat).map((who) => (who === ME ? '. Вы должны подпись' : `. ${owing(g, who)}`)).join('') + (district(g, seat).branded ? '. Клеймо' : '');
@@ -294,20 +295,20 @@ export function board(does: BoardDoes): Board {
     const feet = (i: number): Point => (row ? { x: 15 + i * step, y: 103 } : stall!.feet[i]!), last = feet(shown.length - 1 + (more ? 1 : 0));
     for (const [key, x, y] of [['seat', 22, 62], ['plate', 54, 9], ['tray', 73, 62], ['safe', 54, 62], ['ban', 76, 35], ['flag', 60, 21], ['feet', 54, 90]] as const) mark(`${key}-${seat}`, spot, x, y, RIVAL);
     const node = at(spot.x - (RIVAL.width * spot.scale) / 2, spot.y - (RIVAL.height * spot.scale) / 2, spot.scale,
-      ...huts(d.residents.length, spot.x < plan!.width / 2 ? [[112, 96], [115, 34], [113, 62]] : [[-4, 96], [-7, 34], [-5, 62]], spot.scale),
-      ...(full ? [] : [at(22, 63, automat ? 0.94 : 0.78, office(faceOf(g, seat), automat)),
+      tip(huts(d.residents.length, spot.x < plan!.width / 2 ? [[112, 96], [115, 34], [113, 62]] : [[-4, 96], [-7, 34], [-5, 62]], spot.scale), 'huts', seat),
+      ...(full ? [] : [tip(at(22, 63, automat ? 0.94 : 0.78, office(faceOf(g, seat), automat)), 'yard', seat),
         ...signs(g, seat, near ? c : null, [[62, 39], [90, 39]], 0.92)]),
       ...(automat || full ? [] : [
-        at(53, 63, 0.7, safe(doors)), at(74, 63, 0.7, tray(d.folders)),
-        ...Array.from({ length: d.seals }, (_, i) => at(87.5 + i * 5.6, 63 - (i % 2) * 2.4, 0.82, stamp())),
-        at(46, 18.6, 1, line(56, d.streak, d.contracts))]),
-      ...(veto && !full ? [vetoStamp(24, d.branded ? 48 : 45, 0.98 * grown)] : []),
-      ...(d.branded ? [full ? brandStamp(54, 60, 0.98 * grown) : brandStamp(23, veto ? 28 : 45, 0.98 * grown)] : []),
+        tip(at(53, 63, 0.7, safe(doors)), 'safe', seat), tip(at(74, 63, 0.7, tray(d.folders)), 'tray', seat),
+        tip(group('', ...Array.from({ length: d.seals }, (_, i) => at(87.5 + i * 5.6, 63 - (i % 2) * 2.4, 0.82, stamp()))), 'seals', seat),
+        tip(at(46, 18.6, 1, line(56, d.streak, d.contracts)), 'line', seat)]),
+      ...(veto && !full ? [tip(vetoStamp(24, d.branded ? 48 : 45, 0.98 * grown), 'veto', seat)] : []),
+      ...(d.branded ? [tip(full ? brandStamp(54, 60, 0.98 * grown) : brandStamp(23, veto ? 28 : 45, 0.98 * grown), 'brand', seat)] : []),
       ...slips(g, seat, spot, RIVAL, full ? 54 : 41.5, full ? 36 : d.branded ? 51 : 37, 1.05),
       plate(g, seat, 105, !automat, spot.scale),
-      hit(`place-d${seat}`, 0, 0, RIVAL.width, Math.max(RIVAL.height, finger / spot.scale), `Участок ${place(seat, g)}, ${chief(seat, g)}: баллы ${count(d.points)}, открытых дел ${d.open.length}${noted(g, seat)}${offered(aims.seats.get(seat))}`, () => does.pick(id, null), samePlace(chosen.place, id) && chosen.case === null),
+      tip(hit(`place-d${seat}`, 0, 0, RIVAL.width, Math.max(RIVAL.height, finger / spot.scale), `Участок ${place(seat, g)}, ${chief(seat, g)}: баллы ${count(d.points)}, открытых дел ${d.open.length}${noted(g, seat)}${offered(aims.seats.get(seat))}`, () => does.pick(id, null), samePlace(chosen.place, id) && chosen.case === null), 'yard', seat),
       ...shown.map((one, i) => piece(g, one, feet(i).x, feet(i).y, 0.66, id, owed ? chosen : { place: null, case: null }, aims, spot, RIVAL, alike[d.open.indexOf(one)]!, taken ? null : stall?.areas[i] ?? null)),
-      ...(more ? [moreTag(row ? 17 + shown.length * step : last.x, last.y - 17, more, grown)] : []));
+      ...(more ? [tip(moreTag(row ? 17 + shown.length * step : last.x, last.y - 17, more, grown), 'more', seat)] : []));
     node.setAttribute('class', seatClass(faceOf(g, seat), automat));
     node.id = `yard-${seat}`;
     return node;
@@ -316,7 +317,7 @@ export function board(does: BoardDoes): Board {
   function myPlan(habit: Habit, done: number, all: number): SVGGElement {
     const node = at(137, 12, 1, planCard(habit, done, all));
     node.id = 'plan';
-    return node;
+    return tip(node, 'plan');
   }
 
   function ownNode(g: Game, spot: Spot, chosen: Chosen, c: Case | null, aims: Aims): SVGGElement {
@@ -332,23 +333,23 @@ export function board(does: BoardDoes): Board {
     const actions = g.turn?.seat === ME ? g.turn.actions : 0;
     for (const [key, x, y] of [['seat', 33, 112], ['plate', 62, 9], ['tray', 190, 60], ['safe', 219, 60], ['ban', 100, 36], ['flag', 180, 6], ['feet', 168, 118], ['own', 260, 0]] as const) mark(`${key}-${ME}`, spot, x, y, OWN);
     const node = at(spot.x - (OWN.width * spot.scale) / 2, spot.y - (OWN.height * spot.scale) / 2, spot.scale,
-      ...huts(d.residents.length, [[303, 62], [321, 58], [331, 72], [289, 58]], 2),
-      at(33, 119, 1.22, office(faceOf(g, ME), false)),
-      ...(vetoed(g, ME) ? [vetoStamp(36, 84, 1.25)] : []), ...(d.branded ? [brandStamp(36, vetoed(g, ME) ? 108 : 84, 1.25)] : []),
+      tip(huts(d.residents.length, [[303, 62], [321, 58], [331, 72], [289, 58]], 2), 'huts', ME),
+      tip(at(33, 119, 1.22, office(faceOf(g, ME), false)), 'yard', ME),
+      ...(vetoed(g, ME) ? [tip(vetoStamp(36, 84, 1.25), 'veto', ME)] : []), ...(d.branded ? [tip(brandStamp(36, vetoed(g, ME) ? 108 : 84, 1.25), 'brand', ME)] : []),
       ...slips(g, ME, spot, OWN, 16, 37, 1.3),
       ...signs(g, ME, c, [[84, 36], [115, 36]], 1.22),
       ...(d.plan ? [myPlan(d.plan, d.planDone, planCases)] : []),
-      at(190, 61, 1.05, tray(d.folders)), at(219, 61, 1.05, safe(doors)),
-      ...Array.from({ length: d.seals }, (_, i) => at(243 + i * 10.6, 61, 1.12, stamp())),
-      at(176, 3, 1, line(100, d.streak, d.contracts)),
+      tip(at(190, 61, 1.05, tray(d.folders)), 'tray', ME), tip(at(219, 61, 1.05, safe(doors)), 'safe', ME),
+      tip(group('', ...Array.from({ length: d.seals }, (_, i) => at(243 + i * 10.6, 61, 1.12, stamp()))), 'seals', ME),
+      tip(at(176, 3, 1, line(100, d.streak, d.contracts)), 'line', ME),
       plate(g, ME, 124, true, spot.scale),
-      group('pens', ...Array.from({ length: actions }, (_, i) => at(294 + i * 15, 24, 1, pen()))),
-      hit('place-d0', 0, 0, OWN.width, OWN.height, `Ваш участок ${place(ME, g)}: баллы ${count(d.points)}, печатей ${d.seals}, действий ${actions}, открытых дел ${d.open.length}${noted(g, ME)}`, () => does.pick(id, null), samePlace(chosen.place, id) && chosen.case === null),
+      tip(group('pens', ...Array.from({ length: actions }, (_, i) => at(294 + i * 15, 24, 1, pen()))), 'pens'),
+      tip(hit('place-d0', 0, 0, OWN.width, OWN.height, `Ваш участок ${place(ME, g)}: баллы ${count(d.points)}, печатей ${d.seals}, действий ${actions}, открытых дел ${d.open.length}${noted(g, ME)}`, () => does.pick(id, null), samePlace(chosen.place, id) && chosen.case === null), 'yard', ME),
       ...shown.map((one, i) => {
         const height = Math.max(tokenHeight(one) + 4, finger / spot.scale);
         return piece(g, one, FIRST + i * step, 122, 1, id, chosen, aims, spot, OWN, alike[d.open.indexOf(one)]!, { x: FIRST + (i - 0.5) * step, y: 127 - height, w: step, h: height });
       }),
-      ...(more ? [moreTag(FIRST + shown.length * step, 104, more)] : []));
+      ...(more ? [tip(moreTag(FIRST + shown.length * step, 104, more), 'more', ME)] : []));
     node.setAttribute('class', seatClass(faceOf(g, ME), false));
     node.id = 'yard-0';
     return node;
@@ -464,6 +465,7 @@ export function board(does: BoardDoes): Board {
       aim.why ? at(-width / 2 + 13, 0, 1, svg('path', { class: 'l cross', d: 'M-4.4 -4.4L4.4 4.4M4.4 -4.4L-4.4 4.4' })) : at(-width / 2 + 14, 0, 0.66, actArt(aim.icon)),
       fit('label strong', 11, 4.9, LABEL, aim.words, width - 31, 'middle')),
     hit(aim.id, (touch.x - x) / k, (touch.y - y) / k, touch.w / k, touch.h / k, aim.why ? `${aim.words}: ${aim.why}` : aim.words, () => does.press(aim)));
+    node.dataset.tip = aim.id;
     return node;
   }
 
@@ -483,8 +485,8 @@ export function board(does: BoardDoes): Board {
       const points = Math.max(0, district(g, seat).points), lap = Math.floor(points / LAPS);
       const along = middle(cell) + (i - (seats.length - 1) / 2) * (cell ? 11.5 : 9.6) * size;
       const node = group('', ...(lap ? [svg('path', { class: 'lap', d: oval(0, 0, 10) })] : []), pawn(faceOf(g, seat))), tag = lap ? lapTag(lap * LAPS) : null;
-      if (tag) tags.push(tag);
-      node.append(svg('title', {}, `${chief(seat, g)}: ${count(district(g, seat).points)}`));
+      if (tag) tags.push(tip(tag, 'lap', seat));
+      tip(node, 'pawn', seat);
       const rim = 9.4 * size;                // за край не выглядывает
       const put = (s: number) => {
         const p = point(s);
@@ -520,8 +522,8 @@ export function board(does: BoardDoes): Board {
     const sheet = scene.getBoundingClientRect(), area = target.getBoundingClientRect(), k = plan!.width / sheet.width;
     if (!sheet.width) return;               // карты уже нет на странице
     const up = (area.top - sheet.top) * k, above = up > ARROW * k;
-    arrow.append(svg('g', { transform: `translate(${n((area.left + area.width / 2 - sheet.left) * k)} ${n(above ? up + 3 * k : (area.bottom - sheet.top - 3) * k)}) scale(${n(k)} ${n(above ? k : -k)})` },
-      svg('path', { class: 'arrow', d: 'M0 0L-13 -15H-5.5V-29H5.5V-15H13Z' })));
+    arrow.append(tip(svg('g', { transform: `translate(${n((area.left + area.width / 2 - sheet.left) * k)} ${n(above ? up + 3 * k : (area.bottom - sheet.top - 3) * k)}) scale(${n(k)} ${n(above ? k : -k)})` },
+      svg('path', { class: 'arrow', d: 'M0 0L-13 -15H-5.5V-29H5.5V-15H13Z' })), 'advice'));
   }
 
   return {
@@ -570,8 +572,14 @@ const findBeast = (g: Game, id: number): Case | null =>
   [...g.zones, ...g.districts.map((d) => d.open)].flat().find((c) => c.id === id) ?? null;
 
 // Домики жильцов — где на участке просторно; сколько их точно — в листе.
-const huts = (residents: number, spots: readonly [number, number][], scale: number): SVGGElement[] =>
-  (scale > 1.4 ? spots.slice(0, residents) : []).map(([x, y]) => at(x, y, 0.9, hut()));
+const huts = (residents: number, spots: readonly [number, number][], scale: number): SVGGElement =>
+  group('', ...(scale > 1.4 ? spots.slice(0, residents) : []).map(([x, y]) => at(x, y, 0.9, hut())));
+
+// Что это, скажет подсказка под мышью (tips.ts): слова — по этому ключу (map-words.ts).
+function tip<T extends SVGElement>(node: T, kind: string, ...of: (number | string)[]): T {
+  node.dataset.tip = tipKey(kind, ...of);
+  return node;
+}
 
 const pillWidth = (words: string): number => 33 + words.length * 7.9;
 const within = (v: number, from: number, to: number): number => Math.min(to, Math.max(from, v));
@@ -581,7 +589,7 @@ const told = (aim: Aim | null): string => (aim ? `. ${aim.why ? `${aim.words}: $
 
 const offered = (aim: Aim | undefined): string => (aim ? `. Для выбранного зверя — ${aim.why ?? aim.words}` : '');
 
-const decks = (g: Game): SVGGElement => group('decks', at(-28, 20, 1.05, pile('cases', 24)), at(12, 20, 1.05, pile('events', g.deck.length - g.quarter)), at(44, 18, 1.1, die()));
+const decks = (g: Game): SVGGElement => group('decks', tip(at(-28, 20, 1.05, pile('cases', 24)), 'cases'), tip(at(12, 20, 1.05, pile('events', g.deck.length - g.quarter)), 'events'), tip(at(44, 18, 1.1, die()), 'die'));
 
 // Нажимаемое место: прозрачный прямоугольник поверх рисунка, с именем для читалки.
 // pressed — выбрано ли; у жетонов его нет: они не выбираются.
@@ -664,7 +672,9 @@ function frame(l: Layout): SVGGElement {
     svg('path', { class: 'q frame-dark', d: dark.join('') }), svg('path', { class: 'frame-start', d: box(0, h - m / 2 - start, m, start + m / 2) }),
     svg('path', { class: 'l thin', d: ticks.join('') }),
     svg('path', { class: 'l', d: box(m, m, w - 2 * m, h - 2 * m) }),
-    fit('label strong', m / 2, h - 3.2, LABEL, '0', m, 'middle'), text('label track-number', m + 5, h - 3.2, LABEL, 'баллы'), ...numbers);
+    fit('label strong', m / 2, h - 3.2, LABEL, '0', m, 'middle'), ...numbers,
+    // Рисовать нечего, но подсказке надо знать, где дорожка.
+    ...[box(0, 0, m, h), box(w - m, 0, m, h), box(m, 0, w - 2 * m, m), box(m, h - m, w - 2 * m, m)].map((d) => tip(svg('path', { class: 'track-side', d }), 'track')));
 }
 
 // Сгибы бумажной карты.

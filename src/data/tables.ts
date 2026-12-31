@@ -7,16 +7,17 @@ export interface Table {
   zones: readonly string[];
   smezhnik: boolean;
   minutes: number;            // прикидка длины из расчёта
+  usual: number;              // сколько баллов обычно у победителя: замер tools/intrigue.mjs, до пяти
 }
 
 export type Players = 2 | 3 | 4 | 5 | 6;
 
 export const TABLES: Readonly<Record<Players, Table>> = {
-  2: { quarters: 8, zones: ['Вокзал', 'Поляна'], smezhnik: true, minutes: 18 },
-  3: { quarters: 7, zones: ['Вокзал', 'Поляна', 'Санаторий'], smezhnik: false, minutes: 22 },
-  4: { quarters: 7, zones: ['Вокзал', 'Поляна', 'Санаторий'], smezhnik: false, minutes: 28 },
-  5: { quarters: 6, zones: ['Вокзал', 'Поляна', 'Санаторий', 'Рынок'], smezhnik: false, minutes: 29 },
-  6: { quarters: 6, zones: ['Вокзал', 'Поляна', 'Санаторий', 'Рынок', 'Аэродром'], smezhnik: false, minutes: 35 },
+  2: { quarters: 8, zones: ['Вокзал', 'Поляна'], smezhnik: true, minutes: 18, usual: 75 },
+  3: { quarters: 7, zones: ['Вокзал', 'Поляна', 'Санаторий'], smezhnik: false, minutes: 22, usual: 75 },
+  4: { quarters: 7, zones: ['Вокзал', 'Поляна', 'Санаторий'], smezhnik: false, minutes: 28, usual: 80 },
+  5: { quarters: 6, zones: ['Вокзал', 'Поляна', 'Санаторий', 'Рынок'], smezhnik: false, minutes: 29, usual: 70 },
+  6: { quarters: 6, zones: ['Вокзал', 'Поляна', 'Санаторий', 'Рынок', 'Аэродром'], smezhnik: false, minutes: 35, usual: 70 },
 };
 
 // Участки: имя, начальник, цвет и приметы — всё под одним номером; в правилах участки равны.

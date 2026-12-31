@@ -215,6 +215,13 @@ async function openPage(cdp, browserContextId, { width, height, mobile = false, 
       await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...at });
       await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...at });
     },
+    // Навести мышь, не нажимая.
+    hover: (x, y) => send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none', pointerType: 'mouse' }),
+    // Коснуться пальцем: мыши при этом нет.
+    tap: async (x, y) => {
+      await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+      await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    },
     press: async (key) => {
       await send('Input.dispatchKeyEvent', { type: 'keyDown', key, code: key });
       await send('Input.dispatchKeyEvent', { type: 'keyUp', key, code: key });

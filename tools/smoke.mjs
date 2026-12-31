@@ -1525,10 +1525,11 @@ function watchHints() {
 async function readRules(where) {
   await game.see('#rules-goal');
   same((await game.all('details.rules-part[open]')).length, 0, `${where}: раскрытых частей`);
-  await says('#rules-goal', 'Побеждает лучший годовой отчёт');
+  await says('#rules-goal', 'набрать за год больше баллов, чем соседи');
+  await says('#rules-example', 'Итого за ход');
   await says('#rules-turn', 'одно за ход');
   await fits(`«Правила», ${where}`);
-  for (const id of ['map', 'actions', 'notes', 'die', 'paths', 'end']) await game.click(`#rules-${id} summary`);
+  for (const id of ['paths', 'points', 'notes', 'actions', 'die', 'map', 'end', 'faq']) await game.click(`#rules-${id} summary`);
   same((await game.all('#rules-map .item-picture')).length, 17, 'предметов карты с рисунками');
   same((await game.all('#rules-actions tbody tr')).length, 9, 'действий в таблице');
   await says('#rules-paths', '0, 3, 5, 7, дальше по 8');
@@ -1717,6 +1718,133 @@ async function pills(browser, address) {
 }
 
 // Каждое событие колоды в шапке — на каждом размере: слова целы, ничего не вылезло.
+// ---------- Подсказки под мышью (У-33) ----------
+
+// Середина предмета с этим ключом; null — не нарисован. Выполняется в странице.
+function thingAt(key) {
+  const one = [...document.querySelectorAll('[data-tip]')].find((el) => el.dataset.tip === key), r = one?.getBoundingClientRect();
+  return r?.width ? { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 } : null;
+}
+
+// Что не так с открытой подсказкой: за краем экрана или закрыла кнопку. Выполняется в странице.
+function tipFaults() {
+  const tip = document.getElementById('tip');
+  if (!tip) return ['нет подсказки'];
+  const r = tip.getBoundingClientRect(), wrong = [];
+  if (r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight) wrong.push('за краем экрана');
+  if (tip.scrollWidth > tip.clientWidth + 1) wrong.push('слова не влезли');
+  for (const one of document.querySelectorAll('.pill, button')) {
+    const b = one.getBoundingClientRect();
+    if (Math.min(b.right, r.right) - Math.max(b.left, r.left) > 1 && Math.min(b.bottom, r.bottom) - Math.max(b.top, r.top) > 1) wrong.push(`закрыла «${one.id || one.textContent}»`);
+  }
+  return wrong;
+}
+
+async function names(browser, address) {
+  const context = await browser.newContext(), url = withSeed(address, SEED);
+  const setup = () => { localStorage.setItem('ou_hints', '{"seen":[],"off":true}'); };
+  const tipNow = () => game.page.evaluate(() => document.querySelector('#tip b')?.textContent ?? null);
+  const over = async (key) => {
+    const at = await game.page.evaluate(thingAt, key);
+    check(at, `на карте нет ${key}`);
+    await game.page.hover(at.x, at.y);
+    return at;
+  };
+  const read = async (key) => { const at = await over(key); await game.see('#tip'); return at; };
+  await step('мышь над любым предметом карты: подсказка есть, на экране целиком, кнопок не закрывает — 1280, 1920 и 360', async () => {
+    game = await openGame(context, url, { width: 1280, height: 800, mobile: false, setup });
+    await startParty(3);
+    await playToReport(game, async ({ quarter }) => !quarter.startsWith('4'));
+    const kinds = new Set();
+    for (const [width, height] of [[1280, 800], [1920, 1080], [360, 740]]) {
+      await resizeTo(game, width, height, false);
+      // Выбран зверь — стоят и жетоны ходов.
+      if (!await game.has('.pill')) await choose(game, pieceId((await nowOn(game)).toSign));
+      await game.page.evaluate(() => { document.querySelector('.map-box').scrollTop = 0; });
+      const keys = await game.page.evaluate(() => {
+        const seen = {}, box = document.querySelector('.map-box').getBoundingClientRect();
+        for (const el of document.querySelectorAll('[data-tip]')) {
+          const r = el.getBoundingClientRect(), kind = el.dataset.tip.split('-')[0];
+          // Каждый вид — у своего участка и у соседа.
+          if (r.width && r.bottom <= box.bottom && !(seen[kind] ??= []).includes(el.dataset.tip) && seen[kind].length < 2) seen[kind].push(el.dataset.tip);
+        }
+        return Object.values(seen).flat();
+      });
+      check(keys.some((key) => key.startsWith('go-')), `${width}: жетонов хода нет`);
+      for (const key of keys) {
+        await read(key);
+        same((await game.page.evaluate(tipFaults)).join('; '), '', `${width} × ${height}, ${key}`);
+        kinds.add(key.split('-')[0]);
+      }
+    }
+    for (const kind of ['yard', 'zone', 'case', 'ban', 'pawn', 'track', 'safe', 'seals', 'pens', 'plan', 'cases', 'events', 'die', 'huts', 'card', 'go'])
+      check(kinds.has(kind), `не наведено на ${kind}: ${[...kinds]}`);
+    same(await game.page.evaluate(() => document.querySelectorAll('#tip').length), 1, 'открытых подсказок');
+  });
+  await step('подсказка уходит с нажатием и с мышью, а клавиатуре называет предмет и всё вокруг него', async () => {
+    await resizeTo(game, 1280, 800, false);
+    const at = await read('safe-0');
+    same(await tipNow(), 'Сейф', 'под мышью');
+    await game.page.hover(1, 1);
+    await sleep(50);
+    same(await tipNow(), null, 'мышь ушла');
+    await read('safe-0');
+    await game.page.mouseClick(at.x, at.y);
+    await sleep(500);
+    same(await tipNow(), null, 'после нажатия');
+    await game.page.evaluate(() => { document.getElementById('place-d1').focus(); });
+    await game.page.press('ArrowRight');
+    await sleep(50);
+    const first = await tipNow();
+    check(first, 'стрелка молчит');
+    await game.page.press('ArrowRight');
+    await sleep(50);
+    check(await tipNow() && await tipNow() !== first, `вторая стрелка — то же самое: ${first}`);
+    same((await game.page.evaluate(tipFaults)).join('; '), '', 'подсказка с клавиатуры');
+    await game.page.press('Escape');
+    same(await tipNow(), null, 'после Escape');
+    await sleep(100);
+    check(await game.has('#yard-0'), 'Escape закрыл не подсказку, а поле');
+  });
+  await step('выключатель в «Правилах» действует и помнится, в «Новой партии» — тот же', async () => {
+    await game.click('#rules');
+    await says('#tipsSwitch', 'Убрать подсказки');
+    await game.click('#tipsSwitch');
+    await says('#tipsSwitch', 'Включить подсказки');
+    await game.click('#back');
+    await game.see('#yard-0');
+    await over('safe-0');
+    await sleep(500);
+    same(await tipNow(), null, 'подсказка выключена');
+    await game.page.close();
+    game = await openGame(context, url, { width: 1280, height: 800, mobile: false, setup });
+    await game.click('#newGame');
+    await game.click('#dropParty');
+    await game.see('#tips');
+    check(!await game.page.evaluate(() => document.getElementById('tips').checked), 'галочка забыла выбор');
+    // Помнится сразу, и новой партии для этого не нужно.
+    await game.click('#tips');
+    await game.click('#back');
+    await game.click('#resume');
+    await game.see('#yard-0');
+    await read('safe-0');
+    same(await tipNow(), 'Сейф', 'после галочки');
+  });
+  await step('на телефоне касание подсказки не вызывает, а зверь выбирается', async () => {
+    await game.page.close();
+    game = await openGame(await browser.newContext(), url, { width: 390, height: 844, mobile: true, setup });
+    await startParty(3);
+    const beast = (await nowOn(game)).toSign;
+    const at = await game.page.evaluate((id) => { const r = document.getElementById(id).getBoundingClientRect(); return { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 }; }, beast);
+    await game.page.tap(at.x, at.y);
+    await sleep(500);
+    same(await tipNow(), null, 'подсказка от касания');
+    check(await game.has('.chosen-token'), 'зверь от касания не выбран');
+  });
+  await game.page.close();
+  game = null;
+}
+
 async function titles(browser, address) {
   await step('названия всех событий в шапке: слова не рвутся', async () => {
     game = await openGame(await browser.newContext(), withSeed(address, SEED), { width: 640, height: 360 });
@@ -2328,7 +2456,7 @@ const SCENES = {
   },
   async pole(browser, url) {                // партии, броски, карта под пальцем
     await tables(browser, url, true);
-    for (const scene of [risks, pills, grips, titles, station, scrollbars]) await scene(browser, url);
+    for (const scene of [risks, pills, names, grips, titles, station, scrollbars]) await scene(browser, url);
   },
   async sosedi(browser, url) {              // договоры, бумаги, кварталы, подсказки, закрытие
     for (const scene of [deals, papers, quarters, hints, closing]) await scene(browser, url);
