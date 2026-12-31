@@ -1834,7 +1834,7 @@ async function names(browser, address) {
     await game.page.close();
     game = await openGame(await browser.newContext(), url, { width: 390, height: 844, mobile: true, setup });
     await startParty(3);
-    const beast = pieceId((await nowOn(game)).toSign);
+    const beast = (await nowOn(game)).toSign;
     const at = await game.page.evaluate((id) => { const r = document.getElementById(id).getBoundingClientRect(); return { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 }; }, beast);
     await game.page.tap(at.x, at.y);
     await sleep(500);

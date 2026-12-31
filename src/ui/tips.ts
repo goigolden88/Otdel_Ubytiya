@@ -11,8 +11,9 @@ const REST_MS = 350;                        // мышь остановилась
 const AGAIN_MS = 300;                       // только что читали другую — следующая сразу
 const AWAY = Array.from({ length: 40 }, (_, i) => 8 + i * 10); // насколько отойти от предмета
 const EDGE = 6;                             // от края экрана
-// Что закрывать нельзя — и во сколько раз жальче, чем просто карту.
-const SPARE: readonly (readonly [string, number])[] = [['.pill, button, #hint', 20], ['.token.can, .owed-token', 1]];
+// Во что встаёт закрыть: сам предмет и кнопки — нельзя, зверя — жаль, и отходить далеко — тоже.
+const SELF = 1e5, FAR = 30;
+const SPARE: readonly (readonly [string, number])[] = [['.pill, button, #hint', 2e4], ['.token.can, .owed-token', 0]];
 
 export interface Tips { drop(): void }
 
@@ -79,13 +80,16 @@ export function mapTips(screen: HTMLElement, memory: TipsMemory | null, words: (
     const sides = AWAY.flatMap((gap) => {
       const above = at.top - gap - height, below = at.bottom + gap, before = at.left - gap - width, after = at.right + gap;
       const across = [(at.left + at.right - width) / 2, at.right - width, at.left], along = [(at.top + at.bottom - height) / 2, at.bottom - height, at.top];
-      return [...[above, below].flatMap((y) => [...across, before, after].map((x) => [x, y])), ...[after, before].flatMap((x) => along.map((y) => [x, y]))];
+      return [...[above, below].flatMap((y) => [...across, before, after].map((x) => [x, y, gap])), ...[after, before].flatMap((x) => along.map((y) => [x, y, gap]))];
     });
     let best = { left: 0, top: 0 }, least = Infinity;
-    for (const [x, y] of sides) {
+    for (const [x, y, gap] of sides) {
       const left = Math.max(field.left + EDGE, Math.min(field.right - width - EDGE, x!)), top = Math.max(field.top + EDGE, Math.min(field.bottom - height - EDGE, y!));
       const own = { left, top, right: left + width, bottom: top + height };
-      const cost = overlap(own, at) * 10 + spare.reduce((sum, { r, cost: price }) => sum + overlap(own, r) * price, 0);
+      const cost = (overlap(own, at) && SELF) + gap! * FAR + spare.reduce((sum, { r, cost: price }) => {
+        const hidden = overlap(own, r);
+        return sum + (hidden && hidden + price);
+      }, 0);
       if (cost < least) [best, least] = [{ left, top }, cost];
     }
     tip.style.left = `${best.left - field.left}px`;
