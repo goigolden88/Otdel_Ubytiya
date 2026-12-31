@@ -17,6 +17,7 @@ import { caseValue, isThick, signsToGo } from '../src/rules/state.ts';
 import type { ConsentAnswer, Favour, Game, HeldOrder, LogEntry, Move } from '../src/rules/types.ts';
 import { handView, visibleLog } from '../src/rules/view.ts';
 import { account } from '../src/ui/accounts.ts';
+import { adviceText } from '../src/ui/advice-words.ts';
 import { story } from '../src/ui/map/story.ts';
 import { outcome } from '../src/ui/outcome.ts';
 import { added, allCases, END, lay, LOOSE, paper, play, STRICT, until, withCards, withDie } from './table.ts';
@@ -239,7 +240,11 @@ test('6. подмена чужих закрытых карт и порядка �
         })) };
         if (g.districts.some((d, i) => i !== me && d.hand.some(({ open }) => !open))) hidden++;
         for (const style of Object.keys(BOTS) as BotStyle[]) assert.deepEqual(botMove(other, style), botMove(g, style));
-        assert.deepEqual(advise(other, tried), advise(g, tried));
+        const advice = advise(g, tried)!;
+        assert.deepEqual(advise(other, tried), advice);
+        // Слов о приказах у советчика пока нет: сыграть не советует, а на «какой взять» не падает.
+        for (const choice of [advice, advice.instead, advice.untried]) assert.notEqual(choice?.move.kind, 'play');
+        assert.doesNotMatch(JSON.stringify(adviceText(g, advice)), /undefined|NaN/);
         assert.deepEqual(g.districts.map((_, i) => i === me || handView(other, me, i)), g.districts.map((_, i) => i === me || handView(g, me, i)));
         assert.equal(whyNot(g, botMove(g, 'mixed')), null);
       }

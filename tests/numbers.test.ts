@@ -3,18 +3,23 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { test } from 'node:test';
-import { BLUFF, BRAND_PRICE, DOUBT, FEAR, HONOR, LIARS, NOTE_GIFT, NOTE_PRICE, SUIT_FEAR } from '../src/data/bots.ts';
+import {
+  BACKDATE_SPARE, BLUFF, BOTS, BRAND_PRICE, CERTIFICATE_HIT, DOUBT, FEAR, HONOR, LIARS, NOTE_GIFT, NOTE_PRICE, ORDER_KEEP, SUIT_FEAR, type BotStyle,
+} from '../src/data/bots.ts';
 import { CONSEQUENCES, COURT } from '../src/data/court.ts';
 import { EVENTS } from '../src/data/events.ts';
 import { HABIT_IDS } from '../src/data/habits.ts';
 import { LADDERS, NUMBERS as N } from '../src/data/numbers.ts';
 import { OPTIONS } from '../src/data/options.ts';
+import { ORDERS } from '../src/data/orders.ts';
 import { PENALTIES } from '../src/data/penalty.ts';
 import { TABLES } from '../src/data/tables.ts';
 import { ladderTotal, stepGain } from '../src/rules/ladder.ts';
+import { SIM_ORDERS } from '../tools/series.ts';
 
 const etalon = JSON.parse(fs.readFileSync(new URL('../tools/etalon.json', import.meta.url), 'utf8'));
-const E = etalon.rules;
+const cards = JSON.parse(fs.readFileSync(new URL('../tools/etalon-karty.json', import.meta.url), 'utf8'));
+const E = etalon.rules, C = cards.rules;
 
 test('числа правил совпадают с расчётом', () => {
   const pairs: [string, unknown, unknown][] = [
@@ -81,7 +86,7 @@ test('колоды: 14 спокойных и 10 рисковых событий,
 });
 
 test('расписка: ключ, семь чисел, клеймо и колода «Взыскание» — как в расчёте', () => {
-  assert.deepEqual([OPTIONS.notes, true, 0], [E.notes, E.brand, E.hand], 'расписки и клеймо есть и в игре, и в расчёте, карт на руке — ни там ни там');
+  assert.deepEqual([OPTIONS.notes, true], [E.notes, E.brand], 'расписки и клеймо есть и в игре, и в расчёте');
   assert.deepEqual(
     [N.noteCut, N.suitFee, N.suitGain, N.suitLastFee, N.penaltyFee, N.penaltyGain, N.penaltyVetoQuarters],
     [E.iou_cut, E.debt_fee, E.debt_gain, E.debt_last, E.card_fee, E.card_gain, E.card_veto]);
@@ -93,6 +98,19 @@ test('расписка: ключ, семь чисел, клеймо и коло�
   assert.equal(LIARS, Number(/^LIARS=([\d.]+)/m.exec(sim)![1]));
   const honor = Object.fromEntries([.../^HONOR=dict\((.*?)\)/m.exec(sim)![1]!.matchAll(/(\w+)='(\w+)'/g)].map(([, style, word]) => [style, word]));
   for (const [style, word] of Object.entries(HONOR)) assert.equal(word, honor[style] ?? 'gain', style);
+});
+
+test('приказы: десять чисел, колода и цена карт у ботов — как во втором эталоне; прочие правила у эталонов одни', () => {
+  const { orders, ...rest } = E, { orders: on, ...same } = C;
+  assert.deepEqual([orders, on], [false, true], 'первый — без приказов, второй — с ними, что бы ни стояло в OPTIONS.cards');
+  assert.deepEqual(same, rest);
+  assert.deepEqual(
+    [N.handLimit, N.boardSize, [...N.orderQuarters], N.backdateFee, N.tripSigns, N.certificateSigns, N.voidSeals, N.candyCut, N.candySeals, N.seizeSeals],
+    [C.order_hand, C.order_row, C.order_quarters, C.back_fee, C.trip_signs, C.check_signs, C.void_seals, C.candy_cut, C.candy_seals, C.seize_seals]);
+  const named = (value: (card: (typeof ORDERS)[number]) => number) => Object.fromEntries(ORDERS.map((card) => [SIM_ORDERS[card.kind], value(card)]));
+  assert.deepEqual(named(({ count }) => count), cards.order_deck);
+  for (const style of Object.keys(BOTS) as BotStyle[]) assert.deepEqual(named(({ kind }) => BOTS[style].orders[kind]), cards.order_worth[style] ?? cards.order_worth.mixed, style);
+  assert.deepEqual([ORDER_KEEP, BACKDATE_SPARE, CERTIFICATE_HIT], [C.k_keep, C.k_back, C.k_hit]);
 });
 
 test('лестница: с нуля по ступеням, дальше последней — столько же', () => {

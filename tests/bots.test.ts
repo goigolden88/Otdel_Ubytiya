@@ -3,23 +3,34 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { BOTS, type BotStyle, type Word } from '../src/data/bots.ts';
 import { HABIT_IDS } from '../src/data/habits.ts';
+import { ORDERS, type OrderKind } from '../src/data/orders.ts';
 import type { Players } from '../src/data/tables.ts';
 import { botMove } from '../src/rules/bots.ts';
 import { act, newGame, type Setup } from '../src/rules/game.ts';
 import { legalMoves, whyNot } from '../src/rules/moves.ts';
 import { safeView, visibleLog } from '../src/rules/view.ts';
 import type { Game, Move } from '../src/rules/types.ts';
-import { compareNotes, compareWins, ETALON, playBots, playSeries } from '../tools/series.ts';
-import { lay, LOOSE, paper, PLAIN } from './table.ts';
+import { compareNotes, compareOrders, compareWins, ETALON, ETALON_CARDS, playBots, playSeries } from '../tools/series.ts';
+import { END, lay, LOOSE, paper, PLAIN } from './table.ts';
 
 const STYLES = Object.keys(BOTS) as BotStyle[];
 const WORDS: readonly Word[] = ['honest', 'never', 'gain'];
+const CARDS: Partial<Setup> = { options: { cards: true } };
 
 test('как в эталоне: доли побед до 5 пунктов, расписки и иски — как в полной сверке; вдвоём расписок нет', () => {
   for (const bots of ['paper,risk,trade,faker', 'paper,faker', 'mixed,mixed,mixed,mixed', 'mixed,mixed']) {
     const table = ETALON.tables.find((t) => t.bots.join() === bots)!, series = playSeries(table.bots, 1000, false);
     const { shares, plain } = compareNotes(series, table, 10);
     assert.ok(plain.length);
+    for (const row of [...compareWins(series, table, 5), ...shares, ...plain]) assert.ok(row.ok, `${bots}: ${row.what} ${row.ours.toFixed(2)} против ${row.etalon.toFixed(2)}`);
+  }
+});
+
+test('с приказами — как во втором эталоне: доли побед до 5 пунктов, взято, сыграно каждого и сгорело — до 15 %', () => {
+  for (const bots of ['paper,risk,trade,faker', 'paper,trade', 'mixed,mixed,mixed,mixed', 'mixed,mixed']) {
+    const table = ETALON_CARDS.tables.find((t) => t.bots.join() === bots)!, series = playSeries(table.bots, 1000, true);
+    const { shares, plain } = compareOrders(series, table, 15);
+    assert.equal(shares.length + plain.length, 8);
     for (const row of [...compareWins(series, table, 5), ...shares, ...plain]) assert.ok(row.ok, `${bots}: ${row.what} ${row.ours.toFixed(2)} против ${row.etalon.toFixed(2)}`);
   }
 });
@@ -42,7 +53,7 @@ function* questions(setup: Partial<Setup>): Generator<Game> {
 }
 
 test('каждый стиль на любой вопрос отвечает допустимым ходом', () => {
-  for (const setup of [{}, PLAIN]) {
+  for (const setup of [{}, PLAIN, CARDS]) {
     for (const g of questions(setup)) for (const style of STYLES) for (const word of WORDS) assert.equal(whyNot(g, botMove(g, style, word)), null);
   }
 });
@@ -59,6 +70,85 @@ test('бот не смотрит чужой план, колоду и сколь
     for (const style of STYLES) assert.deepEqual(botMove(other, style), botMove(g, style));
   }
   assert.ok(shut > 100, `чужую дверь закрывали только в ${shut} вопросах`);
+});
+
+// ── Приказы ──
+
+test('200 партий с приказами: подмена чужих закрытых и порядка стопки не меняет ни одного ответа; «Задним числом» — только ради второго особого', () => {
+  const kinds = ORDERS.map(({ kind }) => kind), played = new Set<OrderKind>();
+  let hidden = 0, backdated = 0;
+  for (let seed = 0; seed < 200; seed++) {
+    const players = 2 + seed % 5, styles = Array.from({ length: players }, (_, i) => STYLES[(seed + i * 3) % STYLES.length]!);
+    let g = newGame({ players: players as Players, seed, ...CARDS });
+    while (g.ask) {
+      const me = g.ask.seat, move = botMove(g, styles[me]!);
+      const other: Game = { ...g, inbox: g.inbox.slice().reverse(), districts: g.districts.map((d, i) => (i === me ? d : {
+        ...d, hand: d.hand.map((held) => (held.open ? held : { ...held, order: kinds[(kinds.indexOf(held.order) + 1 + seed % 5) % kinds.length]! })),
+      })) };
+      if (g.districts.some((d, i) => i !== me && d.hand.some(({ open }) => !open))) hidden++;
+      assert.deepEqual(botMove(other, styles[me]!), move, `зерно ${seed}, квартал ${g.quarter}`);
+      g = act(g, move);
+      if (move.kind === 'play') played.add(move.order);
+    }
+    for (const [i, e] of g.log.entries()) {
+      if (e.kind !== 'played' || e.order !== 'backdate') continue;
+      const paid = g.log.findIndex((x, at) => at > i && x.kind === 'points' && x.why === 'order' && x.seat === e.seat);
+      const next = g.log.findIndex((x, at) => at > i && (x.kind === 'turn' || x.kind === 'finish'));
+      assert.ok(paid > 0 && paid < next, `второго особого не было, зерно ${seed}`);
+      backdated++;
+    }
+  }
+  assert.equal(played.size, kinds.length, [...played].join());
+  assert.ok(hidden > 2000 && backdated > 50, `${hidden}, ${backdated}`);
+});
+
+test('вслепую бот берёт, когда ждёт от стопки больше, чем лежит на Доске; что в стопке, судит по набору партии', () => {
+  const taken = (setup: Partial<Setup>, change: (g: Game) => void = () => {}) => botMove(act(lay(3, (g) => {
+    Object.assign(g, { quarter: 1, queue: [], board: ['void', 'void', 'certificate'], inbox: ['trip'], discard: [] });
+    change(g);
+  }, { ...CARDS, ...setup }), END), 'paper');
+  assert.deepEqual(taken({}), { kind: 'take', place: 2 }, 'полный набор: в среднем стопка хуже «Справки»');
+  const rich: Partial<Setup> = { orders: [{ kind: 'certificate', count: 1 }, { kind: 'void', count: 2 }, { kind: 'trip', count: 2 }] };
+  assert.deepEqual(taken(rich), { kind: 'take', place: null }, 'не видел он только «Командировок»');
+  // Обе «Командировки» он уже видел: одну сыграли, другая открыто лежит у соседа.
+  assert.deepEqual(taken(rich, (g) => {
+    g.discard = ['trip'];
+    g.districts[2]!.hand = [{ order: 'trip', open: true }];
+  }), { kind: 'take', place: 2 });
+  // Расписок с него не берут — и «Командировка» ему ни к чему.
+  assert.deepEqual(taken(rich, (g) => { g.districts[1]!.branded = true; }), { kind: 'take', place: 2 });
+});
+
+test('«Командировкой» бот просит, когда действия кончились, не лидера, и платит словом по своему нраву', () => {
+  const table = (actions: number, change: (g: Game) => void = () => {}) => lay(3, (g) => {
+    g.districts[0]!.hand = [{ order: 'trip', open: false }];
+    g.districts[0]!.open = [paper(1, 1), paper(2, 3), paper(3, 3)];
+    for (const i of [1, 2]) g.districts[i]!.open = [paper(10 * i, 2)];
+    g.turn!.actions = actions;
+    change(g);
+  }, CARDS);
+  const trip = (to: number): Move => ({ kind: 'play', order: 'trip', case: 1, to });
+  assert.equal(botMove(table(1), 'paper', 'never').kind, 'sign');
+  assert.deepEqual(botMove(table(0, (g) => { g.districts[1]!.points = 9; }), 'paper', 'never'), trip(2));
+  assert.deepEqual(botMove(table(0, (g) => { g.districts[2]!.points = 9; }), 'paper', 'never'), trip(1));
+  // Кто платит, за два балла своего действия и подарка сопернику не отдаст: придержит.
+  assert.deepEqual(botMove(table(0), 'paper', 'honest'), END);
+  assert.deepEqual(botMove(table(0, (g) => { g.districts[0]!.open[1] = paper(2, 3, 2); }), 'paper', 'honest'), { ...trip(1), case: 2 });
+});
+
+test('«Справку» бот пишет на своё дело перед переселением за плату, «Конфеты» несёт вместо печати, а рано — придерживает', () => {
+  const table = (order: OrderKind, thickness: number, change: (g: Game) => void = () => {}) => lay(3, (g) => {
+    g.districts[0]!.hand = [{ order, open: false }];
+    g.districts[0]!.open = [paper(1, thickness)];
+    g.districts[1]!.bans = [...LOOSE];
+    change(g);
+  }, CARDS);
+  const contracts = (g: Game) => { g.districts[0]!.contracts = 3; };
+  assert.deepEqual(botMove(table('certificate', 2, contracts), 'trade'), { kind: 'play', order: 'certificate', case: 1 });
+  assert.equal(botMove(table('certificate', 3, contracts), 'trade').kind, 'move', 'толстое толще не станет');
+  const broke = (quarter: number, seals: number) => table('candy', 3, (g) => { g.quarter = quarter; g.districts[0]!.seals = seals; });
+  assert.deepEqual(botMove(broke(7, 0), 'trade'), { kind: 'play', order: 'candy', case: 1, to: 1 });
+  assert.deepEqual(botMove(broke(1, 1), 'trade'), { kind: 'move', case: 1, to: 1 }, 'печать есть, а год впереди');
 });
 
 test('бот жалуется на толстый отчёт и на часто закрытую дверь, а не на пустое место', () => {
