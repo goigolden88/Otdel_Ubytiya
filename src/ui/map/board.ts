@@ -56,7 +56,7 @@ export interface Board {
 }
 
 const FIRST = 103;                            // где на своём участке стоит первое дело: левее — дом
-const LONG_WORD = 10;                        // букв: длиннее — рядом с обычным рисунком карты слово не встаёт
+const LONG_WORD = 9;                         // букв: длиннее — рядом с обычным рисунком карты слово не встаёт
 const ARROW = 30;                          // рост стрелки советчика, точек экрана
 
 export function board(does: BoardDoes): Board {
@@ -103,7 +103,7 @@ export function board(does: BoardDoes): Board {
     fill(arrow);
     [before, stood, marks, pieces] = [marks, pieces, new Map(), new Map()];
     titles = [];
-    const l = plan!, beast = chosen.case === null ? null : findBeast(g, chosen.case);
+    const l = plan!, beast = chosen.case === null || aims.certify ? null : findBeast(g, chosen.case);
     card = l.event ? eventCard(g, l.event) : null;
     edge = svg('path', { class: 'l moving-place' });
     if (l.decks) mark('deck', l.decks, 0, 0);
@@ -140,7 +140,7 @@ export function board(does: BoardDoes): Board {
   function eventCard(g: Game, spot: Spot): SVGGElement {
     const card = quarterCard(g);
     // Длинное слово («Показательный») делит карту с рисунком: рисунок мельче, слово — справа от него.
-    const long = (card?.title ?? '').split(' ').some((word) => word.length > LONG_WORD), [art, middle, size, room] = long ? [[-38, 0.56], 12, 10.6, 74] as const : [[-30, 0.86], 14, 12.4, 66] as const;
+    const long = (card?.title ?? '').split(' ').some((word) => word.length > LONG_WORD), [art, middle, size, room] = long ? [[-38, 0.56], 11, 10.4, 69] as const : [[-30, 0.86], 14, 12.4, 66] as const;
     const node = at(spot.x, spot.y, spot.scale, ...strokes([['q shade', box(-49, -33, 104, 74)], ['card-back', 'M-53 -35L49 -39L53 31L-49 35Z'], ['paper', box(-52, -36, 104, 70)], ['l gold', box(-48.6, -32.6, 97.2, 63.2)]]),
       text('label soft', 12, -20, 9.4, `Квартал ${g.quarter} из ${g.rules.quarters}`, 'middle'),
       at(art[0], 6, art[1], eventArt(artOf(g))),
@@ -357,7 +357,7 @@ export function board(does: BoardDoes): Board {
       tip(at(190, 61, 1.05, tray(d.folders)), 'tray', ME), tip(at(219, 61, 1.05, safe(doors)), 'safe', ME),
       tip(group('', ...Array.from({ length: d.seals }, (_, i) => at(243 + i * 10.6, 61, 1.12, stamp()))), 'seals', ME),
       tip(at(176, 3, 1, line(100, d.streak, d.contracts)), 'line', ME),
-      ...handOf(g, ME, 244, 41, 1.45),
+      ...handOf(g, ME, 203, 37, 1.35),
       plate(g, ME, 124, true, spot.scale),
       tip(group('pens', ...Array.from({ length: actions }, (_, i) => at(294 + i * 15, 24, 1, pen()))), 'pens'),
       tip(hit('place-d0', 0, 0, OWN.width, OWN.height, `Ваш участок ${place(ME, g)}: баллы ${count(d.points)}, печатей ${d.seals}, действий ${actions}, открытых дел ${d.open.length}${noted(g, ME)}`, () => does.pick(id, null), samePlace(chosen.place, id) && chosen.case === null), 'yard', ME),

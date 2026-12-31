@@ -345,11 +345,11 @@ test('8.3 «Справка»: себе — было и станет до сог�
   page.press('piece-3');
   assert.ok(/дело и так толстое/.test(page.text('panel')) && !page.can('certifyGo'));
   page.press('piece-2');
-  assert.match(page.text('asked'), /Было: подписей 1 из 2, за дело \+3Станет: подписей 1 из 3, за дело \+5/);
+  assert.match(page.text('asked'), /Подписей: 1 из 2 → 1 из 3\. За дело: \+3 → \+5/);
   page.press('piece-12');
   assert.match(page.text('panel'), /одна чужая «Справка» уже есть/);
   page.press('piece-11');
-  assert.match(page.text('asked'), /нужна ещё подпись, баллы прежниеПодписей было 0 из 2, станет 0 из 3/);
+  assert.match(page.text('asked'), /Нужна ещё подпись: 0 из 2 → 0 из 3\. Баллы прежние: \+3/);
   const was = party.game;
   page.press('certifyGo');
   assert.deepEqual(party.game, act(was, { kind: 'play', order: 'certificate', case: 11 }));

@@ -34,6 +34,7 @@ export interface Act { id: string; icon: ActIcon | { order: OrderKind }; label: 
 // расписка, если её дать можно; options — что именно сделать: по кнопке на каждое.
 export interface Asked {
   title: string;
+  brief?: boolean;                          // слова мельче: всё, что решают, видно без прокрутки
   lines: readonly string[];
   yes: { id: string; label: string; off: boolean; run(): void } | { choices: readonly Choice[]; means: string | null } | { options: readonly { id: string; label: string; note: string; run(): void }[] };
   no(): void;
@@ -75,11 +76,11 @@ function pointing(words: string): HTMLElement {
   return node;
 }
 
-function question({ title, lines, yes, no }: Asked): HTMLElement[] {
+function question({ title, brief, lines, yes, no }: Asked): HTMLElement[] {
   const heading = el('h2', '', title);
   heading.id = 'askedTitle';
   heading.tabIndex = -1;                    // вопрос открыли с клавиатуры — дальше с него
-  const node = el('div', 'asked', heading), words = lines.map((line) => el('p', '', line)), later = button('mapNo', 'Не сейчас', 'plain', no);
+  const node = el('div', brief ? 'asked brief' : 'asked', heading), words = lines.map((line) => el('p', '', line)), later = button('mapNo', 'Не сейчас', 'plain', no);
   if ('choices' in yes) {
     // Лист низкий: сперва кнопки, подробности — под ними.
     node.append(bargain(yes.choices), ...(yes.means ? [el('p', 'small means', yes.means)] : []), ...words, later);

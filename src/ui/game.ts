@@ -667,9 +667,9 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
     }
     if (question?.kind === 'certify') {
       const id = chosen.case, yes = { id: 'certifyGo', label: 'Выдать справку', off: id === null, run: go(() => playOrder({ kind: 'play', order: 'certificate', case: id! })) };
-      if (id === null) return { title: `${named('certificate')}: на какое дело?`, no, yes, lines: ['Своё дело, кроме толстого, — коснитесь зверя. Чужое — сперва участка соперника, потом зверя.'] };
-      const { name, lines } = certificate(g, id);
-      return { title: `${named('certificate')}: ${name}`, no, yes, lines };
+      if (id === null) return { title: `${named('certificate')}: на какое дело?`, brief: true, no, yes, lines: ['Коснитесь зверя, который светится.', 'Своё дело станет толще, чужому нужна будет ещё подпись. Чужих дел много — сперва коснитесь участка.'] };
+      const { name, line: terms } = certificate(g, id);
+      return { title: `Справка: ${name}`, brief: true, no, yes, lines: [terms] };
     }
     if (question?.kind === 'void') {
       const offers = voidOffers(g), run = (from: number | null) => go(() => playOrder({ kind: 'play', order: 'void', from })), [only] = offers;
@@ -837,7 +837,7 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
     helper.frame(g, chosen, !question || ofOrder(question) ? null : (question.kind === 'deal' ? { kind: 'deal', move: { kind: question.deal, case: question.id, to: question.offer.to } } : question));
     screen.className = `field${helper.on() ? ' advised-field' : ''}${watching ? ' watching' : ''}${question?.kind === 'end' && endQuestion(g) ? ' debt-asked' : ''}`;
     const mine = chosen.place !== null && !('seat' in chosen.place && chosen.place.seat !== ME);
-    sheetBox.className = question?.kind === 'deal' && question.offer.note ? 'panel bargaining' : 'panel';
+    sheetBox.className = question?.kind === 'deal' && question.offer.note || question?.kind === 'certify' && chosen.case !== null ? 'panel bargaining' : 'panel';
     fill(sheetBox, ...panel(g, { chosen, advice: { card: cardWaits(party) || reading ? [] : helper.card(), line: reading || ofOrder(question) ? [] : helper.line() }, reading, acts: actsNow(g),
       extra: watching ? null : extraWords(g), orders: isMyTurn(g) && !watching ? { why: (kind) => whyNotOrder(g, g.turn!, kind), run: startOrder } : null, trace: traces(g), trail: papers(g), gone, asked: asked(g), planned: last?.plan ?? 0, refused: refused?.why ?? null, promised: mine && !watching ? promised(g) : null, pick: question?.kind === 'gather' || question?.kind === 'certify' ? touch : pick,
       gather: targets.gather, pointed: hint ? `Ход — жетоном на карте. ${chief(pointed!, g)}: ${hint.words}${hint.note ? `. ${hint.note}` : ''}.` : null }));

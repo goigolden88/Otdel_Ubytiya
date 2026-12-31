@@ -62,16 +62,12 @@ export function whyNotCertified(g: Game, id: number): string | null {
   return whyNot(g, { kind: 'play', order: 'certificate', case: id });
 }
 
-export interface Certificate { name: string; own: boolean; was: Case; now: Case; lines: string[] }
+export interface Certificate { name: string; now: Case; line: string }
 
 export function certificate(g: Game, id: number): Certificate {
   const was = openCase(g, id)!, own = ownerOf(g, id) === ME, now = certified(g.rules.numbers, was, own);
-  const worth = (c: Case): string => signed(caseValue(g, c) + jubileeValue(g, c));
-  return {
-    name: nameOf(g, was), own, was, now,
-    lines: own ? [`Было: подписей ${signsWords(was)}, за дело ${worth(was)}`, `Станет: подписей ${signsWords(now)}, за дело ${worth(now)}`]
-      : [`${chief(ownerOf(g, id), g)}: нужна ещё подпись, баллы прежние`, `Подписей было ${signsWords(was)}, станет ${signsWords(now)}; за дело ${worth(now)}`],
-  };
+  const worth = (c: Case): string => signed(caseValue(g, c) + jubileeValue(g, c)), signs = `${signsWords(was)} → ${signsWords(now)}`;
+  return { name: nameOf(g, was), now, line: own ? `Подписей: ${signs}. За дело: ${worth(was)} → ${worth(now)}` : `Нужна ещё подпись: ${signs}. Баллы прежние: ${worth(now)}` };
 }
 
 // ── «Утратило силу» ──
