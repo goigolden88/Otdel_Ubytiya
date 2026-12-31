@@ -8,12 +8,12 @@ import { LADDERS, NUMBERS } from '../data/numbers.ts';
 import { OPTIONS, type Options } from '../data/options.ts';
 import { PENALTIES } from '../data/penalty.ts';
 import { TABLES, type Players } from '../data/tables.ts';
-import { ladderTotal, stepGain } from './ladder.ts';
+import { stepGain } from './ladder.ts';
 import { raidCases, specialCost, whyNot } from './moves.ts';
 import { below, createRandom, deck, DIE_FACES, next, rollDie, sample, shuffle } from './random.ts';
 import {
   caseValue, changeSeals, copyGame, district, findCase, gain, isEvent, isLast, isSmezhnik,
-  jubileeValue, moveValue, note, putCase, raidValue, replaceCase, takeCase,
+  jubileeValue, moveValue, note, putCase, raidValue, replaceCase, takeCase, yearEnd,
 } from './state.ts';
 import type {
   Ask, Case, ClosedBy, ConsentAnswer, ConsequenceRule, CourtRule, DecidedBy, District, EventRule, Game,
@@ -656,14 +656,7 @@ function finishAudit(g: Game, seat: number, by: number | null, caught: boolean, 
 // ── Конец партии ──
 
 function finish(g: Game): void {
-  const { numbers, ladders } = g.rules;
-  for (let seat = 0; seat < g.players; seat++) {
-    const d = district(g, seat);
-    gain(g, seat, -numbers.openCaseFee * d.open.length, 'openCases');
-    gain(g, seat, Math.min(numbers.sealsCounted, d.seals), 'seals');
-    gain(g, seat, ladderTotal(ladders.folders, d.folders + d.safe), 'folders');
-    gain(g, seat, ladderTotal(ladders.contracts, d.contracts), 'contracts');
-  }
+  for (let seat = 0; seat < g.players; seat++) for (const [why, amount] of yearEnd(g, seat)) gain(g, seat, amount, why);
   settle(g, null);
 }
 
