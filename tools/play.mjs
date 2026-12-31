@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { preview } from 'vite';
 import {
-  answerNeighbour, createParty, isMyTurn, ME, myAuditAsk, myConsentAsk, myRiskAsk, mySafeAsk, mySealAsk, myTakeAsk, openQuarter, playOn, playToMe, waitsForMe,
+  answerNeighbour, createParty, isMyTurn, ME, myAuditAsk, myConsentAsk, myRiskAsk, mySafeAsk, mySealAsk, myTakeAsk, openQuarter, partyWithOrders, playOn, playToMe, waitsForMe,
 } from '../src/party.ts';
 import { advise } from '../src/rules/advice.ts';
 import { asksFee, paysFee } from '../src/rules/bots.ts';
@@ -13,7 +13,6 @@ import { whyNot } from '../src/rules/moves.ts';
 import { isLawful, neighbours, workplaces } from '../src/rules/state.ts';
 import { handView } from '../src/rules/view.ts';
 import { moveOffers } from '../src/ui/offers.ts';
-import { partyWithOrders } from '../src/ui/orders.ts';
 import { byGender, chief, place } from '../src/ui/words.ts';
 import { sleep } from './browser.mjs';
 

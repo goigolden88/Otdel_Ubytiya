@@ -11,7 +11,7 @@ import type { Case, Game, LogEntry, Numbers } from '../rules/types.ts';
 import { handView } from '../rules/view.ts';
 import type { Entry } from './log.ts';
 import type { Term } from './outcome.ts';
-import { planBonus } from './offers.ts';
+import { planBonus, refusedWords } from './offers.ts';
 import { caseText, chief, plural, points, signed, signsWords } from './words.ts';
 
 export const cardOf = (kind: OrderKind): OrderCard => ORDERS.find((card) => card.kind === kind)!;
@@ -93,10 +93,13 @@ export const sealRoom = (g: Game): string => {
   return seals < maxSeals ? `Печатей было ${seals}, станет ${Math.min(maxSeals, seals + voidSeals)}` : `Печатей у вас ${seals}, больше не хранят: эта пропадёт`;
 };
 
-// Дело, которое закрыл сам приказ: снял лишнюю подпись, а остальные были собраны.
-export function closedByVoid(entries: readonly LogEntry[]): Entry<'closed'> | null {
-  const at = entries.findIndex((e) => e.kind === 'played' && e.order === 'void' && e.case !== undefined), next = entries[at + 1];
-  return at >= 0 && next?.kind === 'closed' ? next : null;
+// Дело, которое закрыл сам приказ: снята лишняя подпись, а остальные были собраны, или последнюю
+// поставил сосед по «Командировке» — её запись стоит между приказом и закрытием.
+export function closedByOrder(entries: readonly LogEntry[]): Entry<'closed'> | null {
+  const at = entries.findIndex((e) => e.kind === 'played' && (e.order === 'void' || e.order === 'trip')), e = entries[at];
+  if (e?.kind !== 'played') return null;
+  const next = entries[at + (e.order === 'trip' ? 2 : 1)];
+  return next?.kind === 'closed' && next.case.id === e.case ? next : null;
 }
 
 // ── «Выемка» ──
@@ -112,7 +115,9 @@ export const seizeOffers = (g: Game): SeizeOffer[] => g.districts.flatMap((_, ta
 
 // Что сказать в нижней строке, когда приказ сыграл я; баллы закрытого дела — points.
 export function playedWords(g: Game, added: readonly LogEntry[], gain: number): string {
-  const e = added.find((one): one is Entry<'played'> => one.kind === 'played')!;
+  const refused = refusedWords(added);      // просьбе отказали — приказ не сыгран
+  if (refused) return refused;
+  const e = added.find((one): one is Entry<'played'> => one.kind === 'played')!, closed = closedByOrder(added);
   const seized = added.find((one): one is Entry<'seized'> => one.kind === 'seized');
   switch (e.order) {
     case 'backdate':
@@ -122,7 +127,6 @@ export function playedWords(g: Game, added: readonly LogEntry[], gain: number): 
       return e.to === ME ? `Дело толще: ${nameOf(g, c)}, подписей ${signsWords(c)}. ` : `${nameOf(g, c)}: нужна ещё подпись. `;
     }
     case 'void': {
-      const closed = closedByVoid(added);
       if (closed) return `Подпись снята, дело закрыто: ${nameOf(g, closed.case)} ${signed(gain)}. `;
       if (e.case !== undefined) return 'Лишняя подпись снята. ';
       if (e.veto) return 'Вето снято. ';
@@ -130,6 +134,8 @@ export function playedWords(g: Game, added: readonly LogEntry[], gain: number): 
     }
     case 'seize':
       return `Изъят приказ ${named(seized!.order)}: теперь он у вас. `;
+    case 'trip':
+      return closed ? `Подпись соседа — последняя, дело закрыто: ${nameOf(g, closed.case)} ${signed(gain)}. ` : 'Сосед подписал ваше дело. ';
     default:
       return `Приказ ${named(e.order)} сыгран. `;
   }

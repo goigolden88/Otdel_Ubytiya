@@ -30,13 +30,14 @@ import { byGender, caseText, chief, count, faceOf, isAutomat, place, side, signe
 // icon — рисунок действия; приказ — его собственный.
 export interface Act { id: string; icon: ActIcon | { order: OrderKind }; label: string; note?: string; why: string | null; main?: boolean; open?: boolean; run(): void }
 
-// Вопрос о ходе, который начали на карте: согласиться или выбрать условие; means — что значит
-// расписка, если её дать можно; options — что именно сделать: по кнопке на каждое.
+// Вопрос о ходе, который начали на карте: согласиться или выбрать условие; means — что значат
+// расписка и конфеты, если их возьмут; options — что именно сделать: по кнопке на каждое, off —
+// это нельзя, а note говорит почему. Пусто — отвечают касанием карты.
 export interface Asked {
   title: string;
   brief?: boolean;                          // слова мельче: всё, что решают, видно без прокрутки
   lines: readonly string[];
-  yes: { id: string; label: string; off: boolean; run(): void } | { choices: readonly Choice[]; means: string | null } | { options: readonly { id: string; label: string; note: string; run(): void }[] };
+  yes: { id: string; label: string; off: boolean; run(): void } | { choices: readonly Choice[]; means: readonly string[] } | { options: readonly { id: string; label: string; note: string; off?: boolean; run(): void }[] } | null;
   no(): void;
 }
 
@@ -81,13 +82,15 @@ function question({ title, brief, lines, yes, no }: Asked): HTMLElement[] {
   heading.id = 'askedTitle';
   heading.tabIndex = -1;                    // вопрос открыли с клавиатуры — дальше с него
   const node = el('div', brief ? 'asked brief' : 'asked', heading), words = lines.map((line) => el('p', '', line)), later = button('mapNo', 'Не сейчас', 'plain', no);
-  if ('choices' in yes) {
+  if (!yes) node.append(...words, later);
+  else if ('choices' in yes) {
     // Лист низкий: сперва кнопки, подробности — под ними.
-    node.append(bargain(yes.choices), ...(yes.means ? [el('p', 'small means', yes.means)] : []), ...words, later);
+    node.append(bargain(yes.choices), ...yes.means.map((line) => el('p', 'small means', line)), ...words, later);
   } else if ('options' in yes) {
-    node.append(...words, ...yes.options.map(({ id, label, note, run }) => {
+    node.append(...words, ...yes.options.map(({ id, label, note, off, run }) => {
       const one = button(id, '', 'option', run);
       one.append(el('b', '', label), el('span', 'small', note));
+      one.disabled = off === true;
       return one;
     }), later);
   } else {
@@ -286,7 +289,8 @@ function acts({ acts: list, extra }: Look): HTMLElement[] {
   for (const { why, label } of list) if (why) reasons.set(why, [...(reasons.get(why) ?? []), label]);
   return [
     ...played,
-    el('div', 'acts-row', ...list.map((act) => {
+    // Пять в ряд на телефоне не встают: последнее — «Командировка» — ниже.
+    el('div', list.length > 4 ? 'acts-row many' : 'acts-row', ...list.map((act) => {
       const node = button(act.id, '', act.main ? 'act main' : 'act', act.run);
       node.append(typeof act.icon === 'string' ? actPicture(act.icon) : orderPicture(act.icon.order), el('span', '', act.label));
       node.disabled = act.why !== null && !act.open;

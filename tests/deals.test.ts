@@ -286,7 +286,8 @@ test('300 партий: сколько на кнопке, столько и пр
       for (const c of [...g.districts[ME]!.open, ...g.zones.flat()]) {
         const now: Party = { game: g, styles, read: g.quarter };
         for (const one of moveOffers(now, c)) {
-          for (const { note, gain, why } of conditions(one)) {
+          for (const { way: by, gain, why } of conditions(one)) {
+            const note = by === 'note';
             if (why !== null) { whys.add(why.replace(/:.*/, '')); continue; }
             const after = playOn(act(g, { kind: 'move', case: c.id, to: one.to, ...(note ? { note } : {}) }), styles);
             assert.equal(after.districts[ME]!.points - g.districts[ME]!.points, gain, `зерно ${seed}, квартал ${g.quarter}`);

@@ -103,7 +103,7 @@ export function board(does: BoardDoes): Board {
     fill(arrow);
     [before, stood, marks, pieces] = [marks, pieces, new Map(), new Map()];
     titles = [];
-    const l = plan!, beast = chosen.case === null || aims.certify ? null : findBeast(g, chosen.case);
+    const l = plan!, beast = chosen.case === null || aims.target ? null : findBeast(g, chosen.case);
     card = l.event ? eventCard(g, l.event) : null;
     edge = svg('path', { class: 'l moving-place' });
     if (l.decks) mark('deck', l.decks, 0, 0);
@@ -210,14 +210,14 @@ export function board(does: BoardDoes): Board {
   // area — где зверя нажимают, в единицах места; нет — его пока не взять.
   function piece(g: Game, c: Case, x: number, y: number, scale: number, id: PlaceId, chosen: Chosen, aims: Aims, spot: Spot, frame: { width: number; height: number }, twin: number,
     area: Rect | null = null): SVGGElement {
-    const mine = 'zone' in id || id.seat === ME, on = chosen.case === c.id, { gather, certify } = aims, base = y - (on ? 3 : 0);
+    const mine = 'zone' in id || id.seat === ME, on = chosen.case === c.id, { gather, target } = aims, base = y - (on ? 3 : 0);
     // Дело кредитора берут, как своё: по расписке его подписывают касанием. Дело соперника — и для
     // «Справки»; занятое не светится, а касание говорит почему.
-    const owed = !mine && (aims.owes === id.seat || certify !== null), takes = mine || owed;
+    const owed = !mine && (aims.owes === id.seat || target?.rivals === true), takes = mine || owed;
     const { plan: habit } = district(g, ME), { bans } = district(g, owed ? id.seat : ME), planned = mine && habit !== null && c.habits.includes(habit);
     const node = at(x, base, scale, token(beastOf(g, c), c, planned, twin));
     const fits = gather && samePlace(id, chosen.place) && gather.fit.includes(c.id), picked = gather?.picked.includes(c.id) ?? false;
-    node.setAttribute('class', ['token', mine && aims.ready ? 'can' : '', on || picked ? 'chosen-token' : fits ? 'fit-token' : (certify ? certify.includes(c.id) : owed) ? 'owed-token' : ''].filter(Boolean).join(' '));
+    node.setAttribute('class', ['token', mine && aims.ready ? 'can' : '', on || picked ? 'chosen-token' : fits ? 'fit-token' : (target ? target.ids.includes(c.id) : owed) ? 'owed-token' : ''].filter(Boolean).join(' '));
     node.dataset.case = String(c.id);
     tip(node, 'case', c.id);
     const extra = c.extra ? node.querySelector<SVGGElement>('.extra-folder') : null;
@@ -298,7 +298,7 @@ export function board(does: BoardDoes): Board {
 
   function rivalNode(g: Game, seat: number, spot: Spot, chosen: Chosen, c: Case | null, aims: Aims): SVGGElement {
     const id: PlaceId = { seat }, d = district(g, seat), automat = isAutomat(seat, g.players), { doors } = safeView(g, ME, seat);
-    const shown = d.open.slice(0, d.open.length > 4 ? 3 : 4), more = d.open.length - shown.length, owed = aims.owes === seat || aims.certify !== null && d.open.length > 0;
+    const shown = d.open.slice(0, d.open.length > 4 ? 3 : 4), more = d.open.length - shown.length, owed = aims.owes === seat || aims.target?.rivals === true && d.open.length > 0;
     // Спрятанного за «ещё» выбрали на вкладке — он занимает место последнего.
     const hidden = owed ? d.open.find((one, i) => i >= shown.length && one.id === chosen.case) : undefined;
     if (hidden) shown[shown.length - 1] = hidden;

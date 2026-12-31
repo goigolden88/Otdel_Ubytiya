@@ -47,6 +47,7 @@ const TIMES: Readonly<Record<Step['kind'], readonly [number, number]>> = {
   stamp: [700, 480], folder: [600, 380], door: [500, 320], flag: [600, 320], ban: [700, 200], opened: [600, 380], complaint: [800, 560],
   repay: [560, 380], void: [700, 420], suit: [1000, 760], order: [900, 620],
 };
+const LENT = [1150, 950] as const;          // подпись соседа: от его участка к делу — и оттиск
 
 interface Item { from: number; to: number; frame(k: number): void; end?(): void; done?: boolean }
 
@@ -186,7 +187,8 @@ export function play(stage: Stage, done: () => void): Motion {
   const turns: { actor: number | null; from: number; to: number }[] = [];
 
   for (const step of steps) {
-    const [ms, pause] = TIMES[step.kind], from = clock, to = clock + ms, now = turns[turns.length - 1];
+    // Чужая подпись ещё должна доехать.
+    const [ms, pause] = step.kind === 'sign' && step.hand !== undefined ? LENT : TIMES[step.kind], from = clock, to = clock + ms, now = turns[turns.length - 1];
     if (now && now.actor === step.actor) now.to = to;
     else turns.push({ actor: step.actor, from, to });
     clock += pause;
@@ -217,7 +219,9 @@ export function play(stage: Stage, done: () => void): Motion {
       case 'repay':
       case 'sign': {
         const spot = pieces.get(step.case.id) ?? ghost(step.case, step.at).spot;
-        drop(stamp(), { x: spot.x + 11 * spot.scale, y: spot.y }, 1.9 * spot.scale, from, to);
+        const goal = { x: spot.x + 11 * spot.scale, y: spot.y }, lent = step.kind === 'sign' && step.hand !== undefined, falls = lent ? mix(from, to, 0.62) : from;
+        if (lent) carry(stamp(), near(`seat-${step.hand}`), goal, 1.9 * spot.scale, from, falls);
+        drop(stamp(), goal, 1.9 * spot.scale, falls, to);
         if (step.kind === 'repay') takeOff(step.seat, step.to, from + 160, to + 260);
         break;
       }

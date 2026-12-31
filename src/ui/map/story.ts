@@ -14,7 +14,7 @@ export type PlaceId = { readonly seat: number } | { readonly zone: number };
 export type Step = { actor: number | null } & (
   | { kind: 'quarter' }
   | { kind: 'arrive'; seat: number; case: Case; at: PlaceId; settled: boolean }
-  | { kind: 'sign'; case: Case; at: PlaceId }
+  | { kind: 'sign'; case: Case; at: PlaceId; hand?: number } // hand — подпись соседа по «Командировке»: едет от его участка
   | { kind: 'leave'; case: Case; at: PlaceId }              // убыл: чемодан и рельсы
   | { kind: 'settle' | 'send'; case: Case; at: PlaceId; to: number }
   | { kind: 'refuse'; case: Case; at: PlaceId; to: number } // сосед отказал: сходил и вернулся
@@ -33,6 +33,7 @@ export function story(was: Game, now: Game): Step[] {
   was.zones.forEach((list, zone) => { for (const c of list) spots.set(c.id, { case: c, at: { zone } }); });
   was.districts.forEach(({ open, residents }, seat) => { for (const c of [...open, ...residents]) spots.set(c.id, { case: c, at: { seat } }); });
   let actor = was.turn?.seat ?? null, opened = false; // начало квартала: дела приносит карта, а не чей-то ход
+  let hand: number | null = null;           // чья рука поставит следующую подпись, если не того, кто ходит
 
   for (const e of now.log.slice(was.log.length)) {
     switch (e.kind) {
@@ -61,7 +62,8 @@ export function story(was: Game, now: Game): Step[] {
         const spot = spots.get(e.case);
         if (!spot) break;
         spot.case = { ...spot.case, signs: e.signs };
-        out.push({ actor, kind: 'sign', ...spot });
+        out.push({ actor, kind: 'sign', ...spot, ...(hand === null ? {} : { hand }) });
+        hand = null;
         break;
       }
       case 'repaid': {
@@ -97,8 +99,10 @@ export function story(was: Game, now: Game): Step[] {
         break;
       }
       case 'consent': {
-        const spot = spots.get(e.case);
-        if (spot && (e.answer === 'refuse' || e.answer === 'noDeal')) out.push({ actor, kind: 'refuse', ...spot, to: e.seat });
+        const spot = spots.get(e.case), no = e.answer === 'refuse' || e.answer === 'noDeal';
+        // Просили только подписать: зверь никуда не ходил.
+        if (no && e.order === 'trip') out.push({ actor, kind: 'stamp', seat: e.seat, words: 'отказ' });
+        else if (spot && no) out.push({ actor, kind: 'refuse', ...spot, to: e.seat });
         break;
       }
       case 'court':
@@ -129,7 +133,8 @@ export function story(was: Game, now: Game): Step[] {
         out.push({ actor, kind: 'complaint', seat: e.seat, to: e.target });
         break;
       case 'played': {
-        if (e.order === 'trip' || e.order === 'candy') break; // просьбы видны подписью и переездом
+        if (e.order === 'trip') hand = e.to!; // просьбы видны подписью, которая следом, и переездом
+        if (e.order === 'trip' || e.order === 'candy') break;
         const spot = e.case === undefined ? undefined : spots.get(e.case);
         if (spot && e.order === 'certificate') spot.case = certified(now.rules.numbers, spot.case, e.to === e.seat);
         if (spot && e.order === 'void') spot.case = withoutExtra(spot.case);

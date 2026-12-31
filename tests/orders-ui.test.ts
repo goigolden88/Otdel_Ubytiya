@@ -1,11 +1,12 @@
-// Приказы на экране: окно «взять», своя и чужая рука, протокол, наблюдение. Партии — с тем
-// набором, который экран умеет (partyWithOrders); правила приказов проверяет orders.test.ts.
+// Приказы на экране: окно «взять», своя и чужая рука, протокол, наблюдение. Партии — как по адресу
+// ?karty=1 (partyWithOrders); правила приказов проверяет orders.test.ts, просьбы к соседу и долг за
+// них — ещё и deals.test.ts и debt.test.ts.
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 import { adviceMemory } from '../src/advice.ts';
 import { ORDERS, type OrderKind } from '../src/data/orders.ts';
 import type { Players } from '../src/data/tables.ts';
-import { answerNeighbour, cardWaits, createParty, isMyTurn, ME, mySealAsk, myTakeAsk, playOn, playToMe, restoreParty, waitsForMe, type Party } from '../src/party.ts';
+import { answerNeighbour, cardWaits, createParty, isMyTurn, ME, mySealAsk, myTakeAsk, partyWithOrders, playOn, playToMe, restoreParty, waitsForMe, type Party } from '../src/party.ts';
 import { advise } from '../src/rules/advice.ts';
 import { botMove } from '../src/rules/bots.ts';
 import { act } from '../src/rules/game.ts';
@@ -23,7 +24,6 @@ import { LAYER, orderPicture, token, tokenHeight } from '../src/ui/map/pictures.
 import { story } from '../src/ui/map/story.ts';
 import { moveOffers, sendOffers } from '../src/ui/offers.ts';
 import { certificate, seizeOffers, voidOffers } from '../src/ui/order-words.ts';
-import { partyWithOrders } from '../src/ui/orders.ts';
 import { outcome, stakes, total } from '../src/ui/outcome.ts';
 import { blockRows, protocol } from '../src/ui/protocol.ts';
 import { byGender, signed } from '../src/ui/words.ts';
@@ -61,11 +61,11 @@ function asked(seed = 1, players: Players = 4): Party {
   return { ...party, game: g, read: g.quarter };
 }
 
-test('1. пробная колода: четыре вида по пять карт за любым столом; обычная партия — без приказов и та же', () => {
+test('1. колода по адресу — полная: шесть видов по три карты, вдвоём без «Командировки»; обычная партия — без приказов и та же', () => {
   for (const players of TABLES) {
     const { game } = partyWithOrders(players, 3), all = [...game.inbox, ...game.board];
-    assert.deepEqual((['backdate', 'certificate', 'void', 'seize'] as const).map((kind) => all.filter((one) => one === kind).length), [5, 5, 5, 5]);
-    assert.equal(all.length, 20);
+    assert.deepEqual(ORDERS.map(({ kind }) => [kind, all.filter((one) => one === kind).length]), ORDERS.map(({ kind, count, duel }) => [kind, duel || players > 2 ? count : 0]));
+    assert.equal(all.length, players === 2 ? 15 : 18);
     const plain = createParty(players, 3).game;
     assert.deepEqual([plain.rules.options.cards, plain.inbox, plain.board], [false, [], []]);
     const dealt = (g: Game) => g.log.filter((e) => e.kind === 'dealt');
@@ -470,7 +470,7 @@ test('11. светится то, что можно, а обещанное вых
     for (let turns = 0; g.ask;) {
       if (!isMyTurn(g)) { g = act(g, waitsForMe(g) ? botMove(g, 'mixed') : botMove(g, styles[g.ask.seat - 1]!)); continue; }
       const legal = legalMoves(g).flatMap((m) => (m.kind === 'play' ? [m] : [])), of = (kind: OrderKind) => legal.filter(({ order }) => order === kind);
-      const lit = aims({ game: g, styles }, { place: null, case: null }, null, does, true).certify!;
+      const lit = aims({ game: g, styles }, { place: null, case: null }, null, does, 'certificate').target!.ids;
       assert.deepEqual([...lit].sort(), of('certificate').map((m) => (m as { case: number }).case).sort());
       for (const kind of kinds) {
         if (!g.districts[ME]!.hand.some(({ order }) => order === kind)) continue;
