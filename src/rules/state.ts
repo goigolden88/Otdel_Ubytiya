@@ -39,6 +39,16 @@ export function isVetoed(g: Game, seat: number, kind: VetoKind): boolean {
 export const caseValue = (g: Game, c: Case): number => g.rules.numbers.caseValue[c.thickness] ?? 0;
 export const isThick = (g: Game, c: Case): boolean => c.thickness >= g.rules.numbers.thickFrom;
 
+// Скольких подписей не хватает: толщина и лишняя от чужой «Справки». Ноль — дело закрыто.
+export const signsToGo = (c: Case): number => Math.max(0, c.thickness + (c.extra ?? 0) - c.signs);
+
+// Дело без чужой «Справки»; не было её — то же самое дело.
+export function withoutExtra(c: Case): Case {
+  if (c.extra === undefined) return c;
+  const { extra: _, ...plain } = c;
+  return plain;
+}
+
 // «Юбилей архива»: надбавка за закрытое толстое дело в этом квартале.
 export const jubileeValue = (g: Game, c: Case): number =>
   (isThick(g, c) && isEvent(g, 'jubilee') ? g.rules.numbers.jubileeGain : 0);
@@ -89,8 +99,11 @@ export function copyGame(g: Game): Game {
     random: { ...g.random },
     districts: g.districts.map((d) => ({
       ...d, bans: d.bans.slice(), open: d.open.slice(), residents: d.residents.slice(), veto: { ...d.veto },
-      owes: d.owes && { ...d.owes },
+      owes: d.owes && { ...d.owes }, hand: d.hand.slice(),
     })),
+    inbox: g.inbox.slice(),
+    board: g.board.slice(),
+    discard: g.discard.slice(),
     zones: g.zones.map((z) => z.slice()),
     queue: g.queue.slice(),
     turn: g.turn && { ...g.turn, specials: g.turn.specials.slice() },
@@ -130,9 +143,10 @@ export function replaceCase(g: Game, seat: number, next: Case): void {
   spot.list[spot.index] = next;
 }
 
-// Законен — поселился, «лишний» — открытое дело.
+// Законен — поселился, и «Справка» на нём ни к чему; «лишний» — открытое дело.
 export function putCase(d: District, c: Case): boolean {
   const lawful = isLawful(d, c);
-  (lawful ? d.residents : d.open).push(c);
+  if (lawful) d.residents.push(withoutExtra(c));
+  else d.open.push(c);
   return lawful;
 }

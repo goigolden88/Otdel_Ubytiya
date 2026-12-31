@@ -6,18 +6,20 @@ import { EVENTS } from '../data/events.ts';
 import { HABIT_IDS } from '../data/habits.ts';
 import { LADDERS, NUMBERS } from '../data/numbers.ts';
 import { OPTIONS, type Options } from '../data/options.ts';
+import { ORDERS } from '../data/orders.ts';
 import { PENALTIES } from '../data/penalty.ts';
 import { TABLES, type Players } from '../data/tables.ts';
 import { stepGain } from './ladder.ts';
 import { raidCases, specialCost, whyNot } from './moves.ts';
+import { askOrder, burnHands, dealOrders, playOrder, renewBoard, takeOrder, takesOrder } from './orders.ts';
 import { below, createRandom, deck, DIE_FACES, next, rollDie, sample, shuffle } from './random.ts';
 import {
   caseValue, changeSeals, copyGame, district, findCase, gain, isEvent, isLast, isSmezhnik,
-  jubileeValue, moveValue, note, putCase, raidValue, replaceCase, takeCase, yearEnd,
+  jubileeValue, moveValue, note, putCase, raidValue, replaceCase, signsToGo, takeCase, withoutExtra, yearEnd,
 } from './state.ts';
 import type {
   Ask, Case, ClosedBy, ConsentAnswer, ConsequenceRule, CourtRule, DecidedBy, District, EventRule, Game,
-  Ladders, Move, Numbers, PenaltyRule, RollFor, Rules, Special, Step,
+  Ladders, Move, Numbers, OrderRule, PenaltyRule,RollFor, Rules, Special, Step,
 } from './types.ts';
 
 // ── Создание ──
@@ -33,6 +35,7 @@ export interface Setup {
   court?: readonly CourtRule[];
   consequences?: readonly ConsequenceRule[];
   penalty?: readonly PenaltyRule[];
+  orders?: readonly OrderRule[];            // вся колода приказов — и вдвоём тоже
 }
 
 function createRules(setup: Setup): Rules {
@@ -54,6 +57,7 @@ function createRules(setup: Setup): Rules {
     court: (setup.court ?? COURT).map(({ veto, count }) => ({ veto, count })),
     consequences: (setup.consequences ?? CONSEQUENCES).map(({ kind, count }) => ({ kind, count })),
     penalty: (setup.penalty ?? PENALTIES).map(({ kind, count }) => ({ kind, count })),
+    orders: (setup.orders ?? ORDERS.filter(({ duel }) => duel || setup.players > 2)).map(({ kind, count }) => ({ kind, count })),
   };
 }
 
@@ -64,6 +68,7 @@ function createDistrict(g: Game, player: boolean): District {
     open: [], residents: [], seals: player ? numbers.startSeals : 0, points: 0, departed: 0,
     plan: player ? newPlan(g) : null, planDone: 0, streak: 0, contracts: 0, folders: 0, safe: 0, doors: 0, forced: 0,
     veto: {}, fewerActions: 0, hosted: 0, owes: null, branded: false,
+    hand: [],
   };
   // На старте раздают только дела «лишних»: законные возвращаются в колоду.
   while (player && d.open.length < numbers.startCases) putCase(d, newCase(g));
@@ -75,7 +80,7 @@ export function newGame(setup: Setup): Game {
   const rules = createRules(setup);
   const g: Game = {
     seed: setup.seed, random: createRandom(setup.seed), rules, players: setup.players,
-    quarter: 0, event: null, deck: [], districts: [], zones: [], nextCase: 0,
+    quarter: 0, event: null, deck: [], inbox: [], board: [], discard: [], districts: [], zones: [], nextCase: 0,
     queue: [], turn: null, ask: null, answers: 0, log: [], result: null,
   };
   // Номера дел — подряд с четырёхзначного: у двух партий они разные.
@@ -84,6 +89,7 @@ export function newGame(setup: Setup): Game {
   for (let i = 0; i < setup.players; i++) g.districts.push(createDistrict(g, true));
   if (rules.smezhnik) g.districts.push(createDistrict(g, false));
   for (let z = 0; z < rules.zones; z++) g.zones.push([newCase(g)]);
+  dealOrders(g);                            // после всей раздачи: дела и запреты с приказами те же
   g.districts.forEach((d, seat) => d.open.forEach((c) => note(g, { kind: 'dealt', case: c, seat, zone: null })));
   g.zones.forEach((list, zone) => list.forEach((c) => note(g, { kind: 'dealt', case: c, seat: null, zone })));
   advance(g);
@@ -101,7 +107,10 @@ export function act(game: Game, move: Move): Game {
   g.ask = null;
   g.answers++;
   if (ask.kind === 'turn') takeTurn(g, ask.seat, move);
-  else if (ask.kind === 'risk' && move.kind === 'risk') {
+  else if (ask.kind === 'take' && move.kind === 'take') {
+    takeOrder(g, ask.seat, move.place);
+    openCases(g, ask.seat);
+  } else if (ask.kind === 'risk' && move.kind === 'risk') {
     note(g, { kind: 'riskAnswer', seat: ask.seat, take: move.take });
     if (move.take) roll(g, ask.seat, { for: 'risk' });
   } else if (ask.kind === 'rollSeal' && move.kind === 'seal') {
@@ -157,6 +166,7 @@ function startQuarter(g: Game): void {
   const first = (g.quarter - 1) % g.players;
   const seats = Array.from({ length: g.players }, (_, i) => (first + i) % g.players);
   note(g, { kind: 'quarter', quarter: g.quarter, first });
+  renewBoard(g);
   for (const d of g.districts) d.hosted = 0;
   for (const seat of seats) changeSeals(g, seat, g.rules.numbers.sealsPerQuarter, 'quarter');
   if (isLast(g)) {
@@ -219,7 +229,8 @@ function redaction(g: Game): void {
     d.open = [];
     d.residents = [];
     for (const c of [...open, ...residents]) putCase(d, c);
-    const moved = (from: readonly Case[], to: readonly Case[]) => from.filter((c) => to.includes(c)).map((c) => c.id);
+    // По номерам: на новом месте дело бывает уже без «Справки», то есть другой записью.
+    const moved = (from: readonly Case[], to: readonly Case[]) => from.map((c) => c.id).filter((id) => to.some((c) => c.id === id));
     note(g, { kind: 'redaction', seat, removed, added, extra: moved(residents, d.open), lawful: moved(open, d.residents) });
   }
 }
@@ -272,14 +283,22 @@ function close(g: Game, seat: number, c: Case, by: ClosedBy, noted = false): voi
 
 // ── Ход участка ──
 
+// Приказ берут до новых дел, но уже в свой ход: g.turn стоит раньше вопроса, иначе за бота
+// ответили бы вместе с картой квартала (openQuarter в party.ts). Тогда и запись о ходе — раньше
+// дел, а без вопроса дела, как всегда, раньше неё.
 function startTurn(g: Game, seat: number): void {
-  const d = district(g, seat);
-  for (let i = 0; i < g.rules.numbers.casesPerTurn; i++) drawCard(g, seat);
+  const d = district(g, seat), first = takesOrder(g, seat);
+  if (!first) openCases(g, seat);
   const { actionsPerTurn, eventFewerActions } = g.rules.numbers;
   const actions = Math.max(0, actionsPerTurn - d.fewerActions - (isEvent(g, 'short') ? eventFewerActions : 0));
   d.fewerActions = 0;
-  g.turn = { seat, actions, signed: 0, specials: [], clean: true, refused: false };
+  g.turn = { seat, actions, signed: 0, specials: [], clean: true, refused: false, played: null };
   note(g, { kind: 'turn', seat, actions });
+  if (first) askOrder(g, seat);
+}
+
+function openCases(g: Game, seat: number): void {
+  for (let i = 0; i < g.rules.numbers.casesPerTurn; i++) drawCard(g, seat);
 }
 
 function endTurn(g: Game, seat: number): void {
@@ -302,6 +321,8 @@ function spend(g: Game, kind: Special): void {
   turn.specials.push(kind);
   turn.actions -= specialCost(g, kind);
   if (kind !== 'complaint') turn.clean = false;
+  // «Задним числом» платят здесь, а не когда играют приказ: второго особого может и не быть.
+  if (turn.specials.length > g.rules.options.specialsPerTurn) gain(g, turn.seat, -g.rules.numbers.backdateFee, 'order');
 }
 
 function takeTurn(g: Game, seat: number, move: Move): void {
@@ -315,7 +336,7 @@ function takeTurn(g: Game, seat: number, move: Move): void {
       const { case: c } = findCase(g, seat, move.case)!;
       const signed: Case = { ...c, signs: c.signs + 1 };
       note(g, { kind: 'signed', seat, case: c.id, signs: signed.signs });
-      if (signed.signs < signed.thickness) return replaceCase(g, seat, signed);
+      if (signsToGo(signed)) return replaceCase(g, seat, signed);
       takeCase(g, seat, c.id);
       return close(g, seat, signed, 'sign');
     }
@@ -360,6 +381,12 @@ function takeTurn(g: Game, seat: number, move: Move): void {
       district(g, move.to).open.push(c);
       return note(g, { kind: 'sent', seat, to: move.to, case: c.id });
     }
+    case 'play': {
+      // Сняли лишнюю подпись, а остальные собраны — дело закрыто тут же.
+      const ready = playOrder(g, seat, move);
+      if (ready) close(g, seat, ready, 'sign');
+      return;
+    }
   }
 }
 
@@ -380,7 +407,7 @@ function relocate(g: Game, seat: number, to: number, id: number, terms: 'free' |
   note(g, { kind: 'moved', seat, to, case: id, fee, ...(noted ? { note: true } : {}) });
   if (fee) changeSeals(g, seat, -1, 'fee');
   host.hosted++;
-  host.residents.push({ ...c, signs: 0 });  // на новом месте дело заводят с чистого листа
+  host.residents.push({ ...withoutExtra(c), signs: 0 }); // на новом месте дело заводят с чистого листа
   me.contracts++;
   if (noted) me.owes = { to, quarter: g.quarter + 1 }; // следующий ход — в следующем квартале
   close(g, seat, c, 'move', noted);
@@ -398,7 +425,7 @@ function repay(g: Game, seat: number, id: number): void {
   me.owes = null;
   const signed: Case = { ...c, signs: c.signs + 1 };
   note(g, { kind: 'repaid', seat, to, case: id, signs: signed.signs });
-  if (signed.signs < signed.thickness) return replaceCase(g, to, signed);
+  if (signsToGo(signed)) return replaceCase(g, to, signed);
   takeCase(g, to, id);
   close(g, to, signed, 'sign');
 }
@@ -662,6 +689,7 @@ function finish(g: Game): void {
 
 // Сумма, затем убывшие, затем печати, затем жребий.
 function settle(g: Game, instant: number | null): void {
+  burnHands(g);
   const rows = g.districts.slice(0, g.players)
     .map((d, seat) => ({ seat, points: d.points, departed: d.departed, seals: d.seals, lot: next(g.random) }));
   const keys = ['points', 'departed', 'seals', 'lot'] as const;

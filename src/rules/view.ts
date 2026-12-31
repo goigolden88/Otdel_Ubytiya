@@ -1,6 +1,8 @@
-// Что игрок знает о чужих сейфах: сколько раз хозяин закрывал дверь — и только.
-// Экран и боты берут чужой сейф только отсюда, а не из District.
+// Что игрок знает о чужих тайнах. О сейфе: сколько раз хозяин закрывал дверь — и только. О
+// приказах: какие взяты с Доски и сколько закрытых. Экран и боты берут чужой сейф и чужую руку
+// только отсюда, а не из District; порядка «Входящих» не знает никто.
 
+import type { OrderKind } from '../data/orders.ts';
 import { district } from './state.ts';
 import type { Game, LogEntry } from './types.ts';
 
@@ -14,7 +16,20 @@ export function safeView(g: Game, me: number, seat: number): SafeView {
   return { doors, folders: seat === me || g.result ? safe : null };
 }
 
-// Журнал глазами игрока: что чужие делали за дверью, не показано, пока партия не кончена.
+export interface HandView {
+  open: OrderKind[];                      // взяты с Доски
+  closed: number;                         // сколько взято вслепую
+  secret: OrderKind[] | null;             // какие это; null — чужая тайна
+}
+
+export function handView(g: Game, me: number, seat: number): HandView {
+  const { hand } = district(g, seat), kinds = (open: boolean) => hand.filter((held) => held.open === open).map(({ order }) => order);
+  const secret = kinds(false);
+  return { open: kinds(true), closed: secret.length, secret: seat === me || g.result ? secret : null };
+}
+
+// Журнал глазами игрока: что чужие делали за дверью и что взяли вслепую, не показано, пока партия
+// не кончена.
 export function visibleLog(g: Game, me: number): LogEntry[] {
-  return g.result ? g.log : g.log.filter((e) => e.kind !== 'safe' || e.seat === me);
+  return g.result ? g.log : g.log.filter((e) => (e.kind !== 'safe' && e.kind !== 'inbox') || e.seat === me);
 }
