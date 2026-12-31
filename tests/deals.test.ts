@@ -15,6 +15,7 @@ import { gameScreen, type FieldDoes } from '../src/ui/game.ts';
 import { conditions, moveOffers, moveTerms, neighbourWord, sendOffers, type Offer } from '../src/ui/offers.ts';
 import { outcome, toMove } from '../src/ui/outcome.ts';
 import { protocol } from '../src/ui/protocol.ts';
+import { tipWords } from '../src/ui/map-words.ts';
 import { installDom, show } from './dom.ts';
 import { END, lay, LOOSE, paper, PLAIN, playToTurn, reply, STRICT, withDie } from './table.ts';
 
@@ -437,9 +438,10 @@ test('о каждом из шести начальников — в его ро�
       assert.ok(page.text('panel').includes(words), `${name}: ${page.text('panel')}`);
     }
 
-    // Листок расписки на карте и подпись участка для чтения вслух.
-    const map = field({ ...noted(), game: with1({ owes: { to: ME, quarter: 2 } }) }).html();
-    assert.ok(map.includes(`>Расписка, ${name}: ${must} вам подпись</>`), name);
+    // Листок расписки на карте — подсказка под мышью — и подпись участка для чтения вслух.
+    const owing = with1({ owes: { to: ME, quarter: 2 } }), map = field({ ...noted(), game: owing }).html();
+    const slip = map.match(/"tip":"(slip-[^"]+)"/)?.[1];
+    assert.equal(tipWords(owing, slip!)!.now, `${name}: ${must} вам подпись.`);
     assert.ok(map.includes(`. ${name}: ${must} вам подпись"`), name);
 
     // Сосед уже принял зверя: причина в окне и жетон на карте.

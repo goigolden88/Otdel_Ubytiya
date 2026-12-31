@@ -29,6 +29,10 @@ export interface Aims {
   gather: { fit: readonly number[]; picked: readonly number[] } | null; // собрание: звери по выбору
 }
 
+// Все жетоны, которые стоят на карте.
+export const pillsOf = ({ sign, seats, station, chips }: Aims): readonly Aim[] =>
+  [...(sign ? [sign] : []), ...seats.values(), ...(station ? [station] : []), ...chips];
+
 export interface AimDoes {
   sign(id: number): void;
   repay(id: number): void;

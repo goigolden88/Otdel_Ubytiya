@@ -9,6 +9,7 @@ import { markNews, seenNews, unseen } from './news.ts';
 import { NEWS } from './data/news.ts';
 import { createParty, restoreParty, type Party } from './party.ts';
 import { erase, load, save } from './save.ts';
+import { tipsMemory } from './tips.ts';
 import { fill } from './ui/dom.ts';
 import { gameScreen, newView } from './ui/game.ts';
 import { newGameScreen, type Start } from './ui/new-game.ts';
@@ -23,6 +24,7 @@ type Screen = 'title' | 'new-game' | 'game' | 'protocol' | 'rules' | 'news' | 'r
 const root = document.querySelector<HTMLElement>('#app')!;
 const hints = hintMemory();
 const advice = adviceMemory();
+const tips = tipsMemory();
 // Советчик говорит о том же и подробнее: при нём подсказки первой партии молчат.
 const quiet: Hints = { ...hints, wants: (id) => !advice.on() && !party?.watch && hints.wants(id) };
 
@@ -83,13 +85,13 @@ const question = {
 };
 
 function build(screen: Screen): HTMLElement {
-  if (screen === 'new-game') return newGameScreen(start, back, advice.chosen() ? advice.on() : !hints.restorable() && !party);
+  if (screen === 'new-game') return newGameScreen(start, back, advice.chosen() ? advice.on() : !hints.restorable() && !party, tips);
   if (screen === 'report' && report) {
     const { game, watch = false, decisions } = report;
     return reportScreen(game, () => start({ players: game.players, own: null, adviser: advice.on(), watch }), toTitle, decisions);
   }
   // Начатая партия доигрывается по своим правилам (без расписок, если начата до них) — о них и речь.
-  if (screen === 'rules') return rulesScreen(hints, back, advice, section, party?.game.rules.options);
+  if (screen === 'rules') return rulesScreen(hints, back, advice, section, party?.game.rules.options, tips);
   if (screen === 'news') {
     const fresh = unseen(NEWS, seenNews());
     markNews(NEWS);
@@ -118,7 +120,7 @@ function build(screen: Screen): HTMLElement {
       open('rules');
     },
     report: finish,
-  }, quiet, view, advice);
+  }, quiet, view, advice, tips);
 }
 
 function draw(screen: Screen): void {

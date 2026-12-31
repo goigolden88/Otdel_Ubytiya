@@ -1,4 +1,5 @@
 import { CHIEFS, DISTRICTS, SMEZHNIK, TABLES, type Players } from '../data/tables.ts';
+import type { TipsMemory } from '../tips.ts';
 import { chiefPicture } from './beasts.ts';
 import { button, el, fill } from './dom.ts';
 import { seatPicture } from './map/pictures.ts';
@@ -29,8 +30,8 @@ function wish(id: string, title: string, note: string, on: boolean): { node: HTM
   return { box, node: el('label', 'adviser-choice', box, el('span', '', el('b', '', title), el('span', 'small', note))) };
 }
 
-// adviser — предложить ли советчика сразу.
-export function newGameScreen(onStart: (start: Start) => void, onBack: () => void, adviser = false): HTMLElement {
+// adviser — предложить ли советчика сразу. tips — подсказки под мышью: помнятся сразу, и без партии.
+export function newGameScreen(onStart: (start: Start) => void, onBack: () => void, adviser = false, tips: TipsMemory | null = null): HTMLElement {
   let bots: number = 3, own: number | null = null;
   const group = (label: string, className: string): HTMLElement => {
     const node = el('div', className);
@@ -67,9 +68,12 @@ export function newGameScreen(onStart: (start: Start) => void, onBack: () => voi
   ownLabel.id = 'ownLabel';
   const advised = wish('adviser', 'С советчиком', 'На каждом ходу подскажет, что сделать, и объяснит почему. Решаете вы.', adviser);
   const watched = wish('watch', 'Смотреть, как играют', 'Советчик сам ходит за вас. Забрать у него ход можно в любой миг.', false);
+  const named = tips && wish('tips', 'Подсказки на карте', 'Наведите мышь на любой предмет — игра скажет, что это и что с ним делают.', tips.on());
+  named?.node.classList.add('for-mouse');
+  named?.box.addEventListener('change', () => tips!.choose(named.box.checked));
   const screen = el('section', 'screen new-game',
     el('h1', 'heading', 'Новая партия'),
-    label, choices, summary, advised.node, watched.node, ownLabel, lands, fate,
+    label, choices, summary, advised.node, watched.node, ...(named ? [named.node] : []), ownLabel, lands, fate,
     el('div', 'actions',
       button('start', 'Принять участок', 'main', () => onStart({ players: (bots + 1) as Players, own, adviser: advised.box.checked, watch: watched.box.checked })),
       button('back', 'Назад', 'plain', onBack)),

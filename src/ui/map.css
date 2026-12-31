@@ -149,6 +149,7 @@
 .frame-dark { fill: var(--m-frame2); opacity: 0.28; }
 .frame-start { fill: var(--m-gold); opacity: 0.5; }
 .track-number { opacity: 0.6; }
+.map .track-side { fill: none; stroke: none; }
 .map .lap { fill: var(--m-gold); }
 .map .clip { stroke: var(--m-iron2); stroke-width: 1.7; }
 
@@ -269,6 +270,10 @@ button.advised, .choice.advised { outline: 3px solid var(--m-advice); outline-of
 .hint.on-map::after { content: ""; position: absolute; left: var(--tail, 50%); width: 0.75rem; height: 0.75rem; margin-left: -0.375rem; background: var(--ink); transform: rotate(45deg); }
 .hint.on-map.above::after { bottom: -0.375rem; }
 .hint.on-map.below::after { top: -0.375rem; }
+/* Что под мышью: бумажка у предмета; касаниям и кнопкам не мешает. */
+.tip { position: absolute; z-index: 1; display: grid; gap: 0.125rem; width: max-content; max-width: min(22rem, calc(100% - 0.75rem)); padding: 0.375rem 0.5rem; color: var(--ink); background: var(--sheet); border: 1px solid var(--ink); border-radius: 0.25rem; box-shadow: 0 2px 10px var(--m-shade); font-size: 0.875rem; line-height: 1.25; pointer-events: none; }
+.tip p { margin: 0; }
+.tip .tip-now { font-weight: 600; }
 .field .turn-line { flex: 1; font-size: 0.9375rem; line-height: 1.1; }
 .field .turn-line.long { font-size: 0.8125rem; }
 .field > .bar .bar-buttons { flex: none; }

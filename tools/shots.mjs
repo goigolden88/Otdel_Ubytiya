@@ -67,7 +67,7 @@ async function firstParty(context, url) {
   await game.click('#back');
   await game.click('#rules');
   await shoot(game, 'rules');
-  for (const id of ['map', 'actions', 'notes', 'die', 'paths', 'end']) await game.click(`#rules-${id} summary`);
+  for (const id of ['paths', 'points', 'notes', 'actions', 'die', 'map', 'end', 'faq']) await game.click(`#rules-${id} summary`);
   await shoot(game, 'rules-open');
   await game.click('#back');
   await startParty(game, 3);
