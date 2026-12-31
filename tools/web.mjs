@@ -15,9 +15,20 @@ function fail(why) {
   process.exit(1);
 }
 
+// Файл открывает браузер, и обёртки телефона вокруг него нет: код Capacitor в нём не сработал бы
+// ни разу, а весит 11 КБ. Вместо него — ответ «не телефон».
+const NO_PHONE = '\0no-phone';
+const noPhone = {
+  name: 'no-phone',
+  enforce: 'pre',
+  resolveId: (id) => (id.startsWith('@capacitor/') ? NO_PHONE : null),
+  load: (id) => (id === NO_PHONE ? 'export const Capacitor = { isNativePlatform: () => false }, App = {};' : null),
+};
+
 const { output } = await build({
   root: ROOT,
   logLevel: 'warn',
+  plugins: [noPhone],
   build: {
     write: false,
     modulePreload: false,

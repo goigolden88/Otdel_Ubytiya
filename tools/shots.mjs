@@ -11,7 +11,7 @@ import {
   BARGAINS, askToEnd, choiceFaults, creditorHas, giveNote, largeType, toMyTurn,
   DEALS, PAPERS, QUARTERS, RISKS, ROOT, choose, endTurn, hurryOn, litPlaces, look, measure, motionOver, nowOn, openComplaint, openDeal,
   openFolder, openGame as open, openRisk, passTurns, pieceId, playByAdvice, playToReport, quietRound, readCard,resizeTo, seeStep, serve, sign, startParty, toFinalAudit, watchSteps,
-  cardFaults, layOrders, playOrder, rivalHands, takeFaults, toTake, withOrders, withSeed, writeFolders,
+  cardFaults, layOrders, orderAdvice, playOrder, rivalHands, takeFaults, toTake, withOrders, withSeed, writeFolders,
 } from './play.mjs';
 
 const DIR    = path.join(ROOT, 'shots');
@@ -713,6 +713,65 @@ async function orders(url) {
   }
   await closePapers(wide);
 }
+
+// Советчик о приказах: окно «взять» (и первая партия без него — с подсказкой), путь к «Сыграть»,
+// обе просьбы ко мне и то же в наблюдении. Телефон — каким его видит человек, без прокрутки.
+async function orderAdviser(url) {
+  const { seed, bots } = orderAdvice(), PHONES = [[320, 568], [360, 640], [390, 844], [844, 390]];
+  const low = async (game, name) => {
+    await sleep(500);
+    for (const [width, height] of PHONES) {
+      await resizeTo(game, width, height);
+      await fits(game, name, width);
+      await game.page.screenshot(path.join(DIR, `${name}-low-${width}.png`));
+    }
+    await resizeTo(game, 1280, 800, false);
+    await fits(game, name, 1280);
+    await game.page.screenshot(path.join(DIR, `${name}-1280.png`));
+    await resizeTo(game, 390, 844);
+    console.log(`✓ ${name}`);
+  };
+  const first = await open(await browser.newContext(), withOrders(url, seed));
+  await startParty(first, bots);
+  await toTake(first);
+  await first.see('#window [data-hint="take"]');
+  await low(first, 'hint-take');
+  await closePapers(first);
+
+  const helped = await openGame(await browser.newContext(), withOrders(url, seed)), shown = new Set();
+  await startParty(helped, bots, { adviser: true });
+  await playByAdvice(helped, async ({ window: where, target }) => {
+    const card = /Сыграйте/.test(await helped.text('#advice .advice-what') ?? '');
+    const name = where === 'take' ? 'take' : card ? 'play' : /^(order|playOrder)-/.test(target ?? '') ? target.replace(/-.*/, '') : null;
+    if (!name || shown.has(name)) return;
+    shown.add(name);
+    await low(helped, `order-advice-${name}`);
+  });
+  await closePapers(helped);
+
+  const asked = await openGame(await browser.newContext(), withOrders(url, seed));
+  await startParty(asked, 3, { adviser: true });
+  await toMyTurn(asked);
+  for (const order of ['trip', 'candy']) {
+    await layOrders(asked, { hands: { 1: [order] }, hosts: [0], open: { 0: [{ id: 9041, thickness: 2, habits: ['whistle', 'stock'] }], 1: [{ id: 9051, thickness: 2 }], 2: [], 3: [] }, asks: { from: 1, case: 9051, order } });
+    await seeStep(asked, 'consent');
+    await low(asked, `order-advice-${order}`);
+  }
+  await closePapers(asked);
+
+  const watched = await openGame(await browser.newContext(), withOrders(url, seed)), seen = new Set();
+  await startParty(watched, bots, { watch: true });
+  await watched.click('#watchPause');
+  await watchSteps(watched, async ({ window: where, plan, line }) => {
+    const name = where === 'take' ? 'take' : /^Советчик\s*Играет/.test(plan ?? '') ? 'play' : seen.has('play') && !seen.has('played') && plan ? 'played' : /приказ/i.test(line) && plan ? 'taken' : null;
+    if (!name || seen.has(name)) return !seen.has('played');
+    seen.add(name);
+    await low(watched, `order-watch-${name}`);
+    return name !== 'played';
+  });
+  await closePapers(watched);
+}
+
 // Просьбы приказом: три условия на листе и в окне, «Командировка» — какое дело, кто подпишет и что
 // вышло, и обе просьбы ко мне.
 async function favours(game) {
@@ -774,7 +833,8 @@ async function secondSpecial(game) {
   await openRisk(game, { kind: 'force', case: 9001 });
 }
 
-// npm run shots -- dogovor: только договор под расписку; prikazy — только приказы.
+// npm run shots -- dogovor: только договор под расписку; prikazy — только приказы; sovet — из
+// приказов только советчик.
 const part = process.argv[2];
 let server, browser;
 
@@ -864,12 +924,13 @@ try {
   fs.mkdirSync(DIR, { recursive: true });
   server  = await serve();
   browser = await launch();
-  if (!['dogovor', 'prikazy'].includes(part)) await everything();
-  if (part !== 'prikazy') {
+  if (!['dogovor', 'prikazy', 'sovet'].includes(part)) await everything();
+  if (!['prikazy', 'sovet'].includes(part)) {
     await bargain(server.url);
     await owed(server.url);
   }
-  if (part !== 'dogovor') await orders(server.url);
+  if (!['dogovor', 'sovet'].includes(part)) await orders(server.url);
+  if (part !== 'dogovor') await orderAdviser(server.url);
   if (problems.length) throw new Error(`снимки готовы, но:\n  ${problems.join('\n  ')}`);
   console.log('\n✓ Снимки — в shots/');
 } catch (e) {

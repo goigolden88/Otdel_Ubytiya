@@ -16,8 +16,8 @@ import { chief, points } from './words.ts';
 
 export type HintId =
   'extra' | 'sign' | 'zone' | 'door' | 'pennant' | 'special' | 'raid' | 'folders' | WindowHint;
-// …а эти — в окне: печать после броска, просьба соседа и просьба под расписку.
-export type WindowHint = 'seal' | 'consent' | 'note';
+// …а эти — в окне: печать после броска, просьба соседа, просьба под расписку и какой приказ взять.
+export type WindowHint = 'seal' | 'consent' | 'note' | 'take';
 
 // Самовывоз показывают, когда он уже берёт хоть столько дел; а он, выезд и приписка —
 // не с первого хода: всё разом не запомнить.
@@ -38,6 +38,7 @@ export const HINT_TEXTS: Readonly<Record<Exclude<HintId, 'door'>, string>> = {
   seal: 'Кубик брошен, а печать ещё меняет исход. Платить не обязательно.',
   consent: `Согласитесь — вам ${points(NUMBERS.hostGain)}, откажете — ничего не потеряете.`,
   note: 'Расписка — обещание. Половина соседей держит слово.',
+  take: 'Приказ сыграете в любой свой ход, даром. Берите нужное вашему пути.',
 };
 
 export const doorText = (who: string): string => `${who}: дверь закрывали — там может быть папка. Проверить — «Кляуза».`;

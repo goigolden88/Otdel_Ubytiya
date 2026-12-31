@@ -141,13 +141,13 @@ function turnMove(g: Game, seat: number, bot: Bot, word: Word, random: Random): 
   };
   for (const move of turnChoice(g, score)) {
     // «Задним числом» — столько ходов, сколько есть вторых особых: новичок выбирает из них наугад.
-    if (move.kind === 'play' && move.order === 'backdate') for (const parts of seconds(g, seat, bot, word)) weigh(move, worthOf(parts));
+    if (move.kind === 'play' && move.order === 'backdate') for (const { parts } of seconds(g, seat, bot, word)) weigh(move, worthOf(parts));
     else weigh(move, score(move));
   }
   if (!good.length) return { kind: 'end' };
-  // «Командировкой» и новичок просит не наугад, а лидера — если больше некого: расписка его усилит.
-  const errands = best.filter(isErrand);
-  if (errands.length) return errands.find(({ to }) => to !== leaderFor(g, seat)) ?? errands[0]!;
+  // «Командировкой» и новичок просит не наугад.
+  const errand = errandOf(g, seat, best);
+  if (errand) return errand;
   const from = next(random) < bot.slip ? good : best;
   const move = from[below(random, from.length)]!;
   // Дверь закрыл — а папку кладёт не всегда: соперник пусть гадает.
@@ -157,10 +157,15 @@ function turnMove(g: Game, seat: number, bot: Bot, word: Word, random: Random): 
 type Errand = FavourPlay & { order: 'trip' };
 const isErrand = (move: Move): move is Errand => move.kind === 'play' && move.order === 'trip';
 
+// Среди равных просьб о «Командировке» — не к лидеру, если есть к кому ещё: расписка его усилит.
+export function errandOf(g: Game, seat: number, equal: readonly Move[]): Move | null {
+  const errands = equal.filter(isErrand);
+  return errands.find(({ to }) => to !== leaderFor(g, seat)) ?? errands[0] ?? null;
+}
+
 // Из чего бот выбирает. Действия кончились, а «Командировка» выгодна — сперва она: приказ в ходу
 // один. «Задним числом» сыграно — второе особое, ради которого играли: иначе приказ пропал.
-function turnChoice(g: Game, score: (move: Move) => number): Move[] {
-  const all = legalMoves(g);
+export function turnChoice(g: Game, score: (move: Move) => number, all = legalMoves(g)): Move[] {
   const first = all.filter((move) => isErrand(move) || (g.turn!.played === 'backdate' && isSecond(move))).filter((move) => score(move) > 0);
   return first.length ? first : all;
 }
@@ -171,20 +176,20 @@ const isSecond = (move: Move): boolean => ['force', 'meeting', 'raid', 'move', '
 
 // Вторые особые, которые открыл бы приказ, — с их оценкой: сам по себе он ничего не стоит. Первого
 // ещё не было — играть рано.
-function seconds(g: Game, seat: number, bot: Bot, word: Word): Part[][] {
+export function seconds(g: Game, seat: number, bot: Bot, word: Word): { move: Move; parts: Part[] }[] {
   const turn = g.turn!;
   if (turn.specials.length < g.rules.options.specialsPerTurn || turn.specials.some(isPaper)) return [];
   const after: Game = { ...g, turn: { ...turn, played: 'backdate' } }, score = scorer(after, seat, bot, word);
   const price: Part = { why: 'hold', amount: -holdPrice(g, seat) - BACKDATE_SPARE };
   return legalMoves(after).filter(isSecond).flatMap((move) => {
     const parts = score(move);
-    return parts ? [[...parts, price]] : [];
+    return parts ? [{ move, parts: [...parts, price] }] : [];
   });
 }
 
 // Дело участка, которое сейчас закроется выездом или переселением, — сперва толще и дороже: бумаги
 // это не прибавит. Самое тонкое — только под конец года.
-function certified(g: Game, seat: number, move: Move): Move | null {
+export function certified(g: Game, seat: number, move: Move): Move | null {
   const turn = g.turn!, { maxThickness } = g.rules.numbers;
   if (turn.played || turn.specials.length >= g.rules.options.specialsPerTurn || !district(g, seat).hand.some(({ order }) => order === 'certificate')) return null;
   if (move.kind !== 'force' && move.kind !== 'move') return null;
@@ -387,7 +392,7 @@ export function scorer(g: Game, seat: number, bot: Bot, word: Word = 'honest'): 
   const order = (move: Play): Part[] | null => {
     switch (move.order) {
       case 'backdate':
-        return seconds(g, seat, bot, word).reduce<Part[] | null>((a, b) => (a && worthOf(a) >= worthOf(b) ? a : b), null);
+        return seconds(g, seat, bot, word).map(({ parts }) => parts).reduce<Part[] | null>((a, b) => (a && worthOf(a) >= worthOf(b) ? a : b), null);
       case 'trip':
         return trip(move.case);
       case 'certificate':
