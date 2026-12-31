@@ -129,6 +129,7 @@ export function story(was: Game, now: Game): Step[] {
         out.push({ actor, kind: 'complaint', seat: e.seat, to: e.target });
         break;
       case 'played': {
+        if (e.order === 'trip' || e.order === 'candy') break; // просьбы видны подписью и переездом
         const spot = e.case === undefined ? undefined : spots.get(e.case);
         if (spot && e.order === 'certificate') spot.case = certified(now.rules.numbers, spot.case, e.to === e.seat);
         if (spot && e.order === 'void') spot.case = withoutExtra(spot.case);
