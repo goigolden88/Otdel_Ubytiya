@@ -7,7 +7,7 @@ import { RISK_TEXTS } from '../data/risk.ts';
 import { ME, mySealAsk } from '../party.ts';
 import { rollBonus, rollChance, rollFrom } from '../rules/game.ts';
 import { raidCases } from '../rules/moves.ts';
-import { caseValue, district, findCase, jubileeValue, raidValue } from '../rules/state.ts';
+import { caseValue, district, findCase, jubileeValue, raidValue, signsNeeded } from '../rules/state.ts';
 import type { Case, Game, LogEntry, Move, Numbers, PointsFor, Venture } from '../rules/types.ts';
 import { THICKNESS } from './case.ts';
 import { opening } from './log.ts';
@@ -219,7 +219,7 @@ export function outcome(before: Game, after: Game, bet: Venture): Outcome {
       if (e.kind === 'points' && e.seat !== ME) out.changes.push(`${chief(e.seat, after)}: ${points(e.amount)}`);
     }
     const thicker = id === null ? null : findCase(after, ME, id);
-    if (thicker) out.changes.push(`${caseText(after, thicker.case).name}: дело теперь ${THICKNESS[thicker.case.thickness]}, подписей нужно ${thicker.case.thickness}`);
+    if (thicker) out.changes.push(`${caseText(after, thicker.case).name}: дело теперь ${THICKNESS[thicker.case.thickness]}, подписей нужно ${signsNeeded(thicker.case)}`);
     if (fewer) out.changes.push(fewerActions(fewer));
     if (!out.changes.length) out.changes.push('Ничего не изменилось');
   } else {

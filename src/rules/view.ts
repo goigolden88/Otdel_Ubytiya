@@ -28,8 +28,9 @@ export function handView(g: Game, me: number, seat: number): HandView {
   return { open: kinds(true), closed: secret.length, secret: seat === me || g.result ? secret : null };
 }
 
-// Журнал глазами игрока: что чужие делали за дверью и что взяли вслепую, не показано, пока партия
-// не кончена.
+// Журнал глазами игрока: что чужие делали за дверью, что взяли вслепую и что изъяли друг у друга, не
+// показано, пока партия не кончена. Об изъятом у меня самого я знаю.
 export function visibleLog(g: Game, me: number): LogEntry[] {
-  return g.result ? g.log : g.log.filter((e) => (e.kind !== 'safe' && e.kind !== 'inbox') || e.seat === me);
+  return g.result ? g.log : g.log.filter((e) => (e.kind === 'safe' || e.kind === 'inbox' ? e.seat === me
+    : e.kind !== 'seized' || e.seat === me || e.from === me));
 }

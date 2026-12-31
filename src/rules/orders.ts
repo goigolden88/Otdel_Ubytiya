@@ -1,16 +1,18 @@
 // Приказы (У-27…У-30): колода, Доска, «Входящие», рука и сыгранная карта. Без ключа
-// options.cards колоды нет, и случая партии здесь не трогают. «Командировка», «Коробка конфет» и
-// «Выемка» в колоде уже есть, а сыграть их пока нельзя.
+// options.cards колоды нет, и случая партии здесь не трогают. Просьбы к соседу — «Командировка» и
+// «Коробка конфет» — рядом с обычной: условия в moves.ts, ответ в game.ts; отсюда у них только карта.
 
 import type { VetoKind } from '../data/court.ts';
 import type { OrderKind } from '../data/orders.ts';
-import { deck, shuffle } from './random.ts';
+import { below, deck, shuffle } from './random.ts';
 import {
   changeSeals, district, isLast, isSmezhnik, isThick, isVetoed, note, replaceCase, signsToGo, takeCase, withoutExtra,
 } from './state.ts';
-import type { Case, Game, Move, Special, Turn } from './types.ts';
+import type { Case, Favour, Game, HeldOrder, Move, Special, Turn } from './types.ts';
 
 type Play = Extract<Move, { kind: 'play' }>;
+export type FavourPlay = Extract<Play, { order: Favour }>;
+export const isFavour = (move: Play): move is FavourPlay => move.order === 'trip' || move.order === 'candy';
 
 // ── Колода ──
 
@@ -117,6 +119,16 @@ function whyNotVoid(g: Game, seat: number, id: number | null): string | null {
   return !vetoes(g, seat).length && district(g, seat).open.some((c) => c.extra) ? 'вето на вас нет, а лишняя подпись есть: назовите дело' : null;
 }
 
+// Закрытые приказы участка: только их и изымают.
+const closedOf = (g: Game, seat: number): HeldOrder[] => district(g, seat).hand.filter(({ open }) => !open);
+
+function whyNotSeize(g: Game, seat: number, target: number): string | null {
+  if (!Number.isInteger(target) || !g.districts[target] || target === seat) return 'изымают у другого начальника';
+  if (isSmezhnik(g, target)) return 'у «Смежника» изымать нечего: приказов он не держит';
+  if (isLast(g)) return 'в последнем квартале приказов не изымают';
+  return closedOf(g, target).length ? null : 'закрытых приказов у соперника нет';
+}
+
 export function whyNotPlay(g: Game, turn: Turn, move: Play): string | null {
   const { seat } = turn;
   if (!district(g, seat).hand.some(({ order }) => order === move.order)) return 'такого приказа на руке нет';
@@ -128,31 +140,43 @@ export function whyNotPlay(g: Game, turn: Turn, move: Play): string | null {
       return whyNotCertificate(g, seat, move.case);
     case 'void':
       return whyNotVoid(g, seat, move.from);
+    case 'seize':
+      return whyNotSeize(g, seat, move.target);
     case 'trip':
     case 'candy':
-    case 'seize':
-      return 'ещё не готово';
+      return null;                          // остальное — о соседе: whyNotFavour в moves.ts
   }
 }
 
+// Все, кроме просьб к соседу.
 export function playMoves(g: Game, turn: Turn): Move[] {
   const own = district(g, turn.seat), held = new Set(own.hand.map(({ order }) => order));
   const all: Play[] = [];
   if (held.has('backdate')) all.push({ kind: 'play', order: 'backdate' });
   if (held.has('certificate')) for (const { open } of g.districts) for (const c of open) all.push({ kind: 'play', order: 'certificate', case: c.id });
   if (held.has('void')) all.push({ kind: 'play', order: 'void', from: null }, ...own.open.map((c): Play => ({ kind: 'play', order: 'void', from: c.id })));
+  if (held.has('seize')) all.push(...g.districts.map((_, target): Play => ({ kind: 'play', order: 'seize', target })));
   return all.filter((move) => whyNotPlay(g, turn, move) === null);
 }
 
-// Ответ — дело, на котором все подписи уже собраны, если приказ снял лишнюю: его закрывает game.ts.
-export function playOrder(g: Game, seat: number, move: Play): Case | null {
-  const { hand } = district(g, seat), { order } = move;
+// Карта ушла с руки в сброс, приказ этого хода сыгран.
+export function spendOrder(g: Game, seat: number, order: OrderKind): void {
+  const { hand } = district(g, seat);
   // Из двух одинаковых уходит закрытый: открытый все и так видели.
   const shut = hand.findIndex((held) => held.order === order && !held.open);
   hand.splice(shut < 0 ? hand.findIndex((held) => held.order === order) : shut, 1);
   g.discard.push(order);
   g.turn!.played = order;
+}
+
+// Ответ — дело, на котором все подписи уже собраны, если приказ снял лишнюю: его закрывает game.ts.
+export function playOrder(g: Game, seat: number, move: Exclude<Play, FavourPlay>): Case | null {
+  const { order } = move;
+  spendOrder(g, seat, order);
   switch (move.order) {
+    case 'seize':
+      seize(g, seat, move.target);
+      return null;
     case 'certificate':
       certify(g, seat, move.case);
       return null;
@@ -162,6 +186,16 @@ export function playOrder(g: Game, seat: number, move: Play): Case | null {
       note(g, { kind: 'played', seat, order });
       return null;
   }
+}
+
+// Какой из закрытых — решает случай партии; на новой руке приказ тоже закрыт.
+function seize(g: Game, seat: number, target: number): void {
+  const closed = closedOf(g, target), held = closed[below(g.random, closed.length)]!, { hand } = district(g, target);
+  hand.splice(hand.indexOf(held), 1);
+  district(g, seat).hand.push(held);
+  note(g, { kind: 'played', seat, order: 'seize', to: target });
+  note(g, { kind: 'seized', seat, from: target, order: held.order });
+  changeSeals(g, target, g.rules.numbers.seizeSeals, 'order');
 }
 
 function certify(g: Game, seat: number, id: number): void {

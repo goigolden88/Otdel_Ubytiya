@@ -58,6 +58,7 @@ export function botMove(game: Game, style: BotStyle, word: Word = wordOf(game, g
       return { kind: 'risk', take: next(random) < bot.slip ? next(random) < 0.5 : worth };
     }
     case 'consent': {
+      if (ask.order) return { kind: 'consent', answer: 'accept' }; // печать за приказ не просят
       const c = findCase(game, ask.from, ask.case)!.case;
       // Обещанная подпись дороже печати: под расписку принимают и толстое дело.
       if (ask.note || !asksFee(game, ask.from, ask.seat, c)) return { kind: 'consent', answer: 'accept' };

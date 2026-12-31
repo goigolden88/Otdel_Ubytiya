@@ -96,6 +96,8 @@ const biggest = (parts: Choice['parts']): Reason | null =>
 
 // Просят принять зверя под расписку.
 const isNoted = (g: Game): boolean => g.ask!.kind === 'consent' && g.ask!.note === true;
+// Просят приказом: условия другие, и прежние слова о них неправда.
+const isOrdered = (g: Game): boolean => g.ask!.kind === 'consent' && g.ask!.order !== undefined;
 // Сколько обещанных подписей это место уже поставило. Больше о слове соседа советчик не знает.
 const kept = (g: Game, seat: number): number => g.log.filter((e) => e.kind === 'repaid' && e.seat === seat).length;
 
@@ -128,6 +130,7 @@ export function whatWords(g: Game, move: Move): string {
     case 'seal':
       return g.ask!.kind === 'auditSeal' ? 'Отбейтесь печатью' : 'Доплатите печатью';
     case 'consent':
+      if (isOrdered(g)) return '';          // о приказах — позже, как и ниже
       return move.answer === 'accept' ? `Примите зверя${isNoted(g) ? ' под расписку' : ''}` : move.answer === 'fee' ? 'Примите, но за печать' : 'Откажите соседу';
     case 'repay':
       return `Подпишите по расписке: ${nameOf(g, move.case)}, сосед ${chief(district(g, seatOf(g)).owes!.to, g)}`;
@@ -259,6 +262,7 @@ function whyAnswer(g: Game, move: Turn<'risk' | 'seal' | 'consent'>): string {
       return `Проверка нашла выдумки, но печать её остановит, и папки целы. Без печати заберут папок — ${lost}, и ещё ${points(-n.auditFee)}.`;
     }
     case 'consent': {
+      if (isOrdered(g)) return '';
       const c = findCase(g, ask.from, ask.case)!.case, theirs = signed(moveValue(g, c, ask.note)), mine = signed(n.hostGain);
       if (ask.note && move.kind === 'consent') return whyNoted(g, move.answer, ask.from, theirs);
       if (move.kind === 'consent' && move.answer === 'accept') return `Вам ${points(n.hostGain)} даром: у вас зверь законен, дела на него не заведут. Соседу ${theirs} и договор.`;

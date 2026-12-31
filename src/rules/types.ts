@@ -106,16 +106,21 @@ export type Bet = Extract<RollFor, { for: 'force' | 'meeting' | 'raid' }>;
 // …и вместе с ними — рисковая карта квартала.
 export type Venture = Bet | Extract<RollFor, { for: 'risk' }>;
 
+// Приказы, о которых спрашивают соседа: сыграны они, только когда он согласен.
+export type Favour = Extract<OrderKind, 'trip' | 'candy'>;
+
 export type Ask =
   | { kind: 'turn'; seat: number }
   | { kind: 'take'; seat: number }        // какой приказ взять: до дел хода, отказаться нельзя
   | { kind: 'risk'; seat: number; gain: number; loss: number }
   | { kind: 'rollSeal'; seat: number; die: number; bonus: number; cost: number; roll: RollFor }
   | { kind: 'auditSeal'; seat: number; die: number; by: number | null }
-  | { kind: 'consent'; seat: number; from: number; case: number; note?: true }; // note — под расписку
+  // note — под расписку; order — просят приказом: «Конфеты» о переселении, «Командировка» о подписи
+  | { kind: 'consent'; seat: number; from: number; case: number; note?: true; order?: Favour };
 
 // accept — на предложенных условиях; fee — за печать, она же вместо расписки;
 // noDeal — хозяин просил печать, а сосед её не дал: для партии — тот же отказ.
+// На просьбу приказом отвечают только accept и refuse.
 export type ConsentAnswer = 'accept' | 'fee' | 'refuse' | 'noDeal';
 
 export type Move =
@@ -129,7 +134,9 @@ export type Move =
   | { kind: 'door'; folder: boolean }     // закрыть дверь: папка в сейф или ничего
   | { kind: 'complaint'; target: number; safe: boolean } // на отчёт или на сейф
   | { kind: 'send'; case: number; to: number }
-  | { kind: 'play'; order: 'backdate' | 'trip' | 'candy' | 'seize' }
+  | { kind: 'play'; order: 'backdate' }
+  | { kind: 'play'; order: Favour; case: number; to: number } // какое дело и у кого из соседей просят
+  | { kind: 'play'; order: 'seize'; target: number } // у кого изъять закрытый приказ
   | { kind: 'play'; order: 'certificate'; case: number } // открытое дело участка, своё или соперника
   | { kind: 'play'; order: 'void'; from: number | null } // с какого дела снять лишнюю подпись; null — снять вето, а нет их — печать
   | { kind: 'end' }
@@ -163,6 +170,7 @@ export type LogEntry =
   | { kind: 'drawn'; seat: number; case: Case; zone: number | null; crowded: number | null; settled: boolean }
   | { kind: 'riskAnswer'; seat: number; take: boolean }
   | { kind: 'turn'; seat: number; actions: number }
+  // Подпись соседа по «Командировке» — тоже она, с местом того, чьё дело: чья рука, сказано в played
   | { kind: 'signed'; seat: number; case: number; signs: number }
   | { kind: 'roll'; seat: number; what: RollFor['for']; die: number; bonus: number }
   | { kind: 'rollResult'; seat: number; what: RollFor['for']; success: boolean }
@@ -171,8 +179,8 @@ export type LogEntry =
   | { kind: 'court'; seat: number; card: number; until: number; case: number; lost: boolean }
   | { kind: 'consequence'; seat: number; card: number; case: number | null }
   | { kind: 'raidFailed'; seat: number; zone: number; seals: number }
-  | { kind: 'asked'; seat: number; to: number; case: number; note?: true }
-  | { kind: 'consent'; seat: number; from: number; case: number; answer: ConsentAnswer }
+  | { kind: 'asked'; seat: number; to: number; case: number; note?: true; order?: Favour }
+  | { kind: 'consent'; seat: number; from: number; case: number; answer: ConsentAnswer; order?: Favour }
   | { kind: 'moved'; seat: number; to: number; case: number; fee: boolean; note?: true }
   | { kind: 'repaid'; seat: number; to: number; case: number; signs: number } // своей записи signed у неё нет
   | { kind: 'noteVoid'; seat: number; to: number } // расписка погасла без подписи и без иска
@@ -184,8 +192,10 @@ export type LogEntry =
   | { kind: 'took'; seat: number; order: OrderKind } // с Доски — видят все
   | { kind: 'tookBlind'; seat: number }   // из «Входящих» — это тоже видят все…
   | { kind: 'inbox'; seat: number; order: OrderKind } // …а что там было: чужому — visibleLog (view.ts)
-  // to и case — чьё дело и какое; veto — какие вето сняты. Печать — следом, записью seals
+  // to и case — чьё дело и какое, а у приказов с соседом to — он сам; veto — какие вето сняты.
+  // Печать — следом, записью seals
   | { kind: 'played'; seat: number; order: OrderKind; to?: number; case?: number; veto?: VetoKind[] }
+  | { kind: 'seized'; seat: number; from: number; order: OrderKind } // что изъято: знают двое, остальным — visibleLog
   | { kind: 'burnt'; seat: number; orders: OrderKind[] } // не сыграно до конца года
   | { kind: 'safeOpened'; seat: number; by: number | null; lost: number }
   | { kind: 'complaint'; seat: number; target: number; safe: boolean }

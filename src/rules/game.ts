@@ -11,15 +11,15 @@ import { PENALTIES } from '../data/penalty.ts';
 import { TABLES, type Players } from '../data/tables.ts';
 import { stepGain } from './ladder.ts';
 import { raidCases, specialCost, whyNot } from './moves.ts';
-import { askOrder, burnHands, dealOrders, playOrder, renewBoard, takeOrder, takesOrder } from './orders.ts';
+import { askOrder, burnHands, dealOrders, isFavour, playOrder, renewBoard, spendOrder, takeOrder, takesOrder } from './orders.ts';
 import { below, createRandom, deck, DIE_FACES, next, rollDie, sample, shuffle } from './random.ts';
 import {
-  caseValue, changeSeals, copyGame, district, findCase, gain, isEvent, isLast, isSmezhnik,
+  candyValue, caseValue, changeSeals, copyGame, district, findCase, gain, isEvent, isLast, isSmezhnik,
   jubileeValue, moveValue, note, putCase, raidValue, replaceCase, signsToGo, takeCase, withoutExtra, yearEnd,
 } from './state.ts';
 import type {
   Ask, Case, ClosedBy, ConsentAnswer, ConsequenceRule, CourtRule, DecidedBy, District, EventRule, Game,
-  Ladders, Move, Numbers, OrderRule, PenaltyRule,RollFor, Rules, Special, Step,
+  Favour, Ladders, Move, Numbers, OrderRule, PenaltyRule,RollFor, Rules, Special, Step,
 } from './types.ts';
 
 // ── Создание ──
@@ -264,12 +264,14 @@ function drawCard(g: Game, seat: number): void {
 }
 
 // Зверь убыл — любым способом: баллы, счёт убывших, личный план. Всё — участку seat, а ходит
-// не всегда он: подпись по расписке закрывает дело кредитора. noted — переселён под расписку.
-function close(g: Game, seat: number, c: Case, by: ClosedBy, noted = false): void {
+// не всегда он: подпись по расписке закрывает дело кредитора. terms — на каких условиях переселён.
+type Terms = 'free' | 'fee' | 'note' | 'candy';
+function close(g: Game, seat: number, c: Case, by: ClosedBy, terms: Terms = 'free'): void {
   const { numbers } = g.rules;
   const d = district(g, seat);
   note(g, { kind: 'closed', seat, case: c, by });
-  gain(g, seat, by === 'move' ? moveValue(g, c, noted) :by === 'raid' ? raidValue(g, c) : caseValue(g, c), by);
+  const moved = () => (terms === 'candy' ? candyValue(g, c) : moveValue(g, c, terms === 'note'));
+  gain(g, seat, by === 'move' ? moved() : by === 'raid' ? raidValue(g, c) : caseValue(g, c), by);
   // Переселённое дело не закрыто, а передано соседу: юбилей архива его не считает.
   if (by !== 'move') gain(g, seat, jubileeValue(g, c), 'jubilee');
   d.departed++;
@@ -334,11 +336,7 @@ function takeTurn(g: Game, seat: number, move: Move): void {
       turn.actions--;
       turn.signed++;
       const { case: c } = findCase(g, seat, move.case)!;
-      const signed: Case = { ...c, signs: c.signs + 1 };
-      note(g, { kind: 'signed', seat, case: c.id, signs: signed.signs });
-      if (signsToGo(signed)) return replaceCase(g, seat, signed);
-      takeCase(g, seat, c.id);
-      return close(g, seat, signed, 'sign');
+      return putSigns(g, seat, { ...c, signs: c.signs + 1 });
     }
     case 'force':
       spend(g, 'force');
@@ -349,13 +347,8 @@ function takeTurn(g: Game, seat: number, move: Move): void {
     case 'raid':
       spend(g, 'raid');
       return roll(g, seat, { for: 'raid', zone: move.zone });
-    case 'move': {
-      const terms = move.note ? { note: true } as const : {};
-      note(g, { kind: 'asked', seat, to: move.to, case: move.case, ...terms });
-      if (isSmezhnik(g, move.to)) return relocate(g, seat, move.to, move.case, 'fee');
-      g.ask = { kind: 'consent', seat: move.to, from: seat, case: move.case, ...terms };
-      return;
-    }
+    case 'move':
+      return askNeighbour(g, seat, move.to, move.case, move.note ? { note: true } : {});
     case 'repay':
       return repay(g, seat, move.case);
     case 'folder': {
@@ -382,6 +375,8 @@ function takeTurn(g: Game, seat: number, move: Move): void {
       return note(g, { kind: 'sent', seat, to: move.to, case: c.id });
     }
     case 'play': {
+      // Приказ с просьбой пока на руке: сыграет его согласие.
+      if (isFavour(move)) return askNeighbour(g, seat, move.to, move.case, { order: move.order });
       // Сняли лишнюю подпись, а остальные собраны — дело закрыто тут же.
       const ready = playOrder(g, seat, move);
       if (ready) close(g, seat, ready, 'sign');
@@ -390,17 +385,49 @@ function takeTurn(g: Game, seat: number, move: Move): void {
   }
 }
 
-// ── Переселение ──
+// ── Просьба к соседу ──
 
-function answerNeighbour(g: Game, ask: Extract<Ask, { kind: 'consent' }>, answer: ConsentAnswer): void {
-  const { seat: to, from: seat, case: id } = ask;
-  note(g, { kind: 'consent', seat: to, from: seat, case: id, answer });
-  if (answer === 'refuse' || answer === 'noDeal') g.turn!.refused = true;
-  // «За печать» на просьбу под расписку — печать вместо неё, и сделка обычная.
-  else relocate(g, seat, to, id, answer === 'fee' ? 'fee' : ask.note ? 'note' : 'free');
+function askNeighbour(g: Game, seat: number, to: number, id: number, terms: { note?: true; order?: Favour }): void {
+  note(g, { kind: 'asked', seat, to, case: id, ...terms });
+  if (isSmezhnik(g, to)) return relocate(g, seat, to, id, terms.order === 'candy' ? 'candy' : 'fee');
+  g.ask = { kind: 'consent', seat: to, from: seat, case: id, ...terms };
 }
 
-function relocate(g: Game, seat: number, to: number, id: number, terms: 'free' | 'fee' | 'note'): void {
+function answerNeighbour(g: Game, ask: Extract<Ask, { kind: 'consent' }>, answer: ConsentAnswer): void {
+  const { seat: to, from: seat, case: id, order } = ask;
+  note(g, { kind: 'consent', seat: to, from: seat, case: id, answer, ...(order ? { order } : {}) });
+  if (answer === 'refuse' || answer === 'noDeal') g.turn!.refused = true;
+  else if (order === 'trip') signByTrip(g, seat, to, id);
+  // «За печать» на просьбу под расписку — печать вместо неё, и сделка обычная.
+  else relocate(g, seat, to, id, order ?? (answer === 'fee' ? 'fee' : ask.note ? 'note' : 'free'));
+}
+
+// «Командировка»: сосед подписал дело участка seat, а тот ему должен — как под расписку.
+function signByTrip(g: Game, seat: number, to: number, id: number): void {
+  spendOrder(g, seat, 'trip');
+  note(g, { kind: 'played', seat, order: 'trip', to, case: id });
+  giveNote(g, seat, to);
+  const { case: c } = findCase(g, seat, id)!;
+  putSigns(g, seat, { ...c, signs: c.signs + g.rules.numbers.tripSigns });
+}
+
+// Подпись легла на дело участка seat; последняя — дело закрыто.
+function putSigns(g: Game, seat: number, signed: Case): void {
+  note(g, { kind: 'signed', seat, case: signed.id, signs: signed.signs });
+  if (signsToGo(signed)) return replaceCase(g, seat, signed);
+  takeCase(g, seat, signed.id);
+  close(g, seat, signed, 'sign');
+}
+
+function giveNote(g: Game, seat: number, to: number): void {
+  district(g, seat).owes = { to, quarter: g.quarter + 1 }; // следующий ход — в следующем квартале
+}
+
+function relocate(g: Game, seat: number, to: number, id: number, terms: Terms): void {
+  if (terms === 'candy') {
+    spendOrder(g, seat, 'candy');
+    note(g, { kind: 'played', seat, order: 'candy', to, case: id });
+  }
   spend(g, 'move');
   const me = district(g, seat), host = district(g, to), fee = terms === 'fee', noted = terms === 'note';
   const c = takeCase(g, seat, id);
@@ -409,11 +436,12 @@ function relocate(g: Game, seat: number, to: number, id: number, terms: 'free' |
   host.hosted++;
   host.residents.push({ ...withoutExtra(c), signs: 0 }); // на новом месте дело заводят с чистого листа
   me.contracts++;
-  if (noted) me.owes = { to, quarter: g.quarter + 1 }; // следующий ход — в следующем квартале
-  close(g, seat, c, 'move', noted);
+  if (noted) giveNote(g, seat, to);
+  close(g, seat, c, 'move', terms);
   if (isSmezhnik(g, to)) return;            // автомат: ни баллов, ни печатей
   gain(g, to, g.rules.numbers.hostGain, 'host');
   if (fee) changeSeals(g, to, 1, 'fee');
+  if (terms === 'candy') changeSeals(g, to, g.rules.numbers.candySeals, 'order');
 }
 
 // ── Расписка ──

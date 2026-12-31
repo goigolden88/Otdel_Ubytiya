@@ -9,7 +9,7 @@ import { act, newGame } from './rules/game.ts';
 import { legalMoves } from './rules/moves.ts';
 import { createRandom, next, sample, shuffle } from './rules/random.ts';
 import { isLast } from './rules/state.ts';
-import type { Ask, Game, Move, Venture } from './rules/types.ts';
+import type { Ask, Favour, Game, Move, Venture } from './rules/types.ts';
 
 export const ME = 0;
 
@@ -169,10 +169,12 @@ export const myRiskAsk = (g: Game): boolean => g.ask?.kind === 'risk' && g.ask.s
 export const cardWaits = ({ game, read }: Party): boolean =>
   !game.result && game.quarter !== read && (game.event !== null || isLast(game));
 
-// Сосед просит принять зверя; note — под расписку.
-export function myConsentAsk(g: Game): { from: number; case: number; note?: true } | null {
+// Сосед просит принять зверя; note — под расписку, order — приказом: «Конфетами» о том же, а
+// «Командировкой» о подписи на его деле.
+export function myConsentAsk(g: Game): { from: number; case: number; note?: true; order?: Favour } | null {
   const { ask } = g;
-  return ask?.kind === 'consent' && ask.seat === ME ? { from: ask.from, case: ask.case, ...(ask.note ? { note: true } : {}) } : null;
+  return ask?.kind === 'consent' && ask.seat === ME
+    ? { from: ask.from, case: ask.case, ...(ask.note ? { note: true } : {}), ...(ask.order ? { order: ask.order } : {}) } : null;
 }
 
 // Я пожаловался на сейф, и не хватило одного.

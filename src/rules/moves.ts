@@ -1,9 +1,9 @@
 // Что можно ответить на текущий вопрос. whyNot — причина отказа словами,
 // legalMoves — все ответы; оба стоят на одних и тех же проверках.
 
-import { isPaper, playMoves, takeMoves, whyNotPlay, whyNotTake } from './orders.ts';
+import { isFavour, isPaper, playMoves, takeMoves, whyNotPlay, whyNotTake, type FavourPlay } from './orders.ts';
 import {
-  district, findCase, isEvent, isLast, isLawful, isSmezhnik, isVetoed, neighbours, workplaces,
+  district, findCase, isEvent, isLast, isLawful, isSmezhnik, isVetoed, neighbours, signsToGo, workplaces,
 } from './state.ts';
 import type { Case, Game, Move, Special, Turn } from './types.ts';
 
@@ -22,6 +22,7 @@ export function specialCost(g: Game, kind: Special): number {
 }
 
 export const VETOED = 'вето суда';
+const REFUSED = 'сосед уже отказал в этом ходу';
 
 // Каждое особое действие — раз за ход, даже когда их число не ограничено (У-02):
 // иначе приписка, которая ничего не стоит, не кончалась бы. Переселений — сколько
@@ -41,7 +42,7 @@ export function whyNotSpecial(g: Game, turn: Turn, kind: Special): string | null
       // Самовывоз — тоже сбор: вето на собрания закрывает и его.
       return isVetoed(g, turn.seat, kind === 'raid' ? 'meeting' : kind) ? VETOED : null;
     case 'move':
-      if (turn.refused) return 'сосед уже отказал в этом ходу';
+      if (turn.refused) return REFUSED;
       return isVetoed(g, turn.seat, 'move') ? VETOED : null;
     case 'folder':
     case 'door':
@@ -61,10 +62,11 @@ export function raidCases(g: Game, seat: number, zone: number): readonly Case[] 
   return [...district(g, seat).open, ...(g.zones[zone] ?? [])];
 }
 
-function whyNotHost(g: Game, seat: number, to: number): string | null {
+// gift — с «Конфетами»: печати не нужно и «Смежнику».
+function whyNotHost(g: Game, seat: number, to: number, gift = false): string | null {
   if (!neighbours(g, seat).includes(to)) return 'это не сосед';
   if (district(g, to).hosted >= g.rules.numbers.hostPerQuarter) return 'сосед в этом квартале уже принимал';
-  if (isSmezhnik(g, to) && district(g, seat).seals < 1) return '«Смежник» принимает только за печать';
+  if (!gift && isSmezhnik(g, to) && district(g, seat).seals < 1) return '«Смежник» принимает только за печать';
   return null;
 }
 
@@ -87,6 +89,39 @@ function whyNotNote(g: Game, seat: number, to: number): string | null {
   if (owes) return NO_NOTE.owes;
   if (isSmezhnik(g, to)) return NO_NOTE.automat;
   return district(g, to).open.length ? null : NO_NOTE.idle;
+}
+
+// «Командировка» — не особое и не переселение: ни вето, ни действий, ни приёма за квартал. Но за
+// подпись дают расписку, и условия у неё те же.
+function whyNotTrip(g: Game, turn: Turn, to: number): string | null {
+  if (turn.refused) return REFUSED;
+  if (!neighbours(g, turn.seat).includes(to)) return 'это не сосед';
+  if (isSmezhnik(g, to)) return NO_NOTE.automat;
+  if (g.players === 2) return 'вдвоём командировок нет: подписал бы единственный соперник';
+  return whyNotNote(g, turn.seat, to);
+}
+
+// Приказ, о котором просят соседа. Есть ли он на руке, уже проверил whyNotPlay.
+function whyNotFavour(g: Game, turn: Turn, { order, case: id, to }: FavourPlay): string | null {
+  const { seat } = turn, candy = order === 'candy';
+  const why = candy ? whyNotSpecial(g, turn, 'move') ?? whyNotHost(g, seat, to, true) : whyNotTrip(g, turn, to);
+  if (why) return why;
+  const spot = findCase(g, seat, id);
+  if (!spot) return 'такого дела нет ни на участке, ни в зонах';
+  if (candy) return isLawful(district(g, to), spot.case) ? null : 'у соседа зверь тоже «лишний»';
+  return signsToGo(spot.case) ? null : 'подписи на этом деле уже собраны';
+}
+
+function favourMoves(g: Game, turn: Turn): Move[] {
+  const { seat } = turn, { hand } = district(g, seat), out: Move[] = [];
+  for (const order of ['trip', 'candy'] as const) {
+    if (!hand.some((held) => held.order === order)) continue;
+    for (const to of neighbours(g, seat)) for (const list of workplaces(g, seat)) for (const c of list) {
+      const move: FavourPlay = { kind: 'play', order, case: c.id, to };
+      if (!whyNotPlay(g, turn, move) && !whyNotFavour(g, turn, move)) out.push(move);
+    }
+  }
+  return out;
 }
 
 // Подпись по расписке: ни вето, ни особые действия её не касаются.
@@ -166,7 +201,7 @@ function whyNotTurnMove(g: Game, turn: Turn, move: Move): string | null {
       return isLawful(district(g, move.to), spot.case) ? 'у соседа этот зверь законен' : null;
     }
     case 'play':
-      return whyNotPlay(g, turn, move);
+      return whyNotPlay(g, turn, move) ?? (isFavour(move) ? whyNotFavour(g, turn, move) : null);
     default:
       return 'сейчас ход, а не ответ на вопрос';
   }
@@ -187,6 +222,7 @@ export function whyNot(g: Game, move: Move): string | null {
       return move.kind === 'seal' && typeof move.use === 'boolean' ? null : 'сначала ответ о печати';
     case 'consent':
       if (move.kind !== 'consent' || !['accept', 'fee', 'refuse', 'noDeal'].includes(move.answer)) return 'сначала ответ соседу';
+      if (ask.order) return move.answer === 'accept' || move.answer === 'refuse' ? null : 'на просьбу с приказом отвечают «да» или «нет»: печатью не торгуют';
       return move.answer === 'fee' && district(g, ask.from).seals < 1 ? 'у соседа нет печати' : null;
   }
 }
@@ -249,7 +285,7 @@ function turnMoves(g: Game, turn: Turn): Move[] {
     if (!isSafeFull(g, seat)) out.push({ kind: 'door', folder: true });
     out.push({ kind: 'door', folder: false });
   }
-  out.push(...playMoves(g, turn), { kind: 'end' });
+  out.push(...playMoves(g, turn), ...favourMoves(g, turn), { kind: 'end' });
   return out;
 }
 
@@ -267,6 +303,7 @@ export function legalMoves(g: Game): Move[] {
     case 'auditSeal':
       return [{ kind: 'seal', use: true }, { kind: 'seal', use: false }];
     case 'consent': {
+      if (ask.order) return [{ kind: 'consent', answer: 'accept' }, { kind: 'consent', answer: 'refuse' }];
       const out: Move[] = [{ kind: 'consent', answer: 'accept' }];
       if (district(g, ask.from).seals > 0) out.push({ kind: 'consent', answer: 'fee' });
       out.push({ kind: 'consent', answer: 'refuse' }, { kind: 'consent', answer: 'noDeal' });

@@ -39,8 +39,10 @@ export function isVetoed(g: Game, seat: number, kind: VetoKind): boolean {
 export const caseValue = (g: Game, c: Case): number => g.rules.numbers.caseValue[c.thickness] ?? 0;
 export const isThick = (g: Game, c: Case): boolean => c.thickness >= g.rules.numbers.thickFrom;
 
-// Скольких подписей не хватает: толщина и лишняя от чужой «Справки». Ноль — дело закрыто.
-export const signsToGo = (c: Case): number => Math.max(0, c.thickness + (c.extra ?? 0) - c.signs);
+// Сколько подписей нужно всего: толщина и лишняя от чужой «Справки».
+export const signsNeeded = (c: Case): number => c.thickness + (c.extra ?? 0);
+// …и скольких не хватает. Ноль — дело закрыто.
+export const signsToGo = (c: Case): number => Math.max(0, signsNeeded(c) - c.signs);
 
 // Дело без чужой «Справки»; не было её — то же самое дело.
 export function withoutExtra(c: Case): Case {
@@ -59,7 +61,10 @@ export const raidValue = (g: Game, c: Case): number =>
 
 // Переселённое — тоже дешевле: остальное за дело получает договор. Под расписку — целиком.
 export const moveValue = (g: Game, c: Case, noted = false): number =>
-  Math.max(g.rules.numbers.moveMinimum, caseValue(g, c) - (noted ? g.rules.numbers.noteCut : g.rules.numbers.moveCut));
+  valueLess(g, c, noted ? g.rules.numbers.noteCut : g.rules.numbers.moveCut);
+// …а с «Конфетами» — по своему числу.
+export const candyValue = (g: Game, c: Case): number => valueLess(g, c, g.rules.numbers.candyCut);
+const valueLess = (g: Game, c: Case, cut: number): number => Math.max(g.rules.numbers.moveMinimum, caseValue(g, c) - cut);
 
 // Места, где участок работает: свои открытые дела и все зоны.
 export function workplaces(g: Game, seat: number): Case[][] {
