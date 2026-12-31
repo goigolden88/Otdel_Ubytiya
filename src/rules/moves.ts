@@ -21,6 +21,19 @@ export function specialCost(g: Game, kind: Special): number {
   return kind === 'folder' ? 0 : kind === 'raid' ? raidActions : kind === 'door' ? safeActions : 1;
 }
 
+// Сколько особых ещё впереди в этом ходу: «Задним числом» прибавляет одно.
+export const specialsLeft = (g: Game, turn: Turn): number =>
+  g.rules.options.specialsPerTurn + (turn.played === 'backdate' ? 1 : 0) - turn.specials.length;
+
+// Цена «Задним числом» за особое, о котором речь: следующее, а если его бросок ждёт ответа о
+// печати — за него самого. Берут её с того, что сверх обычного предела. Списывает её spend
+// (game.ts), а экран вычитает из обещанного: число у них одно.
+export function extraFee(g: Game): number {
+  if (g.turn?.played !== 'backdate') return 0;
+  const which = g.turn.specials.length + (g.ask?.kind === 'rollSeal' ? 0 : 1);
+  return which > g.rules.options.specialsPerTurn ? g.rules.numbers.backdateFee : 0;
+}
+
 export const VETOED = 'вето суда';
 const REFUSED = 'сосед уже отказал в этом ходу';
 
@@ -30,7 +43,7 @@ const REFUSED = 'сосед уже отказал в этом ходу';
 export function whyNotSpecial(g: Game, turn: Turn, kind: Special): string | null {
   const backdated = turn.played === 'backdate';
   if (backdated && isPaper(kind)) return 'после «Задним числом» в этом ходу ни приписки, ни двери';
-  if (turn.specials.length >= g.rules.options.specialsPerTurn + (backdated ? 1 : 0)) return 'особое действие уже было';
+  if (specialsLeft(g, turn) <= 0) return 'особое действие уже было';
   if ((kind !== 'move' || backdated) && turn.specials.includes(kind)) return 'такое действие в этом ходу уже было';
   const cost = specialCost(g, kind);
   if (turn.actions < cost) return turn.actions > 0 ? `стоит ${cost} действия, осталось ${turn.actions}` : 'действия кончились';

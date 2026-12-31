@@ -3,6 +3,7 @@
 
 import { COURT, type VetoKind } from '../data/court.ts';
 import { HABITS } from '../data/habits.ts';
+import type { OrderKind } from '../data/orders.ts';
 import { CHIEFS, TABLES } from '../data/tables.ts';
 import { ME } from '../party.ts';
 import { ladderTotal } from '../rules/ladder.ts';
@@ -16,23 +17,25 @@ import { BRANDED, debtWords, frozenTill, payable } from './debt.ts';
 import { button, el } from './dom.ts';
 import type { Chosen } from './aims.ts';
 import { casesAt, placeName, samePlace } from './map/board.ts';
-import { actPicture, habitPicture, seatPicture, zonePicture, type ActIcon } from './map/pictures.ts';
+import { actPicture, habitPicture, orderPicture, seatPicture, zonePicture, type ActIcon } from './map/pictures.ts';
 import type { PlaceId } from './map/story.ts';
-import { ownHand, rivalHand } from './orders.ts';
+import { cardOf } from './order-words.ts';
+import { ownHand, rivalHand, withPictures, type OrderPlay } from './orders.ts';
 import { arrivals, blockRows, protocol, recent } from './protocol.ts';
 import { neighbourWord, planBonus } from './offers.ts';
 import type { Papers } from './papers.ts';
 import type { Traces } from './quarter.ts';
-import { byGender, caseText, chief, count, faceOf, isAutomat, place, side, signed, until } from './words.ts';
+import { byGender, caseText, chief, count, faceOf, isAutomat, place, side, signed, signsWords, until } from './words.ts';
 
-export interface Act { id: string; icon: ActIcon; label: string; note?: string; why: string | null; main?: boolean; open?: boolean; run(): void }
+// icon — рисунок действия; приказ — его собственный.
+export interface Act { id: string; icon: ActIcon | { order: OrderKind }; label: string; note?: string; why: string | null; main?: boolean; open?: boolean; run(): void }
 
 // Вопрос о ходе, который начали на карте: согласиться или выбрать условие; means — что значит
-// расписка, если её дать можно.
+// расписка, если её дать можно; options — что именно сделать: по кнопке на каждое.
 export interface Asked {
   title: string;
   lines: readonly string[];
-  yes: { id: string; label: string; off: boolean; run(): void } | { choices: readonly Choice[]; means: string | null };
+  yes: { id: string; label: string; off: boolean; run(): void } | { choices: readonly Choice[]; means: string | null } | { options: readonly { id: string; label: string; note: string; run(): void }[] };
   no(): void;
 }
 
@@ -50,15 +53,17 @@ export interface Look {
   promised: string | null;                  // последнее действие обещано соседу
   advice: { card: readonly HTMLElement[]; line: readonly HTMLElement[] }; // советчик: целиком и одной строкой
   reading: boolean;                         // сперва — что сделал сосед
+  extra: string | null;                     // «Задним числом» сыгран, второе особое впереди: чего оно стоит
+  orders: OrderPlay | null;                 // мой ход: свои приказы можно играть
   pick(place: PlaceId | null, caseId: number | null): void;
 }
 
 export function panel(g: Game, look: Look): HTMLElement[] {
   const { place: at } = look.chosen;
   if (!at) return latest(g, look);
-  if (look.asked) return [tabs(g, at, look), ...look.advice.line, el('div', 'panel-body', ...question(look.asked))];
   const note = el('p', 'refused', look.refused ?? '');
   note.setAttribute('role', 'alert');
+  if (look.asked) return [tabs(g, at, look), ...look.advice.line, el('div', 'panel-body', ...(look.refused ? [note] : []), ...question(look.asked))];
   return [tabs(g, at, look), ...look.advice.line, el('div', 'panel-body', ...(look.refused ? [note] : []), ...(look.pointed ? [pointing(look.pointed)] : []),
     ...(look.promised ? [el('p', 'promised', look.promised)] : []), ...body(g, at, look))];
 }
@@ -71,10 +76,19 @@ function pointing(words: string): HTMLElement {
 }
 
 function question({ title, lines, yes, no }: Asked): HTMLElement[] {
-  const node = el('div', 'asked', el('h2', '', title)), words = lines.map((line) => el('p', '', line)), later = button('mapNo', 'Не сейчас', 'plain', no);
+  const heading = el('h2', '', title);
+  heading.id = 'askedTitle';
+  heading.tabIndex = -1;                    // вопрос открыли с клавиатуры — дальше с него
+  const node = el('div', 'asked', heading), words = lines.map((line) => el('p', '', line)), later = button('mapNo', 'Не сейчас', 'plain', no);
   if ('choices' in yes) {
     // Лист низкий: сперва кнопки, подробности — под ними.
     node.append(bargain(yes.choices), ...(yes.means ? [el('p', 'small means', yes.means)] : []), ...words, later);
+  } else if ('options' in yes) {
+    node.append(...words, ...yes.options.map(({ id, label, note, run }) => {
+      const one = button(id, '', 'option', run);
+      one.append(el('b', '', label), el('span', 'small', note));
+      return one;
+    }), later);
   } else {
     const go = button(yes.id, yes.label, 'main', yes.run);
     go.disabled = yes.off;
@@ -153,11 +167,12 @@ function beastBody(g: Game, at: PlaceId, c: Case, look: Look): HTMLElement[] {
   const bonus = mine ? planBonus(g, c) : 0, marks = mine ? look.trace.marks(c) : [];
   return [
     el('div', 'about',
-      el('p', 'about-name', el('b', '', name), ' ', el('span', 'small', `подписей ${c.signs} из ${c.thickness}`)),
+      el('p', 'about-name', el('b', '', name), ' ', el('span', 'small', `подписей ${signsWords(c)}`),
+        ...(c.extra ? [' ', el('span', 'chip mark', 'лишняя — от «Справки»')] : [])),
       el('p', 'habit-row', ...c.habits.map((h) => chip(h, bans.includes(h))),
         ...(mine && plan && c.habits.includes(plan) ? [el('span', 'chip planned', bonus ? `план ${signed(bonus)}` : 'в план')] : []), ...marks.map((mark) => el('span', 'chip mark', mark)),
         el('span', 'small', THICKNESS[c.thickness]!), el('b', 'worth', signed(caseValue(g, c) + jubileeValue(g, c))))),
-    ...acts(look.acts),
+    ...acts(look),
     ...(mine && lawful.length ? [el('p', 'small', `Законен у соседа: ${lawful.join(', ')}`)] : []),
     ...(text ? [el('p', 'card-text', text)] : []),
   ];
@@ -226,7 +241,7 @@ function ownBody(g: Game, look: Look): HTMLElement[] {
   return [
     // Чей участок достался — видно по лицу: начальник здесь — сам игрок.
     el('div', 'chief', chiefPicture(CHIEFS[faceOf(g, ME)]!)!, bansRow(g, ME, trace.district(ME).added)),
-    ...ownHand(g), ...acts(look.acts), ...(me.branded ? [branded()] : []),
+    ...ownHand(g, look.orders), ...acts(look),...(me.branded ? [branded()] : []),
     ...(me.plan ?[el('p', '', look.planned ? `План ${signed(look.planned)}. Новый: ` : 'План: ', el('b', '', `«${HABITS[me.plan].short}»`),
       ` — убыли ${me.planDone} из ${planCases}, даст ${signed(planGain)}`)] : []),
     ...changed(trace, ME), ...vetoes(g, ME),
@@ -244,7 +259,7 @@ function rivalBody(g: Game, seat: number, look: Look): HTMLElement[] {
     el('div', 'chief', ...(face ? [face] : []), el('div', 'chief-words',
       el('p', '', el('b', '', name), automat ? ' — автомат: принимает за печать, сам не ходит' : '', ...(at ? [' ', el('span', 'side', at)] : [])),
       bansRow(g, seat, look.trace.district(seat).added))),
-    ...owing(g, seat), ...rivalHand(g, seat), ...acts(look.acts),
+    ...owing(g, seat), ...rivalHand(g, seat), ...acts(look),
     ...(automat || !g.rules.options.notes ? [] : d.branded ? [branded()] : [el('p', 'word', neighbourWord(g, seat))]),
     ...changed(look.trace, seat), ...vetoes(g, seat),
     ...(automat ? [] : [facts([['Баллы', d.points], ['Печати', d.seals], ['Открытые дела', d.open.length], ['Вымпелы подряд', d.streak], ['Договоры', d.contracts],
@@ -257,20 +272,22 @@ function zoneBody(g: Game, z: number, look: Look): HTMLElement[] {
   const emptied = look.trace.zone(z);
   return [
     el('p', '', g.zones[z]!.length ? 'Здесь «лишние» все; подписать может любой участок.' : 'Пусто. Дела сюда приходят с картами.'),
-    ...acts(look.acts), ...(emptied ? [el('p', 'trace', emptied)] : []),
+    ...acts(look), ...(emptied ? [el('p', 'trace', emptied)] : []),
   ];
 }
 
 // ── Действия ──
 
-function acts(list: readonly Act[]): HTMLElement[] {
-  if (!list.length) return [];
+function acts({ acts: list, extra }: Look): HTMLElement[] {
+  const played = extra ? [el('p', 'extra-special', ...withPictures(`«${cardOf('backdate').title}»: ${extra}`))] : [];
+  if (!list.length) return played;
   const reasons = new Map<string, string[]>();
   for (const { why, label } of list) if (why) reasons.set(why, [...(reasons.get(why) ?? []), label]);
   return [
+    ...played,
     el('div', 'acts-row', ...list.map((act) => {
       const node = button(act.id, '', act.main ? 'act main' : 'act', act.run);
-      node.append(actPicture(act.icon), el('span', '', act.label));
+      node.append(typeof act.icon === 'string' ? actPicture(act.icon) : orderPicture(act.icon.order), el('span', '', act.label));
       node.disabled = act.why !== null && !act.open;
       if (act.why) node.title = act.why;
       return node;

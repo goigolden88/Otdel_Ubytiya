@@ -8,7 +8,7 @@ import { below, deck, shuffle } from './random.ts';
 import {
   changeSeals, district, isLast, isSmezhnik, isThick, isVetoed, note, replaceCase, signsToGo, takeCase, withoutExtra,
 } from './state.ts';
-import type { Case, Favour, Game, HeldOrder, Move, Special, Turn } from './types.ts';
+import type { Case, Favour, Game, HeldOrder, Move, Numbers, Special, Turn } from './types.ts';
 
 export type Play = Extract<Move, { kind: 'play' }>;
 export type FavourPlay = Extract<Play, { order: Favour }>;
@@ -129,10 +129,12 @@ function whyNotSeize(g: Game, seat: number, target: number): string | null {
   return closedOf(g, target).length ? null : 'закрытых приказов у соперника нет';
 }
 
+const PLAYED = 'приказ в этом ходу уже был';
+
 export function whyNotPlay(g: Game, turn: Turn, move: Play): string | null {
   const { seat } = turn;
   if (!district(g, seat).hand.some(({ order }) => order === move.order)) return 'такого приказа на руке нет';
-  if (turn.played) return 'приказ в этом ходу уже был';
+  if (turn.played) return PLAYED;
   switch (move.order) {
     case 'backdate':
       return turn.specials.some(isPaper) ? 'с припиской и дверью в одном ходу «Задним числом» не уживается' : null;
@@ -157,6 +159,23 @@ export function playMoves(g: Game, turn: Turn): Move[] {
   if (held.has('void')) all.push({ kind: 'play', order: 'void', from: null }, ...own.open.map((c): Play => ({ kind: 'play', order: 'void', from: c.id })));
   if (held.has('seize')) all.push(...g.districts.map((_, target): Play => ({ kind: 'play', order: 'seize', target })));
   return all.filter((move) => whyNotPlay(g, turn, move) === null);
+}
+
+// Почему приказ с руки сейчас не сыграть ни на кого и ни на что; null — есть на что.
+export function whyNotOrder(g: Game, turn: Turn, order: Exclude<OrderKind, Favour>): string | null {
+  if (playMoves(g, turn).some((move) => move.kind === 'play' && move.order === order)) return null;
+  if (turn.played) return PLAYED;
+  switch (order) {
+    case 'backdate':
+      return whyNotPlay(g, turn, { kind: 'play', order });
+    case 'certificate':
+      return isLast(g) ? 'свои дела и так толстые, а чужим в последнем квартале «Справок» не пишут'
+        : 'некуда: свои дела и так толстые, а на чужих «Справка» уже есть';
+    case 'void':
+      return whyNotPlay(g, turn, { kind: 'play', order, from: null });
+    case 'seize':
+      return isLast(g) ? 'в последнем квартале приказов не изымают' : 'ни у кого из соперников нет закрытых приказов';
+  }
 }
 
 // Карта ушла с руки в сброс, приказ этого хода сыгран.
@@ -198,11 +217,15 @@ function seize(g: Game, seat: number, target: number): void {
   changeSeals(g, target, g.rules.numbers.seizeSeals, 'order');
 }
 
+// Каким станет дело со «Справкой»: своё — толще, чужое — с лишней подписью.
+export function certified({ certificateSigns, maxThickness }: Numbers, c: Case, own: boolean): Case {
+  return own ? { ...c, thickness: Math.min(maxThickness, c.thickness + certificateSigns) } : { ...c, extra: certificateSigns };
+}
+
 function certify(g: Game, seat: number, id: number): void {
-  const { certificateSigns, maxThickness } = g.rules.numbers;
-  const to = ownerOf(g, id), c = openCase(g, to, id)!;
+  const to = ownerOf(g, id);
   note(g, { kind: 'played', seat, order: 'certificate', to, case: id });
-  replaceCase(g, to, to === seat ? { ...c, thickness: Math.min(maxThickness, c.thickness + certificateSigns) } : { ...c, extra: certificateSigns });
+  replaceCase(g, to, certified(g.rules.numbers, openCase(g, to, id)!, to === seat));
 }
 
 function annul(g: Game, seat: number, id: number | null): Case | null {

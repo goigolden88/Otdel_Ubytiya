@@ -1,6 +1,6 @@
 // Карта квартала — поле партии. Земля рисуется раз на размер экрана (terrain.ts), места и
 // фишки — от состояния после каждого хода, движение между двумя состояниями — motion.ts.
-// Чужой сейф — только через safeView. Карта сама ничего не решает: сообщает, на что нажали,
+// Чужой сейф — только через safeView, чужая рука — через handView. Карта сама ничего не решает: сообщает, на что нажали,
 // а что светится, приносит поле (aims.ts).
 
 import type { Habit } from '../../data/habits.ts';
@@ -9,7 +9,7 @@ import { TABLES } from '../../data/tables.ts';
 import { ME } from '../../party.ts';
 import { caseValue, district, jubileeValue, neighbours } from '../../rules/state.ts';
 import type { Case, Game } from '../../rules/types.ts';
-import { safeView } from '../../rules/view.ts';
+import { handView, safeView } from '../../rules/view.ts';
 import { STATION, type Aim, type Aims, type Chosen } from '../aims.ts';
 import { debtors } from '../debt.ts';
 import { calm } from '../die.ts';
@@ -17,12 +17,13 @@ import { el, fill } from '../dom.ts';
 import { LAPS, tipKey } from '../map-words.ts';
 import { quarterCard } from '../quarter.ts';
 import { beastOf, twins } from '../beasts.ts';
-import { byGender, caseText, chief, count, faceOf, isAutomat, place } from '../words.ts';
+import { handWords } from '../order-words.ts';
+import { byGender, caseText, chief, count, faceOf, isAutomat, place, signsWords } from '../words.ts';
 import { layout, mapScale, mapSize, OWN, RIVAL, ZONE, type Layout, type Spot } from './layout.ts';
 import { arrange, around, type Block, type Rect, type Want } from './pills.ts';
 import { play, type Marks, type Motion, type Pawn, type Piece } from './motion.ts';
 import {
-  actArt, banSign, brandStamp, die, emblem, eventArt, hut, LABEL, lapTag, line, moreTag, office, pawn, pen, pile, planCard, round, safe, seatClass, slip, stamp, token, tokenHeight, tray, vetoStamp, zoneArt, TOKEN_WIDTH, type EventArt,
+  actArt, banSign, brandStamp, die, emblem, eventArt, handMark, hut, LABEL, lapTag, line, moreTag, office, pawn, pen, pile, planCard, round, safe, seatClass, slip, stamp, token, tokenHeight, tray, vetoStamp, zoneArt, TOKEN_WIDTH, type EventArt,
 } from './pictures.ts';
 import type { PlaceId, Step } from './story.ts';
 import { at, box, group, n, oval, strokes, svg, text, type Point } from './svg.ts';
@@ -55,7 +56,8 @@ export interface Board {
 }
 
 const FIRST = 103;                            // где на своём участке стоит первое дело: левее — дом
-const ARROW = 30;                            // рост стрелки советчика, точек экрана
+const LONG_WORD = 10;                        // букв: длиннее — рядом с обычным рисунком карты слово не встаёт
+const ARROW = 30;                          // рост стрелки советчика, точек экрана
 
 export function board(does: BoardDoes): Board {
   const node = el('div', 'map-box');
@@ -137,10 +139,12 @@ export function board(does: BoardDoes): Board {
 
   function eventCard(g: Game, spot: Spot): SVGGElement {
     const card = quarterCard(g);
+    // Длинное слово («Показательный») делит карту с рисунком: рисунок мельче, слово — справа от него.
+    const long = (card?.title ?? '').split(' ').some((word) => word.length > LONG_WORD), [art, middle, size, room] = long ? [[-38, 0.56], 12, 10.6, 74] as const : [[-30, 0.86], 14, 12.4, 66] as const;
     const node = at(spot.x, spot.y, spot.scale, ...strokes([['q shade', box(-49, -33, 104, 74)], ['card-back', 'M-53 -35L49 -39L53 31L-49 35Z'], ['paper', box(-52, -36, 104, 70)], ['l gold', box(-48.6, -32.6, 97.2, 63.2)]]),
       text('label soft', 12, -20, 9.4, `Квартал ${g.quarter} из ${g.rules.quarters}`, 'middle'),
-      at(-30, 6, 0.86, eventArt(artOf(g))),
-      ...wrap(card?.title ?? '', 9).map((words, i, all) => fit('label strong', 14, 10 + (i - (all.length - 1) / 2) * 13.4, 12.4, words, 66, 'middle')),
+      at(art[0], 6, art[1], eventArt(artOf(g))),
+      ...wrap(card?.title ?? '', 9).map((words, i, all) => fit('label strong', middle, 10 + (i - (all.length - 1) / 2) * 13.4, size, words, room, 'middle')),
       ...strokes([['l clip', 'M-30 -30V-42Q-30 -46 -26.4 -46Q-22.8 -46 -22.8 -42V-27Q-22.8 -24.4 -25.2 -24.4Q-27.4 -24.4 -27.4 -27V-39']]));
     node.append(hit('event', -52, -44, 104, 80, `Карта квартала: ${card?.title ?? ''}. Перечитать`, does.card));
     node.classList.add('event-card');
@@ -206,15 +210,18 @@ export function board(does: BoardDoes): Board {
   // area — где зверя нажимают, в единицах места; нет — его пока не взять.
   function piece(g: Game, c: Case, x: number, y: number, scale: number, id: PlaceId, chosen: Chosen, aims: Aims, spot: Spot, frame: { width: number; height: number }, twin: number,
     area: Rect | null = null): SVGGElement {
-    const mine = 'zone' in id || id.seat === ME, on = chosen.case === c.id, { gather } = aims, base = y - (on ? 3 : 0);
-    // Дело кредитора берут, как своё: по расписке его подписывают касанием.
-    const owed = !mine && aims.owes === id.seat, takes = mine || owed;
+    const mine = 'zone' in id || id.seat === ME, on = chosen.case === c.id, { gather, certify } = aims, base = y - (on ? 3 : 0);
+    // Дело кредитора берут, как своё: по расписке его подписывают касанием. Дело соперника — и для
+    // «Справки»; занятое не светится, а касание говорит почему.
+    const owed = !mine && (aims.owes === id.seat || certify !== null), takes = mine || owed;
     const { plan: habit } = district(g, ME), { bans } = district(g, owed ? id.seat : ME), planned = mine && habit !== null && c.habits.includes(habit);
     const node = at(x, base, scale, token(beastOf(g, c), c, planned, twin));
     const fits = gather && samePlace(id, chosen.place) && gather.fit.includes(c.id), picked = gather?.picked.includes(c.id) ?? false;
-    node.setAttribute('class', ['token', mine && aims.ready ? 'can' : '', on || picked ? 'chosen-token' : fits ? 'fit-token' : owed ? 'owed-token' : ''].filter(Boolean).join(' '));
+    node.setAttribute('class', ['token', mine && aims.ready ? 'can' : '', on || picked ? 'chosen-token' : fits ? 'fit-token' : (certify ? certify.includes(c.id) : owed) ? 'owed-token' : ''].filter(Boolean).join(' '));
     node.dataset.case = String(c.id);
     tip(node, 'case', c.id);
+    const extra = c.extra ? node.querySelector<SVGGElement>('.extra-folder') : null;
+    if (extra) tip(extra, 'extra', c.id);
     if (picked) node.append(at(15, -tokenHeight(c) + 6, 1.1, ...strokes([['gold', oval(0, 0, 8)], ['l bold', 'M-3.6 .2L-1 3L4 -3']])));
     const put = { x: spot.x + (x - frame.width / 2) * spot.scale, y: spot.y + (y - frame.height / 2) * spot.scale };
     pieces.set(c.id, { ...put, scale: scale * spot.scale, unit: spot.scale, case: c, node, base: [x, base, scale], area: takes && area ? {
@@ -222,7 +229,7 @@ export function board(does: BoardDoes): Board {
     } : null, mine: mine || owed && area !== null });
     if (takes && area) {
       const habits = c.habits.map((h) => `${HABITS[h].short}${'seat' in id && bans.includes(h) ? ' — запрет' : ''}`).join(', ');
-      const name = `${caseText(g, c).name}: ${habits}. Подписей ${c.signs} из ${c.thickness}, баллов ${count(caseValue(g, c) + jubileeValue(g, c))}${planned ? ', в личный план' : ''}`;
+      const name = `${caseText(g, c).name}: ${habits}. Подписей ${signsWords(c)}${c.extra ? ' — одна лишняя, от «Справки»' : ''}, баллов ${count(caseValue(g, c) + jubileeValue(g, c))}${planned ? ', в личный план' : ''}`;
       node.append(hit(`piece-${c.id}`, (area.x - x) / scale, (area.y - base) / scale, area.w / scale, area.h / scale, `${name}${on ? told(aims.sign) : ''}`, () => does.pick(id, c.id), on || picked));
     }
     return node;
@@ -280,11 +287,18 @@ export function board(does: BoardDoes): Board {
       return tip(node, 'slip', seat, who);
     });
   }
-  const noted = (g: Game, seat: number): string => debtors(g, seat).map((who) => (who === ME ? '. Вы должны подпись' : `. ${owing(g, who)}`)).join('') + (district(g, seat).branded ? '. Клеймо' : '');
+  const noted = (g: Game, seat: number): string => debtors(g, seat).map((who) => (who === ME ? '. Вы должны подпись' : `. ${owing(g, who)}`)).join('') + (district(g, seat).branded ? '. Клеймо' : '')
+    + (handOf(g, seat).length ? `. ${handWords(g, seat).slice(0, -1)}` : '');
+
+  // Метка у участка с приказами: сколько их и есть ли закрытый. Какие — на листе, чужие — по handView.
+  function handOf(g: Game, seat: number, x = 0, y = 0, scale = 1): SVGGElement[] {
+    const { open, closed } = handView(g, ME, seat);
+    return open.length + closed ? [tip(at(x, y, scale, handMark(open.length, closed)), 'hand', seat)] : [];
+  }
 
   function rivalNode(g: Game, seat: number, spot: Spot, chosen: Chosen, c: Case | null, aims: Aims): SVGGElement {
     const id: PlaceId = { seat }, d = district(g, seat), automat = isAutomat(seat, g.players), { doors } = safeView(g, ME, seat);
-    const shown = d.open.slice(0, d.open.length > 4 ? 3 : 4), more = d.open.length - shown.length, owed = aims.owes === seat;
+    const shown = d.open.slice(0, d.open.length > 4 ? 3 : 4), more = d.open.length - shown.length, owed = aims.owes === seat || aims.certify !== null && d.open.length > 0;
     // Спрятанного за «ещё» выбрали на вкладке — он занимает место последнего.
     const hidden = owed ? d.open.find((one, i) => i >= shown.length && one.id === chosen.case) : undefined;
     if (hidden) shown[shown.length - 1] = hidden;
@@ -304,6 +318,7 @@ export function board(does: BoardDoes): Board {
         tip(at(46, 18.6, 1, line(56, d.streak, d.contracts)), 'line', seat)]),
       ...(veto && !full ? [tip(vetoStamp(24, d.branded ? 48 : 45, 0.98 * grown), 'veto', seat)] : []),
       ...(d.branded ? [tip(full ? brandStamp(54, 60, 0.98 * grown) : brandStamp(23, veto ? 28 : 45, 0.98 * grown), 'brand', seat)] : []),
+      ...(full ? [] : handOf(g, seat, 2, 66, 0.95 * Math.min(grown, 1.2))),
       ...slips(g, seat, spot, RIVAL, full ? 54 : 41.5, full ? 36 : d.branded ? 51 : 37, 1.05),
       plate(g, seat, 105, !automat, spot.scale),
       tip(hit(`place-d${seat}`, 0, 0, RIVAL.width, Math.max(RIVAL.height, finger / spot.scale), `Участок ${place(seat, g)}, ${chief(seat, g)}: баллы ${count(d.points)}, открытых дел ${d.open.length}${noted(g, seat)}${offered(aims.seats.get(seat))}`, () => does.pick(id, null), samePlace(chosen.place, id) && chosen.case === null), 'yard', seat),
@@ -342,6 +357,7 @@ export function board(does: BoardDoes): Board {
       tip(at(190, 61, 1.05, tray(d.folders)), 'tray', ME), tip(at(219, 61, 1.05, safe(doors)), 'safe', ME),
       tip(group('', ...Array.from({ length: d.seals }, (_, i) => at(243 + i * 10.6, 61, 1.12, stamp()))), 'seals', ME),
       tip(at(176, 3, 1, line(100, d.streak, d.contracts)), 'line', ME),
+      ...handOf(g, ME, 244, 41, 1.45),
       plate(g, ME, 124, true, spot.scale),
       tip(group('pens', ...Array.from({ length: actions }, (_, i) => at(294 + i * 15, 24, 1, pen()))), 'pens'),
       tip(hit('place-d0', 0, 0, OWN.width, OWN.height, `Ваш участок ${place(ME, g)}: баллы ${count(d.points)}, печатей ${d.seals}, действий ${actions}, открытых дел ${d.open.length}${noted(g, ME)}`, () => does.pick(id, null), samePlace(chosen.place, id) && chosen.case === null), 'yard', ME),

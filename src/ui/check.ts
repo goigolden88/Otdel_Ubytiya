@@ -4,13 +4,14 @@
 import { DOOR_RULES } from '../data/folders.ts';
 import { ME, myAuditAsk, mySafeAsk, openQuarter, playOn, type Party } from '../party.ts';
 import { act, rollFrom } from '../rules/game.ts';
-import { specialCost } from '../rules/moves.ts';
+import { extraFee, specialCost } from '../rules/moves.ts';
 import { district } from '../rules/state.ts';
 import type { Game, Move } from '../rules/types.ts';
 import { checkRows, complaintOffers, complaintRules, defence, folderOffers, verdict, type CheckRow, type ComplaintOffer } from './checks.ts';
 import { dieFace, dieRoller } from './die.ts';
 import { button, el } from './dom.ts';
 import { opening } from './log.ts';
+import { specialsLine } from './order-words.ts';
 import { rollWords } from './outcome.ts';
 import { quarterCard } from './quarter.ts';
 import { late, term, type Sheet } from './sheet.ts';
@@ -102,7 +103,7 @@ export function checkWindow(screen: HTMLElement, party: Party, sheet: Sheet, doe
     offers.id = 'folderOffers';
     sheet.show('folder', 'Приписать', () => close(null), terms, offers,
       el('div', 'bar',
-        el('p', 'small', `Особое действие — одно за ход.${clean && streak ? ` Ваша серия вымпелов прервётся: подряд — ${streak}.` : ''}`),
+        el('p', 'small', `${specialsLine(g)}${clean && streak ? ` Ваша серия вымпелов прервётся: подряд — ${streak}.` : ''}`),
         el('div', 'bar-buttons', notNow())));
     sheet.hold();
   }
@@ -133,14 +134,14 @@ export function checkWindow(screen: HTMLElement, party: Party, sheet: Sheet, doe
     sheet.show('complaint', 'Кляуза', () => close(null),
       ...complaintRules(g).map((rule) => el('p', '', rule)), list,
       el('div', 'bar',
-        el('p', 'small', `Стоит действий — ${specialCost(g, 'complaint')}, осталось — ${g.turn!.actions}. Особое действие — одно за ход. Вымпелу кляуза не мешает.`),
+        el('p', 'small', `Стоит действий — ${specialCost(g, 'complaint')}, осталось — ${g.turn!.actions}. ${specialsLine(g)} Вымпелу кляуза не мешает.`),
         el('div', 'bar-buttons', notNow())));
     sheet.hold();
   }
 
   function safeSeal(): void {
     const g = party.game, { die, cost, target } = mySafeAsk(g)!;
-    const { complaintFee, safeGain, safeSorry } = g.rules.numbers;
+    const { safeGain, safeSorry } = g.rules.numbers, extra = extraFee(g), miss = signed(-g.rules.numbers.complaintFee - extra);
     const answer = (use: boolean) => () => {
       does.become(playOn(act(g, { kind: 'seal', use }), party.styles));
       tell();
@@ -149,8 +150,8 @@ export function checkWindow(screen: HTMLElement, party: Party, sheet: Sheet, doe
       el('p', 'small', `Кляуза на сейф: ${chief(target, g)} — ${place(target, g)}`),
       el('div', 'die-box', dieFace(die)),
       el('p', 'roll-words', `${rollWords(die, 0, 0, rollFrom(g, 'safe'))}: не хватает ${cost}`),
-      el('p', '', `Доплатите — сейф вскроют: ${signed(safeGain)} за каждую папку, а пуст — вам ${signed(-complaintFee)}, хозяину ${signed(safeSorry)}.`),
-      el('p', '', `Нет — мимо: вам ${signed(-complaintFee)}.`),
+      el('p', '', `Доплатите — сейф вскроют: ${signed(safeGain)} за каждую папку${extra ? ` и ${signed(-extra)} за приказ` : ''}, а пуст — вам ${miss}, хозяину ${signed(safeSorry)}.`),
+      el('p', '', `Нет — мимо: вам ${miss}.`),
       el('div', 'bar',
         ...sheet.hint('seal'),
         el('p', 'small', `Стоит печатей — ${cost}, у вас — ${district(g, ME).seals}`),

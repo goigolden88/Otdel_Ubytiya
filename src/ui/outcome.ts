@@ -6,11 +6,12 @@ import { EVENTS, type RiskCard } from '../data/events.ts';
 import { RISK_TEXTS } from '../data/risk.ts';
 import { ME, mySealAsk } from '../party.ts';
 import { rollBonus, rollChance, rollFrom } from '../rules/game.ts';
-import { raidCases } from '../rules/moves.ts';
+import { extraFee, raidCases } from '../rules/moves.ts';
 import { caseValue, district, findCase, jubileeValue, raidValue, signsNeeded } from '../rules/state.ts';
 import type { Case, Game, LogEntry, Move, Numbers, PointsFor, Venture } from '../rules/types.ts';
 import { THICKNESS } from './case.ts';
 import { opening } from './log.ts';
+import { feeLoss, feePaid, feeTerm } from './order-words.ts';
 import { firstCase, pick } from './papers.ts';
 import { details } from './quarter.ts';
 import { caseText, chief, count, plural, points, until } from './words.ts';
@@ -77,12 +78,13 @@ export function stakes(g: Game, bet: Venture): Stakes {
     ...(bet.for === 'risk' ? [{ label: betTitle(g, bet), amount: riskRule(g).gain }] : []),
     ...(bet.for === 'force' ? [{ label: RECORD, amount: g.rules.numbers.forceBonus }] : []),
     ...(jubilee ? [{ label: JUBILEE, amount: jubilee }] : []),
+    ...(bet.for === 'risk' ? [] : feeTerm(extraFee(g))),
   ];
   const bonus = rollBonus(g, ME, bet);
   return {
     cases, extra, bonus,
     total: cases.reduce((sum, c) => sum + c.amount, total(extra)),
-    losses: losses(g, bet, list),
+    losses: [...losses(g, bet, list), ...(bet.for === 'risk' ? [] : feeLoss(extraFee(g)))],
     from: rollFrom(g, bet.for),
     signs: signsOn(list),
     plain: rollChance(g, bet.for, bonus, 0),
@@ -153,11 +155,11 @@ export interface Outcome {
   gone: Map<number, number>;                // закрытые дела и что дало каждое
 }
 
-// Журнал с последнего броска человека.
-function sinceRoll(log: readonly LogEntry[]): LogEntry[] {
+// Где в журнале последний бросок человека.
+function lastRoll(log: readonly LogEntry[]): number {
   let from = log.length - 1;
   for (let e = log[from]; e && !(e.kind === 'roll' && e.seat === ME); ) e = log[--from];
-  return log.slice(Math.max(0, from));
+  return Math.max(0, from);
 }
 
 export function rollWords(die: number, bonus: number, seals: number, from: number): string {
@@ -167,7 +169,7 @@ export function rollWords(die: number, bonus: number, seals: number, from: numbe
 
 // before — партия до ответа, который решил бросок; after — после.
 export function outcome(before: Game, after: Game, bet: Venture): Outcome {
-  const entries = sinceRoll(after.log);
+  const from = lastRoll(after.log), entries = after.log.slice(from), fee = feePaid(after.log, from);
   const find = <K extends LogEntry['kind']>(kind: K) =>
     entries.find((e): e is Extract<LogEntry, { kind: K }> => e.kind === kind);
   const cases = betCases(before, bet);
@@ -193,6 +195,7 @@ export function outcome(before: Game, after: Game, bet: Venture): Outcome {
     out.title = bet.for === 'force' ? 'Дело закрыто' : bet.for === 'meeting' ? 'Собрание удалось' : RAID.done.title;
     if (bet.for === 'raid') out.lines.unshift(RAID.done.text);
     collect(after, entries, out);
+    out.terms.push(...feeTerm(fee));
     return out;
   }
 
@@ -233,6 +236,7 @@ export function outcome(before: Game, after: Game, bet: Venture): Outcome {
       ...(opened ? [opened.lost ? `Сейф вскрыт: папок пропало — ${opened.lost}, ${points(mine('safe'))}` : 'Сейф вскрыт, а он пуст'] : []),
       'Дела остались на месте, без подписей');
   }
+  out.changes.push(...feeLoss(fee));
   return out;
 }
 

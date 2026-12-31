@@ -10,7 +10,7 @@ import { costsSeal, restOfTurn, signsLeft } from '../rules/advice.ts';
 import type { Reason } from '../rules/bots.ts';
 import { auditLoss, auditOdds, rollBonus, rollChance, rollFrom } from '../rules/game.ts';
 import { ladderTotal, stepGain } from '../rules/ladder.ts';
-import { raidCases, specialCost } from '../rules/moves.ts';
+import { extraFee, raidCases, specialCost } from '../rules/moves.ts';
 import { DIE_FACES } from '../rules/random.ts';
 import {
   caseValue, district, findCase, isLast, isThick, isVetoed, jubileeValue, moveValue, raidValue, signsToGo, workplaces,
@@ -66,7 +66,7 @@ function betCases(g: Game, bet: Bet): readonly Case[] {
 }
 export function betGain(g: Game, bet: Bet): number {
   const cases = betCases(g, bet), worth = bet.for === 'raid' ? raidValue : caseValue;
-  return cases.reduce((sum, c) => sum + worth(g, c), 0) + jubilee(g, cases) + planGain(g, cases) + (bet.for === 'force' ? g.rules.numbers.forceBonus : 0);
+  return cases.reduce((sum, c) => sum + worth(g, c), 0) + jubilee(g, cases) + planGain(g, cases) + (bet.for === 'force' ? g.rules.numbers.forceBonus : 0) - extraFee(g);
 }
 export const betOf = (move: Turn<'force' | 'meeting' | 'raid'>): Bet =>
   (move.kind === 'force' ? { for: 'force', case: move.case } : move.kind === 'meeting' ? { for: 'meeting', cases: move.cases } : { for: 'raid', zone: move.zone });
@@ -163,7 +163,7 @@ function whySign(g: Game, { move, parts }: Choice): string {
 
 // Во что обойдётся провал выезда и самовывоза: баллы и что пропадёт.
 function lossWords(g: Game, bet: Bet): string {
-  const { courtFee, raidFee, safeFee } = g.rules.numbers, { seals, safe } = district(g, seatOf(g)), signs = betCases(g, bet).some((c) => c.signs);
+  const extra = extraFee(g), courtFee = g.rules.numbers.courtFee + extra, raidFee = g.rules.numbers.raidFee + extra, { safeFee } = g.rules.numbers, { seals, safe } = district(g, seatOf(g)), signs = betCases(g, bet).some((c) => c.signs);
   if (bet.for === 'force') return `${points(-courtFee)}, запрет суда${signs ? ', подписи пропадут' : ''}`;
   const lost = [...(seals ? ['печати'] : []), ...(signs ? ['подписи'] : []), ...(safe ? ['папки сейфа'] : [])];
   return `${signed(-raidFee - safeFee * safe)}${lost.length ? `, пропадут ${lost.join(', ')}` : ''}`;
@@ -175,14 +175,14 @@ const whyForce = (g: Game, move: Turn<'force'>): string =>
 const whyMeeting = (g: Game, move: Turn<'meeting'>): string => {
   const { consequenceFee, consequenceBigFee } = g.rules.numbers;
   return `Бросок, ${luck(g, betOf(move))}. Тогда ${move.cases.length > 1 ? `уедут сразу ${beasts(move.cases.length)}` : 'зверь уедет'}: ${points(betGain(g, betOf(move)))}. `
-    + `Провал: неприятность, самое большее ${points(-Math.max(consequenceFee, consequenceBigFee))}.`;
+    + `Провал: неприятность, самое большее ${points(-Math.max(consequenceFee, consequenceBigFee) - extraFee(g))}.`;
 };
 
 const whyRaid = (g: Game, move: Turn<'raid'>): string =>
   `Один бросок на все дела обоих мест: ${luck(g, betOf(move))}, ${points(betGain(g, betOf(move)))}. Провал: ${lossWords(g, betOf(move))}.`;
 
 function whyMove(g: Game, move: Turn<'move'>): string {
-  const c = caseOf(g, move.case), { contracts } = district(g, seatOf(g)), plan = planGain(g, [c]);
+  const c = caseOf(g, move.case), { contracts } = district(g, seatOf(g)), plan = planGain(g, [c]) - extraFee(g);
   const now = moveValue(g, c, move.note) + plan, later = signed(stepGain(g.rules.ladders.contracts, contracts));
   if (move.note) return `Вам ${points(now)} сразу вместо ${signed(moveValue(g, c) + plan)} и без печати, договор — ещё ${later} в конце года. За это в следующий ход — ваша подпись на деле соседа.`;
   return `У соседа его привычки не запрещены. ${costsSeal(g, seatOf(g), move) ? 'За приём он возьмёт одну вашу печать. ' : ''}Вам ${points(now)} сразу и договор: ещё ${later} в конце года.`;
@@ -204,7 +204,8 @@ const whyDoor = (g: Game): string =>
   `Папка даст ${points(nextFolder(g))} в конце года. Соседи увидят лишь закрытую дверь: вдруг там пусто? Если вскроют — папка пропала, и ${points(-g.rules.numbers.safeFee)}.`;
 
 function whyComplaint(g: Game, { target, safe }: Turn<'complaint'>): string {
-  const { complaintGain, complaintFee, safeGain } = g.rules.numbers, d = district(g, target);
+  const extra = extraFee(g), { safeGain } = g.rules.numbers, d = district(g, target);
+  const complaintGain = g.rules.numbers.complaintGain - extra, complaintFee = g.rules.numbers.complaintFee + extra;
   if (safe) {
     const { doors } = safeView(g, seatOf(g), target);
     return `Дверь закрывали ${doors} ${plural(doors, 'раз', 'раза', 'раз')}: там папки или пусто. Бросок, ${luck(g, { for: 'safe', target })}: ${signed(safeGain)} за папку. Мимо или пусто: ${signed(-complaintFee)}.`;
@@ -253,7 +254,7 @@ function whyAnswer(g: Game, move: Turn<'risk' | 'seal' | 'consent'>): string {
         const card = g.rules.events[g.event!]!;
         return card.kind === 'risk' ? `${start} Тогда ${points(card.gain)}, а без неё ${points(-card.loss)}. Печать того стоит.` : start;
       }
-      if (roll.for === 'safe') return `${start} Сейф вскроют: ${signed(n.safeGain)} за каждую папку. Но если он пуст, печать уйдёт зря, и ${points(-n.complaintFee)} — как и без неё.`;
+      if (roll.for === 'safe') return `${start} Сейф вскроют: ${signed(n.safeGain)} за каждую папку. Но если он пуст, печать уйдёт зря, и ${points(-n.complaintFee - extraFee(g))} — как и без неё.`;
       const bad = roll.for === 'meeting' ? 'неприятность, а дела останутся' : lossWords(g, roll);
       return `${start} Тогда вам ${points(betGain(g, roll))}, а без неё ${bad}.`;
     }
@@ -263,7 +264,7 @@ function whyAnswer(g: Game, move: Turn<'risk' | 'seal' | 'consent'>): string {
     }
     case 'consent': {
       if (isOrdered(g)) return '';
-      const c = findCase(g, ask.from, ask.case)!.case, theirs = signed(moveValue(g, c, ask.note)), mine = signed(n.hostGain);
+      const c = findCase(g, ask.from, ask.case)!.case, theirs = signed(moveValue(g, c, ask.note) - extraFee(g)), mine = signed(n.hostGain);
       if (ask.note && move.kind === 'consent') return whyNoted(g, move.answer, ask.from, theirs);
       if (move.kind === 'consent' && move.answer === 'accept') return `Вам ${points(n.hostGain)} даром: у вас зверь законен, дела на него не заведут. Соседу ${theirs} и договор.`;
       const much = isThick(g, c) ? `Вам ${mine}, а соседу сразу ${theirs} и договор.` : `Вам ${mine}, а у соседа это уже договор № ${district(g, ask.from).contracts + 1}.`;

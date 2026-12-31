@@ -5,7 +5,7 @@ import type { Case, Game } from '../rules/types.ts';
 import { THICKNESS } from './case.ts';
 import { el, fill, within } from './dom.ts';
 import type { WindowHint } from './hints.ts';
-import { caseText, signed } from './words.ts';
+import { caseText, signed, signsWords } from './words.ts';
 
 // Кнопка следующего окна встаёт под палец: второе быстрое нажатие её не нажмёт.
 export const GUARD_MS = 400;
@@ -124,4 +124,4 @@ export const term = (label: string, amount: number): HTMLElement =>
   el('li', 'term', el('span', '', label), el('b', 'worth', signed(amount)));
 
 export const caseFacts = (g: Game, c: Case): HTMLElement[] =>
-  [el('b', '', caseText(g, c).name), el('span', 'small', `№ ${c.id}, ${THICKNESS[c.thickness] ?? ''}`)];
+  [el('b', '', caseText(g, c).name), el('span', 'small', `№ ${c.id}, ${THICKNESS[c.thickness] ?? ''}${c.extra ? `, подписей ${signsWords(c)}` : ''}`)];
