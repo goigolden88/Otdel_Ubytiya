@@ -4,9 +4,11 @@
 
 import type { Table } from '../data/tables.ts';
 import type { Options } from '../data/options.ts';
+import { ORDERS, type OrderCard, type OrderKind } from '../data/orders.ts';
 import { PENALTIES, type PenaltyKind } from '../data/penalty.ts';
 import type { Ladders, Numbers } from '../rules/types.ts';
-import { ABOUT_NOTES, deedWords, DRAWN, thingWords, type Drawn } from './map-words.ts';
+import { deedWords, drawnWith, thingWords, type Drawn } from './map-words.ts';
+import { named } from './order-words.ts';
 import { plural, points, signed } from './words.ts';
 
 export interface RulesSection {
@@ -94,10 +96,39 @@ function notesSection(n: Numbers): RulesSection {
   ] };
 }
 
+// «2, 4 и 6».
+const andWords = (all: readonly number[]): string => (all.length > 1 ? `${all.slice(0, -1).join(', ')} и ${all[all.length - 1]!}` : all.join());
+const sealsWords = (count: number): string => `+${count} ${plural(count, 'печать', 'печати', 'печатей')}`;
+
+// Приказы (У-27…У-30). Имя и правило каждого — с самой карты, здесь — только чего он стоит.
+function ordersSection(n: Numbers, orders: readonly OrderCard[]): RulesSection {
+  const copies = orders[0]!.count, quarters = andWords(n.orderQuarters);
+  const costs: Readonly<Record<OrderKind, string>> = {
+    backdate: points(-n.backdateFee),
+    trip: `Расписка — за ${n.tripSigns} ${plural(n.tripSigns, 'подпись', 'подписи', 'подписей')} соседа`,
+    certificate: `Даром. Подписей делу: +${n.certificateSigns}`,
+    void: `Даром. Нечего снимать — ${sealsWords(n.voidSeals)}`,
+    candy: `Действие и особое; баллы дела −${n.candyCut}. Соседу ${sealsWords(n.candySeals)}`,
+    seize: `Сопернику ${sealsWords(n.seizeSeals)}`,
+  };
+  return { id: 'orders', title: 'Приказы', folded: true, lead: 'Приказ — бумага, которая один раз работает на вас: берёте, держите на руке и играете, когда пора.', pairs: [
+    ['Откуда.', `Колода общая, каждого приказа — по ${copies} ${plural(copies, 'карте', 'карты', 'карт')}. На Доске открыто лежат ${n.boardSize}, остальные — стопкой «Входящие». Взяли с Доски — её пополняют из стопки.`],
+    ['Когда берут.', `В кварталах ${quarters}, в начале своего хода, до новых дел, — один. Отказаться нельзя.`],
+    ['Открыто или вслепую.', 'Взятый с Доски видят все, пока вы его не сыграете. Из «Входящих» — вслепую: что досталось, знаете только вы.'],
+    ['На руке.', `Не больше ${n.handLimit}. Рука полна — новый не берут.`],
+    ['Когда играют.', `В свой ход, один за ход: коснитесь своего участка, потом приказа. Действия он не стоит. Исключение — ${named('candy')}: это переселение, и цена у него обычная.`],
+  ], head: ['Приказ и цена', 'Что даёт'], rows: orders.map(({ kind, title, rule, play = rule }) => [title, costs[kind], play(n)] as const), lines: [
+    `${named('trip')} и ${named('candy')} — просьбы, и сосед отвечает только «да» или «нет». Отказал — приказ цел, но просить в этот ход больше нельзя.`,
+    'Вымпелу приказ не мешает. Мешает то, что им сделано: переселение и второе особое действие.',
+    `В последнем квартале ${named('certificate')} чужому делу не положена, а ${named('seize')} закрыта. Не сыграли до конца года — приказ сгорел, без штрафа.`,
+    `Вдвоём колода без приказа ${orders.filter(({ duel }) => !duel).map(({ kind }) => named(kind)).join(', ')}, а Доску в кварталах ${quarters} меняют целиком и не пополняют: второй выбирает из того, что оставил первый.`,
+  ] };
+}
+
 export function rulesText(
-  n: Numbers, ladders: Ladders, tables: Readonly<Record<number, Table>>, options: Options,
+  n: Numbers, ladders: Ladders, tables: Readonly<Record<number, Table>>, options: Options, orders: readonly OrderCard[] = ORDERS,
 ): readonly RulesSection[] {
-  const hero = options.courtHero, { notes } = options, things = thingWords(n, options), deed = deedWords(n);
+  const hero = options.courtHero, { notes, cards } = options, things = thingWords(n, options), deed = deedWords(n);
   const grows = (ladder: readonly number[]): string => `от ${Math.min(...ladder)} до ${Math.max(...ladder)}`;
   return [
     { id: 'goal', title: 'Кто вы и как победить', folded: false, lead: `Вы — начальник участка Службы убытия. ${winLine(options, tables)}`, lines: [
@@ -110,6 +141,7 @@ export function rulesText(
     ] },
 
     { id: 'turn', title: 'Ваш ход по шагам', folded: false, steps: [
+      ...(cards ? [['Возьмите приказ.', `Только в кварталах ${andWords(n.orderQuarters)}: с Доски — у всех на виду, или вслепую.`]] as const : []),
       ['Встретьте новых.', `Открываются ${n.casesPerTurn} ${plural(n.casesPerTurn, 'дело', 'дела', 'дел')}. Зверь у вас законен — поселился, и хлопот нет. `
         + '«Лишний» — встаёт открытым делом: к вам или в общую зону.'],
       ['Подписывайте.', `У вас ${actions(n.actionsPerTurn)}, подпись стоит одно. Коснитесь зверя, потом ещё раз. Собраны все подписи — зверь убыл, баллы — тому, кто подписал последним.`],
@@ -145,6 +177,7 @@ export function rulesText(
       ['Личный план', 'сразу', `+${n.planGain}, когда убыли все по плану: их ${n.planCases}`],
       ['Гость от соседа', 'сразу', `+${n.hostGain} тому, кто принял`],
       ['Удачная кляуза', 'сразу', `+${n.complaintGain}, а на сейф — +${n.safeGain} за каждую найденную папку`],
+      ...(cards ? [[`Приказ ${named('backdate')}`, 'сразу', `−${n.backdateFee} за второе особое действие`]] as const : []),
       ['Папка приписок', 'в отчёте', `${grows(ladders.folders)}: каждая следующая дороже, до предела`],
       ['Договор', 'в отчёте', `${grows(ladders.contracts)} за каждый`],
       ['Печать', 'в отчёте', `+1 за каждую, считают не больше ${n.sealsCounted}`],
@@ -155,6 +188,7 @@ export function rulesText(
     ] },
 
     ...(notes ? [notesSection(n)] : []),
+    ...(cards ? [ordersSection(n, orders)] : []),
 
     { id: 'actions', title: 'Все действия', folded: true, rows: [
       ['Подпись', actions(1), `Подписей нужно по толщине дела: одна, две или три. Собраны все — зверь убыл. Баллы — ${n.caseValue[1]}, ${n.caseValue[2]} или ${n.caseValue[3]}, тому, кто подписал последним.`],
@@ -193,7 +227,7 @@ export function rulesText(
     ] },
 
     { id: 'map', title: 'Что на карте', folded: true,
-      items: DRAWN.filter((what) => notes || !ABOUT_NOTES.includes(what)).map((what) => [what, things[what].name, things[what].means] as const),
+      items: drawnWith(options).map((what) => [what, things[what].name, things[what].means] as const),
       lines: ['Коснитесь зверя — засветятся места, куда его можно деть. Коснитесь ещё раз — подпись. А мышь над любым предметом сама подскажет, что это.'] },
 
     { id: 'end', title: 'Конец года', folded: true, lines: [
@@ -213,6 +247,7 @@ export function rulesText(
       ['Жетон серый. Что не так?', 'Коснитесь — напишет причину. Обычно это вето, нет печати или у соседа зверь тоже «лишний».'],
       ['Остались действия, а тратить их незачем.', 'Заканчивайте ход: штрафа нет, но и на следующий они не копятся.'],
       ...(notes ? [['Сосед дал расписку и не подписал. Что делать?', 'Ничего: иск подаётся сам. Вам — баллы, ему — клеймо, и теперь все знают.']] as const : []),
+      ...(cards ? [['Не успел сыграть приказ. Он сгорает?', 'Да, вместе с годом, и штрафа за это нет. А до конца года лежит на руке и ждёт — только место занимает.']] as const : []),
     ], lines: [] },
   ];
 }
