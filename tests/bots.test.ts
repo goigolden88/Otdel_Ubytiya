@@ -17,7 +17,7 @@ const WORDS: readonly Word[] = ['honest', 'never', 'gain'];
 
 test('как в эталоне: доли побед до 5 пунктов, расписки и иски — как в полной сверке; вдвоём расписок нет', () => {
   for (const bots of ['paper,risk,trade,faker', 'paper,faker', 'mixed,mixed,mixed,mixed', 'mixed,mixed']) {
-    const table = ETALON.tables.find((t) => t.bots.join() === bots)!, series = playSeries(table.bots, 1000);
+    const table = ETALON.tables.find((t) => t.bots.join() === bots)!, series = playSeries(table.bots, 1000, false);
     const { shares, plain } = compareNotes(series, table, 10);
     assert.ok(plain.length);
     for (const row of [...compareWins(series, table, 5), ...shares, ...plain]) assert.ok(row.ok, `${bots}: ${row.what} ${row.ours.toFixed(2)} против ${row.etalon.toFixed(2)}`);

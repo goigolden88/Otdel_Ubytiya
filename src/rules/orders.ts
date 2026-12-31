@@ -10,7 +10,7 @@ import {
 } from './state.ts';
 import type { Case, Favour, Game, HeldOrder, Move, Special, Turn } from './types.ts';
 
-type Play = Extract<Move, { kind: 'play' }>;
+export type Play = Extract<Move, { kind: 'play' }>;
 export type FavourPlay = Extract<Play, { order: Favour }>;
 export const isFavour = (move: Play): move is FavourPlay => move.order === 'trip' || move.order === 'candy';
 
@@ -98,7 +98,7 @@ export function takeOrder(g: Game, seat: number, place: number | null): void {
 // С «Задним числом» в одном ходу не уживаются — ни до него, ни после.
 export const isPaper = (kind: Special): boolean => kind === 'folder' || kind === 'door';
 
-const ownerOf = (g: Game, id: number): number => g.districts.findIndex(({ open }) => open.some((c) => c.id === id));
+export const ownerOf =(g: Game, id: number): number => g.districts.findIndex(({ open }) => open.some((c) => c.id === id));
 const openCase = (g: Game, seat: number, id: number): Case | undefined => district(g, seat).open.find((c) => c.id === id);
 const vetoes = (g: Game, seat: number): VetoKind[] =>
   (Object.keys(district(g, seat).veto) as VetoKind[]).filter((kind) => isVetoed(g, seat, kind));

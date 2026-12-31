@@ -284,7 +284,8 @@ def game(st,rng,P=P):
                 if b['love']: opts=[(o[0]+b['love'].get('fake' if o[1]=='hide' else o[1],0),)+o[1:] for o in opts]
                 plain=('sign','check','pay','void','seize')   # не особые
                 more=not played and 'back' in hand[i] and len(used)==P['special'] and not used&{'fake','hide'}   # «Задним числом»: ещё одно особое, другого вида и не приписка; без него карты не играют
-                if more: opts=[(o[0]-hold-(P['back_fee']+P['k_back'])-b['love'].get(o[1],0),)+o[1:] if o[1] not in plain else o for o in opts if not (o[1] in used|{'fake','hide'} or o[1]=='move' and o[3][2]==5)]
+                over=used|{'fake','hide'}|({'audit','crack'} if used&{'audit','crack'} else set())   # кляуза на отчёт и на сейф — один вид
+                if more: opts=[(o[0]-hold-(P['back_fee']+P['k_back'])-b['love'].get(o[1],0),)+o[1:] if o[1] not in plain else o for o in opts if not (o[1] in over or o[1]=='move' and o[3][2]==5)]
                 opts=[o for o in opts if o[0]>0 and (ap>0 or o[1] in ('fake','check','void','seize')) and (o[1] in plain or len(used)<P['special'] or more)]
                 if not opts: break
                 o=rng.choice(opts) if rng.random()<SLIP.get(st[i],0) else max(opts,key=lambda o:(o[0],rng.random()))
