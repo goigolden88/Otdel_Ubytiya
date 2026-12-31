@@ -3,14 +3,16 @@
 // (npm run bots). Чужой план, колоду событий и число папок в чужом сейфе не смотрит.
 
 import {
-  BLUFF, BOTS, BRAND_PRICE, DOUBT, FEAR, FEE_FROM_CONTRACTS, HONOR, NOTE_GIFT, NOTE_PRICE, SUIT_FEAR,
+  BACKDATE_SPARE, BLUFF, BOTS, BRAND_PRICE, CERTIFICATE_HIT, DOUBT, FEAR, FEE_FROM_CONTRACTS, HONOR, NOTE_GIFT, NOTE_PRICE, SUIT_FEAR,
   type Bot, type BotStyle, type Word,
 } from '../data/bots.ts';
+import { blindWorth, holdPrice, takeMove, vetoesFelt, vetoesOn } from './bot-orders.ts';
 import { ladderTotal, stepGain } from './ladder.ts';
 import { legalMoves, raidCases, specialCost } from './moves.ts';
+import { isFavour, isPaper, ownerOf, type FavourPlay, type Play } from './orders.ts';
 import { below, next, type Random } from './random.ts';
 import {
-  caseValue, district, findCase, isEvent, isLast, isSmezhnik, isThick, isVetoed, moveValue, raidValue, signsToGo,
+  candyValue, caseValue, district, findCase, isEvent, isLast, isSmezhnik, isThick, isVetoed, moveValue, raidValue, signsToGo,
   workplaces,
 } from './state.ts';
 import type { Case, Game, Move } from './types.ts';
@@ -33,6 +35,8 @@ export type Reason =
   | 'harm'       // насколько хуже станет сопернику
   | 'cost'       // печать, действие или расписка, отданные за ход
   | 'word'       // обещанная подпись: во что обойдётся её не поставить
+  | 'order'      // что даст сам приказ: снятое вето или «Справка», печать, чужой приказ
+  | 'hold'       // насколько выгоднее было бы придержать приказ
   | 'taste';     // нрав бота: запас на риск, верность своему пути
 export interface Part { why: Reason; amount: number }
 
@@ -47,9 +51,8 @@ export function botMove(game: Game, style: BotStyle, word: Word = wordOf(game, g
   const bot = BOTS[style];
   const random = ownRandom(game);
   switch (ask.kind) {
-    // Выбирать и играть приказы боты пока не умеют: берут первый с Доски, пуста — вслепую.
     case 'take':
-      return { kind: 'take', place: game.board.length ? 0 : null };
+      return takeMove(game, ask.seat, bot);
     case 'rollSeal':
     case 'auditSeal':
       return { kind: 'seal', use: true };
@@ -94,7 +97,8 @@ export function paysFee(game: Game, style: BotStyle): boolean {
   const score = scoreOf(scorer(g, from, BOTS[style], wordOf(g, from, style)));
   const counted = asksFee(g, from, to, findCase(g, from, id)!.case); // печать уже в оценке
   const worth = score({ kind: 'move', case: id, to }) - (counted ? 0 : SEAL_COST);
-  return worth > 0 && legalMoves(g).every((move) => move.kind === 'move' || score(move) <= worth);
+  // Просьбы приказом — не замена: не дал печать — в этот ход больше не просят ничем.
+  return worth > 0 && legalMoves(g).every((move) => move.kind === 'move' || (move.kind === 'play' && isFavour(move)) || score(move) <= worth);
 }
 
 // Сколько в среднем принесёт бросок: чистая 1 — провал, одну недостающую купит печать.
@@ -129,18 +133,76 @@ function turnMove(g: Game, seat: number, bot: Bot, word: Word, random: Random): 
   const score = scoreOf(scorer(g, seat, bot, word));
   const good: Move[] = [];
   let best: Move[] = [], top = 0;
-  for (const move of legalMoves(g)) {
-    const value = score(move);
-    if (value <= 0) continue;               // ход себе в убыток не делает и новичок
+  const weigh = (move: Move, value: number) => {
+    if (value <= 0) return;                 // ход себе в убыток не делает и новичок
     good.push(move);
     if (value > top) [best, top] = [[move], value];
     else if (value === top) best.push(move);
+  };
+  for (const move of turnChoice(g, score)) {
+    // «Задним числом» — столько ходов, сколько есть вторых особых: новичок выбирает из них наугад.
+    if (move.kind === 'play' && move.order === 'backdate') for (const parts of seconds(g, seat, bot, word)) weigh(move, worthOf(parts));
+    else weigh(move, score(move));
   }
   if (!good.length) return { kind: 'end' };
+  // «Командировкой» и новичок просит не наугад, а лидера — если больше некого: расписка его усилит.
+  const errands = best.filter(isErrand);
+  if (errands.length) return errands.find(({ to }) => to !== leaderFor(g, seat)) ?? errands[0]!;
   const from = next(random) < bot.slip ? good : best;
   const move = from[below(random, from.length)]!;
   // Дверь закрыл — а папку кладёт не всегда: соперник пусть гадает.
-  return move.kind === 'door' ? { kind: 'door', folder: next(random) >= BLUFF } : move;
+  return move.kind === 'door' ? { kind: 'door', folder: next(random) >= BLUFF } : certified(g, seat, move) ?? move;
+}
+
+type Errand = FavourPlay & { order: 'trip' };
+const isErrand = (move: Move): move is Errand => move.kind === 'play' && move.order === 'trip';
+
+// Из чего бот выбирает. Действия кончились, а «Командировка» выгодна — сперва она: приказ в ходу
+// один. «Задним числом» сыграно — второе особое, ради которого играли: иначе приказ пропал.
+function turnChoice(g: Game, score: (move: Move) => number): Move[] {
+  const all = legalMoves(g);
+  const first = all.filter((move) => isErrand(move) || (g.turn!.played === 'backdate' && isSecond(move))).filter((move) => score(move) > 0);
+  return first.length ? first : all;
+}
+
+// ── «Задним числом» и «Справка» себе ──
+
+const isSecond = (move: Move): boolean => ['force', 'meeting', 'raid', 'move', 'complaint', 'send'].includes(move.kind);
+
+// Вторые особые, которые открыл бы приказ, — с их оценкой: сам по себе он ничего не стоит. Первого
+// ещё не было — играть рано.
+function seconds(g: Game, seat: number, bot: Bot, word: Word): Part[][] {
+  const turn = g.turn!;
+  if (turn.specials.length < g.rules.options.specialsPerTurn || turn.specials.some(isPaper)) return [];
+  const after: Game = { ...g, turn: { ...turn, played: 'backdate' } }, score = scorer(after, seat, bot, word);
+  const price: Part = { why: 'hold', amount: -holdPrice(g, seat) - BACKDATE_SPARE };
+  return legalMoves(after).filter(isSecond).flatMap((move) => {
+    const parts = score(move);
+    return parts ? [[...parts, price]] : [];
+  });
+}
+
+// Дело участка, которое сейчас закроется выездом или переселением, — сперва толще и дороже: бумаги
+// это не прибавит. Самое тонкое — только под конец года.
+function certified(g: Game, seat: number, move: Move): Move | null {
+  const turn = g.turn!, { maxThickness } = g.rules.numbers;
+  if (turn.played || turn.specials.length >= g.rules.options.specialsPerTurn || !district(g, seat).hand.some(({ order }) => order === 'certificate')) return null;
+  if (move.kind !== 'force' && move.kind !== 'move') return null;
+  const { case: c, zone } = findCase(g, seat, move.case)!;
+  if (zone !== null || c.thickness >= maxThickness || (move.kind === 'move' && !move.note && !asksFee(g, seat, move.to, c))) return null;
+  return c.thickness === maxThickness - 1 || g.quarter >= g.rules.quarters - 1 ? { kind: 'play', order: 'certificate', case: c.id } : null;
+}
+
+// Лидер по тому, что видно на столе.
+function leaderFor(g: Game, seat: number): number {
+  const { ladders } = g.rules;
+  let leader = 0, most = -Infinity;
+  for (let i = 0; i < g.players; i++) {
+    const d = district(g, i);
+    const shown = d.points + ladderTotal(ladders.folders, d.folders + safeGuess(g, seat, i)) + ladderTotal(ladders.contracts, d.contracts);
+    if (shown > most) [leader, most] = [i, shown];
+  }
+  return leader;
 }
 
 // null — такого хода бот не делает.
@@ -175,13 +237,7 @@ export function scorer(g: Game, seat: number, bot: Bot, word: Word = 'honest'): 
   const climb = (ladder: readonly number[], step: number) =>
     last ? stepGain(ladder, step) : (stepGain(ladder, step) + stepGain(ladder, step + 1)) / 2;
 
-  // Лидер по тому, что видно на столе.
-  let leader = 0, most = -Infinity;
-  for (let i = 0; i < g.players; i++) {
-    const d = district(g, i);
-    const shown = d.points + ladderTotal(ladders.folders, d.folders + safeGuess(g, seat, i)) + ladderTotal(ladders.contracts, d.contracts);
-    if (shown > most) [leader, most] = [i, shown];
-  }
+  const leader = leaderFor(g, seat);
 
   // Сколько подписей до вымпела и во что обойдётся его потерять.
   const left = me.open.map(signsToGo).sort((a, b) => a - b);
@@ -293,13 +349,74 @@ export function scorer(g: Game, seat: number, bot: Bot, word: Word = 'honest'): 
         return null;
     }
   };
+
+  // ── Приказы: выгода сейчас против «придержать» ──
+
+  const hold = holdPrice(g, seat);
+  const keep = (share = 1): Part => part('hold', -hold * share);
+  const pennantLater = 0.7 * (stepGain(ladders.pennants, me.streak + 1) - stepGain(ladders.pennants, 0));
+
+  // «Командировка» — когда свои действия кончились: чужая подпись вместо обещанной своей.
+  function trip(id: number): Part[] | null {
+    if (actions > 0) return null;
+    const { case: c, zone } = findCase(g, seat, id)!, own = zone === null, rest = signsToGo(c), gain = caseValue(g, c) + planWorth(c);
+    if (rest > 1 && !own) return null;      // в зоне закроет кто-нибудь другой
+    const wins = rest === 1 && own && turn.clean && me.open.length === numbers.openCasesForPennant + 1;
+    return [part('case', rest === 1 ? gain : gain / rest * 0.8 - 0.5), part('pennant', wins ? stepGain(ladders.pennants, me.streak) + pennantLater : 0),
+      part('cost', -notePrice), keep()];
+  }
+
+  // Чужому «Справку» пишут, только чтобы сорвать вымпел: лидеру или тому, кто вот-вот станет им. Себе —
+  // вместе с ходом, который дело закроет (certified).
+  function hit(id: number): Part[] | null {
+    const target = ownerOf(g, id), rival = district(g, target), c = findCase(g, target, id)!.case;
+    if (target === seat || c.thickness >= numbers.maxThickness) return null;
+    if (!(duel || target === leader || (g.players === 3 && rival.streak >= 2))) return null;
+    const near = rival.streak >= 1 && rival.open.length <= numbers.openCasesForPennant + 1;
+    const harm = (near ? CERTIFICATE_HIT * stepGain(ladders.pennants, rival.streak) : 0) - (c.thickness === 1 ? 0.3 : 0);
+    return [part('harm', harm / (duel ? 1 : 1.5)), keep(0.5)];
+  }
+
+  function annul(from: number | null): Part[] {
+    if (from !== null) return [part('order', 1.5), part('pennant', turn.clean ? 0.5 * stepGain(ladders.pennants, me.streak) : 0), keep()];
+    const felt = vetoesFelt(g, seat, bot).map((kind) => (kind === 'move' ? 1.5 : 2));
+    const seal = me.seals < numbers.maxSeals && !vetoesOn(g, seat).length ? SEAL_COST : 0;
+    return [part('order', Math.max(0, seal, ...felt)), keep()];
+  }
+
+  const order = (move: Play): Part[] | null => {
+    switch (move.order) {
+      case 'backdate':
+        return seconds(g, seat, bot, word).reduce<Part[] | null>((a, b) => (a && worthOf(a) >= worthOf(b) ? a : b), null);
+      case 'trip':
+        return trip(move.case);
+      case 'certificate':
+        return hit(move.case);
+      case 'void':
+        return annul(move.from);
+      case 'candy': {
+        if (!bot.does.includes('move')) return null;
+        const { case: c, zone } = findCase(g, seat, move.case)!, gift = isSmezhnik(g, move.to) ? 0 : SEAL_COST / rivals;
+        return [part('case', candyValue(g, c) + planWorth(c) + (zone === null ? 0.5 : 0)), part('contract', climb(ladders.contracts, me.contracts)),
+          part('pennant', -pennant), part('harm', -gift), keep(), part('taste', bot.love.move ?? 0)];
+      }
+      case 'seize':
+        // Какой приказ — узнает потом: ждёт средний.
+        return [part('order', 0.7 * blindWorth(g, seat, bot)), part('harm', 1.2 * (duel ? 1 : (move.target === leader ? 2 : 1) / rivals) - SEAL_COST / rivals), keep()];
+    }
+  };
+
+  const backdated = turn.played === 'backdate' && turn.specials.length >= g.rules.options.specialsPerTurn;
   return (move) => {
-    if (move.kind === 'end' || move.kind === 'seal' || move.kind === 'consent' || move.kind === 'risk' || move.kind === 'take' || move.kind === 'play') return null;
-    // Долг — не путь и не вкус: платит любой стиль, а платить ли — решает нрав.
+    if (move.kind === 'end' || move.kind === 'seal' || move.kind === 'consent' || move.kind === 'risk' || move.kind === 'take') return null;
+    // Долг — не путь и не вкус: платит любой стиль, а платить ли — решает нрав. Приказ — тоже.
     if (move.kind === 'repay') return repay(move.case);
+    if (move.kind === 'play') return order(move);
     const kind = move.kind === 'door' ? 'folder' : move.kind; // приписчику всё равно, в отчёт или в сейф
     const parts = bot.does.includes(kind) ? score(move) : null;
-    if (parts && bot.love[kind]) parts.push(part('taste', bot.love[kind]));
+    // Второе особое, задним числом, — за баллы: верность пути его не оплатит.
+    if (parts && backdated && kind !== 'sign') parts.push(part('cost', -numbers.backdateFee));
+    else if (parts && bot.love[kind]) parts.push(part('taste', bot.love[kind]));
     return parts;
   };
 }

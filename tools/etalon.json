@@ -125,11 +125,29 @@
   "card_gain": 1,
   "card_veto": 1,
   "brand": true,
-  "hand": 0,
   "k_brand": 0.3,
   "k_price": 1,
   "k_give": 2,
-  "k_sly": 0.6
+  "k_sly": 0.6,
+  "orders": false,
+  "order_copies": 3,
+  "order_row": 3,
+  "order_hand": 2,
+  "order_quarters": [
+   2,
+   4,
+   6
+  ],
+  "back_fee": 2,
+  "trip_signs": 1,
+  "check_signs": 1,
+  "void_seals": 1,
+  "candy_cut": 2,
+  "candy_seals": 1,
+  "seize_seals": 1,
+  "k_keep": 0.1,
+  "k_back": 1,
+  "k_hit": 0.36
  },
  "events": {
   "redaction": 4,

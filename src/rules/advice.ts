@@ -108,6 +108,7 @@ function turnAdvice(g: Game, seat: number, tried: ReadonlySet<string>): Advice {
   let best = END;
   for (const move of legalMoves(g)) {
     if (move.kind === 'move' && move.note && !offersNotes(g)) continue;
+    if (move.kind === 'play') continue;     // слов о приказах у советчика ещё нет: молчит о них и он
     const list = parts(move);
     if (!list || isIdle(g, seat, move)) continue;
     const choice = { move, parts: list, worth: worthOf(list) };
