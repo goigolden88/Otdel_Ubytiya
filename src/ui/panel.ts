@@ -22,7 +22,7 @@ import { arrivals, blockRows, protocol, recent } from './protocol.ts';
 import { neighbourWord, planBonus } from './offers.ts';
 import type { Papers } from './papers.ts';
 import type { Traces } from './quarter.ts';
-import { caseText, chief, count, faceOf, isAutomat, place, side, signed, until } from './words.ts';
+import { byGender, caseText, chief, count, faceOf, isAutomat, place, side, signed, until } from './words.ts';
 
 export interface Act { id: string; icon: ActIcon; label: string; note?: string; why: string | null; main?: boolean; open?: boolean; run(): void }
 
@@ -176,7 +176,7 @@ const branded = (): HTMLElement => el('p', 'owing', BRANDED);
 // Обещанная подпись — на листе того, кому обещана; можно поставить сейчас — сказано как.
 function owing(g: Game, seat: number): HTMLElement[] {
   const words = debtWords(g, seat);
-  return words ? [el('p', 'owing', words), ...(payable(g) === seat ? [el('p', 'small', 'Коснитесь его дела — на карте или на вкладке')] : [])] : [];
+  return words ? [el('p', 'owing', words), ...(payable(g) === seat ? [el('p', 'small', `Коснитесь ${byGender(seat, g, 'его', 'её')} дела — на карте или на вкладке`)] : [])] : [];
 }
 
 const forContracts = (g: Game, seat: number): number => ladderTotal(g.rules.ladders.contracts, district(g, seat).contracts);
