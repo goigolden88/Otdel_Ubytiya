@@ -15,6 +15,7 @@ import {
   BARGAINS, beforeNotes, choiceFaults, creditorHas, giveNote, largeType,
   ADVICE, DEALS, called, endByAdvice, watched, watchSteps, OPENER, PAPERS, QUARTERS, RISKS, ROOT, askToEnd, choose, endTurn, hurryOn, litPlaces, look, measure, mine, motionOver, nowOn, openComplaint,
   openDeal, openFolder, openGame, openRisk, passTurn, passTurns, pieceId, playByAdvice, playToReport, reachable, readCard, resizeTo, seeStep, serve, sign, startParty as start,
+  beforeCards, belowNow, BUILT_WITH_ORDERS, fullStation, ordersOn, plainAddress, seeMyTurn, unfoldRules,
   cardFaults, gameNow, layOrders, optionsNow, orderAdvice, playOrder, playWithOrders, rivalHands, takeFaults, toFinalAudit, toMyTurn as reachMyTurn, toTake, withOrders, withSeed, writeFolders,
 } from './play.mjs';
 
@@ -211,7 +212,7 @@ async function twoPlayers() {
     await game.see('#closeCard, #refuseRisk'); // «Дальше» не нажимали: бот сходил, квартал новый
     check(!(await game.has('#endTurn')), 'второй квартал начинает бот, а ход уже мой');
     await readCard(game);
-    await game.see('#endTurn');
+    await seeMyTurn(game);
     check((await game.all('#news li')).length >= 3, 'в новостях нет своего хода, начала квартала и хода бота');
     await game.click('#protocol');
     await game.see('#back');
@@ -1523,15 +1524,18 @@ function watchHints() {
   }).observe(document, { childList: true, subtree: true });
 }
 
-async function readRules(where) {
+async function readRules(where, orders) {
   await game.see('#rules-goal');
+  same(await game.has('#rules-orders'), orders, `${where}: раздел о приказах`);
   same((await game.all('details.rules-part[open]')).length, 0, `${where}: раскрытых частей`);
   await says('#rules-goal', 'набрать за год больше баллов, чем соседи');
   await says('#rules-example', 'Итого за ход');
   await says('#rules-turn', 'одно за ход');
   await fits(`«Правила», ${where}`);
-  for (const id of ['paths', 'points', 'notes', 'actions', 'die', 'map', 'end', 'faq']) await game.click(`#rules-${id} summary`);
-  same((await game.all('#rules-map .item-picture')).length, 17, 'предметов карты с рисунками');
+  await unfoldRules(game, orders);
+  same((await game.all('#rules-map .item-picture')).length, orders ? 19 : 17, 'предметов карты с рисунками');
+  if (orders) same((await game.all('#rules-orders tbody tr td:first-child b')).join(), ORDERS.map(({ title }) => title).join(), 'приказы в таблице');
+  else check(!/приказ/i.test(await game.text('.rules')), `${where}: «Правила» говорят о приказах`);
   same((await game.all('#rules-actions tbody tr')).length, 9, 'действий в таблице');
   await says('#rules-paths', '0, 3, 5, 7, дальше по 8');
   await says('#rules-notes', 'должнику −3 балла, соседу +1');
@@ -1544,7 +1548,7 @@ async function hints(browser, address) {
 
   await step('«Правила» с титула и назад', async () => {
     await game.click('#rules');
-    await readRules('с титула');
+    await readRules('с титула', BUILT_WITH_ORDERS); // партии ещё нет: речь о той, что заведёт сама игра
     check(!(await game.has('#hintsBack')), 'возвращать ещё нечего');
     await game.click('#back');
     await game.see('#newGame');
@@ -1580,7 +1584,7 @@ async function hints(browser, address) {
     await game.page.resize(390, 844, true);
     const before = await fieldText();
     await game.click('#rules');
-    await readRules('из партии');
+    await readRules('из партии', ordersOn());
     await game.click('#back');
     await game.see('#yard-0');
     same(await fieldText(), before, 'поле после «Правил»');
@@ -1607,7 +1611,8 @@ async function hints(browser, address) {
     same(seen.again.join(), '', 'подсказки, показанные снова');
     same(seen.lost.join(), '', 'подсказки без цели на карте');
     for (const id of ['extra', 'sign', 'zone', 'special', 'folders']) check(seen.closed.includes(id), `не было подсказки ${id}: ${seen.closed}`);
-    check(seen.closed.length <= 11, `подсказок больше одиннадцати: ${seen.closed}`);
+    const most = ordersOn() ? 12 : 11;       // с приказами — ещё и какой взять
+    check(seen.closed.length <= most, `подсказок больше, чем их есть, — ${most}: ${seen.closed}`);
   });
   await step('вторая партия — без подсказок, в том числе после закрытия игры', async () => {
     await game.click('#again');
@@ -1945,9 +1950,10 @@ async function grips(browser, address) {
 
 // Полный «Вокзал» на низком экране: зверя на нём берут пальцем и тогда, когда выбран свой.
 async function station(browser, address) {
-  await step('тесный «Вокзал»: выбран свой зверь — касание открывает зону, второе берёт зверя', async () => {
-    game = await openGame(await browser.newContext(), withSeed(address, 1), { width: 360, height: 640 });
-    await startParty(3);
+  const { seed, bots } = fullStation();
+  await step(`тесный «Вокзал»: выбран свой зверь — касание открывает зону, второе берёт зверя (зерно ${seed})`, async () => {
+    game = await openGame(await browser.newContext(), withSeed(address, seed), { width: 360, height: 640 });
+    await startParty(bots);
     await motionOver(game);
     const tap = async (selector) => {
       const at = await game.page.evaluate((s) => { const box = document.querySelector(s).getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + box.height / 2 }; }, selector);
@@ -2547,6 +2553,43 @@ async function orders(browser, address) {
   });
   await close();
 
+  await step('партия, начатая до приказов, открыта по адресу с ними: до отчёта — без приказов, «Правила» молчат; «Ещё партия» — с приказами', async () => {
+    const shelf = await browser.newContext(), cards = async () => (await partyNow()).rules.options.cards;
+    game = await openGame(shelf, plainAddress(address, SEED));
+    await startParty(3);
+    await game.page.evaluate(beforeCards);
+    await game.page.close();
+    game = await openGame(shelf, url);
+    const rules = async (where, there) => {
+      await game.click('#rules');
+      await game.see('#rules-goal');
+      const text = await game.page.evaluate(() => document.querySelector('.rules').textContent);
+      same(`${await game.has('#rules-orders')}, ${/приказ/i.test(text)}`, `${there}, ${there}`, `${where}: «Правила» о приказах`);
+      if (there) {
+        await unfoldRules(game, true);
+        await fits('«Правила» с приказами');
+      }
+      await game.click('#back');
+    };
+    await rules('титул начатой партии', false);
+    await game.click('#resume');
+    await game.see('#yard-0');
+    await rules('из партии', false);
+    let last = null;
+    await playToReport(game, async () => {
+      last = await partyNow();
+      check(!await game.has('#hand') && !await game.has('.hand-mark'), 'на поле — приказы');
+    });
+    same(`${last.rules.options.cards}, ${last.board.length + last.inbox.length}, ${last.log.filter(({ kind }) => ['took', 'tookBlind', 'played'].includes(kind)).length}`, 'false, 0, 0', 'ключ, колода и приказы к последнему ходу');
+    await reportAdds();
+    await game.click('#again');
+    await game.see('#yard-0');
+    same(await cards(), true, '«Ещё партия» — с приказами');
+    await readCard(game);
+    await rules('из новой партии', true);
+  });
+  await close();
+
   await playing(browser, url);
   await favours(browser, url);
   await step('карта квартала на компьютере: слова названия рисунка не касаются — на всех картах', async () => {
@@ -2619,7 +2662,7 @@ async function orders(browser, address) {
   });
 
   await step('без адреса приказов нет', async () => {
-    game = await openGame(await browser.newContext(), withSeed(address, SEED));
+    game = await openGame(await browser.newContext(), plainAddress(address, SEED));
     await startParty(3);
     await playToReport(game, async ({ quarter }) => !quarter.startsWith('3'));
     const g = await partyNow();
@@ -2838,6 +2881,14 @@ async function favours(browser, url) {
       const spots = await three(), column = width === 320;
       same(new Set(spots.map(([left]) => left)).size, column ? 1 : 3, `столбцов при ${width}`);
       same(new Set(spots.map(([, top]) => top)).size, column ? 3 : 1, `рядов при ${width}`);
+      // Что значат расписка и конфеты и «Не сейчас» — под кнопками: не видно — сказано, что они там.
+      const under = await game.page.evaluate(belowNow);
+      same(under.more, under.below, `${width} × ${height}: «Ниже есть ещё» против «Не сейчас» под краем`);
+      if (column) {
+        check(under.below, 'на 320 лист встал целиком: проверять нечего');
+        await game.page.evaluate(() => document.getElementById('mapNo').scrollIntoView({ block: 'end' }));
+        await game.page.waitFor('долистали — «ниже ещё» ушло', () => !document.getElementById('panel').classList.contains('more'));
+      }
       same(await game.text('#candyGo'), `С конфетами · +${gain}`, 'кнопка');
       await says('#asked', `С конфетами: +${gain} вам, соседу печать не из ваших`);
       await game.click('#candyGo');

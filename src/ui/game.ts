@@ -302,9 +302,9 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
 
   // Приказ взят — с него мой ход и начался: дела хода открыты только теперь.
   // Соседа, который не сдержал слово прямо перед моим ходом, заслонило окно: строка сперва о нём, а
-  // что взято, видно на своём участке.
+  // что взято, видно на своём участке. В наблюдении о нём уже прочли.
   function orderTaken(words: string): void {
-    last = { cases: [], points: 0, plan: 0, words: wronged || words };
+    last = { cases: [], points: 0, plan: 0, words: (!watch.on() && wronged) || words };
     arrive();
     focusField();
     wait();

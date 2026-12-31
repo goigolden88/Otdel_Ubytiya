@@ -471,16 +471,12 @@ button.advised, .choice.advised { outline: 3px solid var(--m-advice); outline-of
 .advised-field.three-asked { --panel: 15.25rem; }
 .three-asked .tabs { display: none; }
 .asked .bargain.three { position: static; }   /* столбец ростом с лист: прилипнув, он закрыл бы вопрос */
-@media (max-height: 43rem) {                  /* …но не настолько, чтобы карта на низком телефоне не встала целиком */
-  .field.three-asked { --panel: 9.85rem; }
-  .advised-field.three-asked { --panel: 13rem; }
+@media (max-height: 43rem) {                  /* …но не выше, чем нужно столбцу кнопок и строке «Ниже есть ещё» под ним */
+  .field.three-asked { --panel: 11.1rem; }
+  .advised-field.three-asked { --panel: 14.25rem; }
   .three-asked .asked { gap: 0; }
   .three-asked .asked h2 { line-height: 1.1; }
   .three-asked .bargain.three { gap: 0.125rem 0.5rem; }
-}
-@media (max-width: 22rem) and (max-height: 43rem) { /* столбец кнопок и строка «Ниже есть ещё» под ним */
-  .field.three-asked { --panel: 11.1rem; }
-  .advised-field.three-asked { --panel: 14.25rem; }
 }
 .option:disabled { color: var(--ink-soft); border-style: dashed; border-color: var(--line); background: transparent; }
 .acts-row.many { flex-wrap: wrap; }

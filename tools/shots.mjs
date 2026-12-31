@@ -11,6 +11,7 @@ import {
   BARGAINS, askToEnd, choiceFaults, creditorHas, giveNote, largeType, toMyTurn,
   DEALS, PAPERS, QUARTERS, RISKS, ROOT, choose, endTurn, hurryOn, litPlaces, look, measure, motionOver, nowOn, openComplaint, openDeal,
   openFolder, openGame as open, openRisk, passTurns, pieceId, playByAdvice, playToReport, quietRound, readCard,resizeTo, seeStep, serve, sign, startParty, toFinalAudit, watchSteps,
+  belowNow, unfoldRules,
   cardFaults, layOrders, orderAdvice, playOrder, rivalHands, takeFaults, toTake, withOrders, withSeed, writeFolders,
 } from './play.mjs';
 
@@ -68,7 +69,7 @@ async function firstParty(context, url) {
   await game.click('#back');
   await game.click('#rules');
   await shoot(game, 'rules');
-  for (const id of ['paths', 'points', 'notes', 'actions', 'die', 'map', 'end', 'faq']) await game.click(`#rules-${id} summary`);
+  await unfoldRules(game, await game.has('#rules-orders'));
   await shoot(game, 'rules-open');
   await game.click('#back');
   await startParty(game, 3);
@@ -617,6 +618,14 @@ async function orders(url) {
     await game.see('#yard-0');
   };
   await startParty(game, bots);
+  // «Правила» партии с приказами: раздел о них — один, потом всё раскрыто, с предметами карты.
+  await game.click('#rules');
+  await game.click('#rules-orders summary');
+  await shoot(game, 'rules-orders', NARROW);
+  await game.click('#rules-orders summary');
+  await unfoldRules(game, true);
+  await shoot(game, 'rules-orders-all', NARROW);
+  await game.click('#back');
   await toTake(game);
   await shootTake('orders-take');
   await game.click('#take-0');
@@ -788,6 +797,8 @@ async function favours(game) {
     for (const large of [false, true]) {
       await largeType(game, large);
       for (const what of await game.page.evaluate(choiceFaults, ['dealGo', 'noteGo', 'candyGo'])) problems.push(`orders-three, ширина ${width}${large ? ', крупный шрифт' : ''}: ${what}`);
+      const { below, more } = await game.page.evaluate(belowNow);
+      if (below !== more) problems.push(`orders-three, ширина ${width}${large ? ', крупный шрифт' : ''}: «Не сейчас» ${below ? 'ниже края, а об этом не сказано' : 'видно, а сказано, что ниже есть ещё'}`);
       await game.page.screenshot(path.join(DIR, `orders-three-low-${width}${large ? '-large' : ''}.png`));
     }
     await largeType(game, false);

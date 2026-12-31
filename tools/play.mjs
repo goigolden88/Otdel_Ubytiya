@@ -86,13 +86,22 @@ export function called({ bots, seed }) {
 
 // Прогон с ключом --karty: приказы — во всех партиях сразу, и в тех, где прогон ищет зерно (их
 // заводит createParty по общему ключу), и в тех, что открывает страница (им их приносит адрес).
+export const BUILT_WITH_ORDERS = OPTIONS.cards; // …а такими их заводит сама страница, без адреса
 export const playWithOrders = () => { OPTIONS.cards = true; };
+export const ordersOn = () => OPTIONS.cards;
 
 // Партию с заданным случаем открывает адрес: ?seed=7…
 const addressOf = (url, seed, cards) => `${url}?seed=${seed}${cards ? '&karty=1' : ''}`;
 export const withSeed = (url, seed) => addressOf(url, seed, OPTIONS.cards);
 // …а с приказами — ещё и ?karty=1.
 export const withOrders = (url, seed) => addressOf(url, seed, true);
+// Какой ни есть ключ прогона, адрес о приказах молчит.
+export const plainAddress = (url, seed) => addressOf(url, seed, false);
+
+// Раскрыть «Правила» целиком; orders — в этой партии есть и раздел о приказах.
+export async function unfoldRules(game, orders) {
+  for (const id of ['paths', 'points', 'notes', ...(orders ? ['orders'] : []), 'actions', 'die', 'map', 'end', 'faq']) await game.click(`#rules-${id} summary`);
+}
 
 // Что сейчас на поле. Выполняется в странице. Движение на карте доигрывает касанием: окно,
 // которое его ждёт, открывается сразу, а не между двумя шагами прогона.
@@ -358,6 +367,12 @@ export const quietRound = () => search('круг без просьб', (seed) =>
   return g.quarter === 2 ? { bots: 3 } : null;
 });
 
+// Мой первый ход: на «Вокзале» два дела, и у меня есть свои.
+export const fullStation = () => search('полный «Вокзал»', (seed) => {
+  const { game, styles } = createParty(4, seed), g = toFirstTurn(game, styles);
+  return isMyTurn(g) && g.zones[0].length === 2 && g.districts[ME].open.length ? { bots: 3 } : null;
+});
+
 export const DEALS = {
   move:     () => seedFor(3, moveTo((g, to, fee) => !fee), any),
   moveFee:  () => seedFor(3, moveTo((g, to, fee) => fee), any),
@@ -477,6 +492,18 @@ export function beforeNotes() {
     delete d.branded;
   }
   delete game.words;
+  localStorage.setItem('ou_game', JSON.stringify(record));
+}
+
+// То же с приказами: записи, начатой до них, — ни ключа, ни колоды, ни их чисел, ни руки.
+export function beforeCards() {
+  const record = JSON.parse(localStorage.getItem('ou_game')), { game } = record.value, { rules } = game;
+  delete rules.options.cards;
+  delete rules.orders;
+  for (const name of ['handLimit', 'boardSize', 'orderQuarters', 'backdateFee', 'tripSigns', 'certificateSigns', 'voidSeals', 'candyCut', 'candySeals', 'seizeSeals']) delete rules.numbers[name];
+  for (const name of ['inbox', 'board', 'discard']) delete game[name];
+  if (game.turn) delete game.turn.played;
+  for (const d of game.districts) delete d.hand;
   localStorage.setItem('ou_game', JSON.stringify(record));
 }
 
@@ -634,6 +661,13 @@ export async function toTake(game) {
   throw new Error('о приказе не спросили');
 }
 
+// Мой ход наступает сам, «Дальше» не жмут; начался он с вопроса о приказе — берём вслепую.
+export async function seeMyTurn(game) {
+  await game.see('#endTurn, #takeBlind');
+  if (await game.has('#takeBlind')) await game.click('#takeBlind');
+  await game.see('#endTurn');
+}
+
 // Что не так с окном «взять». Выполняется в странице: касание мельче 48 точек, правило длиннее
 // двух строк, слово разорвано, поля над листом не видно, есть как закрыть.
 export function takeFaults(lines) {
@@ -707,6 +741,11 @@ export function optionsNow() {
   const sheet = document.querySelector('.panel-body').getBoundingClientRect(), all = [...document.querySelectorAll('.option')];
   const whole = all.filter((node) => { const box = node.getBoundingClientRect(); return box.top >= sheet.top - 1 && box.bottom <= sheet.bottom + 1; });
   return { all: all.length, whole: whole.length, more: document.getElementById('panel').classList.contains('more') };
+}
+// Три условия: «Не сейчас» ниже края листа — и об этом сказано. Выполняется в странице.
+export function belowNow() {
+  const below = document.getElementById('mapNo').getBoundingClientRect().bottom > document.querySelector('.panel-body').getBoundingClientRect().bottom + 2;
+  return { below, more: document.getElementById('panel').classList.contains('more') };
 }
 export const gameNow = (game) => game.page.evaluate(() => JSON.parse(localStorage.getItem('ou_game')).value.game);
 
