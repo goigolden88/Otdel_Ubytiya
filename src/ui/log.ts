@@ -28,8 +28,10 @@ export function parts(log: readonly LogEntry[]): Part[] {
       start('quarter', null);
       now.quarter = e.quarter;
     } else if (e.kind === 'turn') {
-      // Дела хода открываются до записи о самом ходе.
-      start('turn', e.seat, drawn ? now.entries.splice(-drawn) : []);
+      // Дела хода открываются до записи о самом ходе; в ходу, где берут приказ, — после неё, и
+      // тогда последние здесь — дела того, кто ходил раньше.
+      const before = now.entries[now.entries.length - 1];
+      start('turn', e.seat, drawn && before?.kind === 'drawn' && before.seat === e.seat ? now.entries.splice(-drawn) : []);
     } else if (now.kind !== 'final' && (e.kind === 'finish' || (e.kind === 'points' && AT_THE_END.includes(e.why)))) {
       start('final', null);
     }

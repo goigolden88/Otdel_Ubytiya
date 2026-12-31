@@ -21,6 +21,7 @@ export interface Sheet {
   placed(): void;                           // экран встал на страницу: окно могло открыться раньше
   hold(): void;                             // «Назад» закрывает окно, а не поле
   close(): void;
+  redrawn(): void;                          // в окне сменилась часть: знак советчика — на новую кнопку
   step(): string | null;                    // какое окно открыто
   press(): void;                            // за игрока: ответ из совета, а если не спрашивают — закрыть
   hint(...ids: WindowHint[]): HTMLElement[]; // подсказка первой партии, в панели окна: одна, первая из непоказанных
@@ -33,7 +34,9 @@ export interface SheetAdvice { inWindow(step: string): HTMLElement[]; markWindow
 export interface SheetWatch { node: HTMLElement; on(): boolean; shown(): void }
 
 // Окна-вопросы, на которые отвечает советчик, когда игрок смотрит.
-export const ANSWERS: readonly string[] = ['gamble', 'seal', 'safeSeal', 'defence', 'consent'];
+export const ANSWERS: readonly string[] = ['gamble', 'seal', 'safeSeal', 'defence', 'consent', 'take'];
+// …а это — лист снизу: поле над ним видно, по нему и выбирают.
+const LOW: readonly string[] = ['take'];
 
 export function sheetWindow(screen: HTMLElement, does: SheetDoes, hint: Sheet['hint'], advice: SheetAdvice, watch: SheetWatch): Sheet {
   const sheet = el('div', 'sheet');
@@ -72,6 +75,7 @@ export function sheetWindow(screen: HTMLElement, does: SheetDoes, hint: Sheet['h
         screen.append(shade);
       }
       sheet.dataset.step = step;
+      shade.className = LOW.includes(step) ? 'shade low' : 'shade';
       sheet.setAttribute('aria-modal', String(!watch.on()));
       onBack = back;
       const heading = el('h2', '', title);
@@ -84,6 +88,11 @@ export function sheetWindow(screen: HTMLElement, does: SheetDoes, hint: Sheet['h
       sheet.scrollTop = 0;
       reveal();
       window.setTimeout(() => { if (!watch.node.contains(document.activeElement)) heading.focus({ preventScroll: true }); });
+      watch.shown();
+    },
+    redrawn() {
+      advised = answer = advice.markWindow(sheet);
+      reveal();
       watch.shown();
     },
     step: () => (shade.parentNode ? sheet.dataset.step! : null),
