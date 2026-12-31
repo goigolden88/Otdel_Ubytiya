@@ -4,18 +4,25 @@ import { test } from 'node:test';
 import type { BotStyle, Word } from '../src/data/bots.ts';
 import type { Habit } from '../src/data/habits.ts';
 import { CHIEFS, type Players } from '../src/data/tables.ts';
+import type { OrderKind } from '../src/data/orders.ts';
 import {
-  answerNeighbour, createParty, isMyTurn, ME, myConsentAsk, playOn, playToMe, restoreParty, waitsForMe, type Party,
+  answerNeighbour, createParty, isMyTurn, ME, myConsentAsk, partyWithOrders, playOn, playToMe, restoreParty, waitsForMe, type Party,
 } from '../src/party.ts';
-import { paysFee } from '../src/rules/bots.ts';
+import { botMove, paysFee } from '../src/rules/bots.ts';
 import { act } from '../src/rules/game.ts';
 import { legalMoves } from '../src/rules/moves.ts';
-import type { Game, LogEntry } from '../src/rules/types.ts';
+import type { Game, HeldOrder, LogEntry, Move } from '../src/rules/types.ts';
+import { account, ORDER } from '../src/ui/accounts.ts';
 import { gameScreen, type FieldDoes } from '../src/ui/game.ts';
-import { conditions, moveOffers, moveTerms, neighbourWord, sendOffers, type Offer } from '../src/ui/offers.ts';
+import { story } from '../src/ui/map/story.ts';
+import {
+  askable, conditions, moveOffers, moveTerms, neighbourWord, refusedWords, sendOffers, tripOffers, tripWords, whyNotFavour, type Offer,
+} from '../src/ui/offers.ts';
+import { playedWords } from '../src/ui/order-words.ts';
 import { outcome, toMove } from '../src/ui/outcome.ts';
 import { protocol } from '../src/ui/protocol.ts';
 import { tipWords } from '../src/ui/map-words.ts';
+import { signed } from '../src/ui/words.ts';
 import { installDom, show } from './dom.ts';
 import { END, lay, LOOSE, paper, PLAIN, playToTurn, reply, STRICT, withDie } from './table.ts';
 
@@ -487,6 +494,264 @@ test('начатая партия доигрывается по своим пр�
     assert.deepEqual(restoreParty(JSON.parse(JSON.stringify(p))), p);
   }
   assert.equal(createParty(4, 5).game.rules.options.notes, true, 'новая партия — с расписками');
+});
+
+// ── Просьбы приказом: «Коробка конфет» и «Командировка» ──
+
+const ON = { options: { notes: true, cards: true } };
+const shut = (...orders: OrderKind[]): HeldOrder[] => orders.map((order) => ({ order, open: false }));
+// Тот же стол, что у расписок, и приказы на руке.
+const gifted = (hand: OrderKind[], change: (g: Game) => void = () => {}, players: Players = 4): Party => ({
+  styles: Array.from({ length: players - 1 }, (): BotStyle => 'paper'), read: 1,
+  game: lay(players, (g) => {
+    Object.assign(g.districts[ME]!, { open: [paper(1, 2), paper(2, 3)], hand: shut(...hand) });
+    Object.assign(g.districts[1]!, { bans: [...LOOSE], open: [paper(10, 2, 0, NOISY)] });
+    change(g);
+  }, ON),
+});
+const give = (order: 'trip' | 'candy', id: number, to = 1): Move => ({ kind: 'play', order, case: id, to });
+const NO: Move = { kind: 'consent', answer: 'refuse' };
+
+test('«Конфеты» — третье условие; приказа нет или уже играл — окно прежнее до буквы', () => {
+  assert.deepEqual(said(offer(gifted(['candy']), 1, 1)), [['Как обычно', 1, null], ['Под расписку', 3, null], ['С конфетами', 1, null]]);
+  assert.deepEqual(said(offer(gifted(['candy']), 2, 1)), [['За печать', 3, null], ['Под расписку', 5, null], ['С конфетами', 3, null]]);
+  const look = (p: Party) => {
+    const page = field(p);
+    page.press('piece-2');
+    page.press('go-move-1');
+    const sheet = page.text('asked');
+    page.press('mapNo');
+    page.press('piece-2');
+    page.press('move-2');
+    return sheet + page.text('window');
+  };
+  const played = gifted(['candy'], (g) => { g.turn!.played = 'void'; });
+  assert.equal(look(gifted([])), look(noted()));
+  assert.equal(look(gifted(['trip'])), look(noted()));
+  assert.equal(look(played), look(noted()));
+  assert.equal(offer(played, 2, 1).candy, null);
+
+  const three = look(gifted(['candy']));
+  assert.match(three, /За печать · \+3Под расписку · \+5С конфетами · \+3Расписка: .+С конфетами: \+3 вам, соседу печать не из ваших/s);
+  assert.match(three, /…а с конфетами\+3/);
+  assert.match(look(gifted(['candy'], (g) => { g.districts[1]!.seals = g.rules.numbers.maxSeals; })), /но запас полон, пропадёт/);
+});
+
+test('«Конфеты»: нет ни печати, ни доверия — жетон о них; нельзя — причина; «Смежник» берёт и их', () => {
+  const poor = gifted(['candy'], (g) => { Object.assign(g.districts[ME]!, { seals: 0, branded: true }); }), page = field(poor), before = poor.game;
+  assert.deepEqual(said(offer(poor, 2, 1)).map(([, , why]) => why), ['нет печати', 'вам не верят: клеймо', null]);
+  page.press('piece-2');
+  assert.match(page.html(), /с конфетами \+3/);
+  page.press('go-move-1');
+  assert.equal(poor.game, before, 'сперва вопрос');
+  assert.ok(!page.can('dealGo') && !page.can('noteGo') && page.can('candyGo'));
+  page.press('candyGo');
+  const [me, host] = poor.game.districts;
+  assert.deepEqual([me!.points, me!.contracts, me!.hand, me!.owes, host!.points, host!.seals, host!.residents.map(({ id }) => id)], [3, 1, [], null, 1, 3, [2]]);
+  assert.match(page.text('turnLine'), /^Договор № 1 заключён: \+3\. /);
+
+  for (const [change, why] of [
+    [(g) => { g.districts[ME]!.veto = { move: 1 }; }, 'вето суда'],
+    [(g) => { g.districts[1]!.hosted = 1; }, 'в этом квартале уже принял'],
+    [(g) => { g.districts[1]!.bans = [...STRICT]; }, 'зверь и там «лишний»'],
+    [(g) => { g.turn!.refused = true; }, 'сосед уже отказал в этом ходу'],
+  ] as [(g: Game) => void, string][]) assert.equal(offer(gifted(['candy'], change), 1, 1).candy!.why, why);
+
+  const duel = gifted(['candy'], (g) => { g.districts[ME]!.seals = 0; g.districts[2]!.bans = [...LOOSE]; }, 2), automat = field(duel);
+  assert.deepEqual(said(offer(duel, 1, 2)), [['За печать', 1, 'нет печати'], ['С конфетами', 1, null]]);
+  automat.press('piece-1');
+  automat.press('go-move-2');
+  automat.press('candyGo');
+  assert.deepEqual([duel.game.districts[ME]!.points, duel.game.districts[ME]!.contracts, duel.game.districts[2]!.seals], [1, 1, 0]);
+});
+
+test('статья отчёта у «Конфет» — «Дела», как у переселения', () => {
+  const g = act(act(gifted(['candy']).game, give('candy', 2)), { kind: 'consent', answer: 'accept' });
+  assert.equal(account(g, ME).cases, 3);
+  assert.equal(ORDER.reduce((sum, x) => sum + account(g, ME)[x], 0), g.districts[ME]!.points);
+});
+
+test('«Командировка» с карточки и с дела: что будет сказано до согласия, подпись — на деле, долг — на виду', () => {
+  const p = gifted(['trip'], (g) => { g.zones[0] = [paper(3, 1)]; g.districts[3]!.open = []; }), before = p.game, page = field(p);
+  page.press('place-d0');
+  page.press('order-0');
+  assert.ok(page.can('playOrder-0'));
+  page.press('playOrder-0');
+  assert.match(page.text('asked'), /«Командировка»: какое дело\?.*ваша подпись на деле соседа/);
+  page.press('piece-1');
+  assert.match(page.text('asked'), /Подпись соседа: было 0 из 2, станет 1 из 2/);
+  assert.match(page.text('trip-to-1'), /^Крот.*в следующий ход — ваша подпись на его деле/);
+  assert.ok(!page.can('trip-to-3') && /у соседа нет открытых дел/.test(page.text('trip-to-3')));
+  assert.equal(p.game, before);
+  page.press('trip-to-1');
+  assert.deepEqual(p.game.districts[ME]!.open[0], paper(1, 2, 1));
+  assert.deepEqual([p.game.districts[ME]!.owes, p.game.districts[ME]!.hand, p.game.turn!.actions], [{ to: 1, quarter: 2 }, [], 3]);
+  assert.match(page.text('turnLine'), /^Сосед подписал ваше дело\. Должны подпись: Крот$/);
+  assert.ok(page.has('slip-1-0'));
+
+  // У дела в зоне — кнопкой: последняя подпись закрывает его, баллы названы заранее.
+  const zone = gifted(['trip'], (g) => { g.zones[0] = [paper(3, 1)]; }), sheet = field(zone);
+  sheet.press('piece-3');
+  sheet.press('trip-3');
+  assert.match(sheet.text('asked'), /последняя: дело закроется, вам \+2/);
+  sheet.press('trip-to-1');
+  assert.equal(zone.game.districts[ME]!.points, 2);
+  assert.match(sheet.text('turnLine'), /дело закрыто: .+ \+2\. Должны подпись: Крот/);
+  assert.match(words(playToTurn(act(zone.game, END), zone.styles)), /приказ «Командировка»: подпись соседа — .+, участок «Овраг», подписи собраны, убыл, взамен — расписка/);
+  assert.doesNotMatch(words(playToTurn(act(zone.game, END), zone.styles)).split('\n')[1] ?? '', /подписей — 1/);
+});
+
+test('«Командировка» невозможна — причина словами: на карточке и у дела', () => {
+  for (const [change, why] of [
+    [(g) => { g.districts[ME]!.owes = { to: 2, quarter: 2 }; }, 'вы ещё должны: Сова'],
+    [(g) => { g.districts[ME]!.branded = true; }, 'вам не верят: клеймо'],
+    [(g) => { g.quarter = g.rules.quarters; }, 'последний квартал'],
+    [(g) => { g.districts[1]!.open = []; }, 'у соседа нет открытых дел'],
+    [(g) => { g.turn!.played = 'void'; }, 'приказ в этом ходу уже был'],
+  ] as [(g: Game) => void, string][]) {
+    const page = field(gifted(['trip'], change));
+    page.press('place-d0');
+    page.press('order-0');
+    assert.ok(!page.can('playOrder-0') && page.text('orderAbout').includes(why), page.text('orderAbout'));
+    page.press('piece-1');
+    assert.ok(!page.can('trip-1') && page.text('panel').includes(why), page.text('panel'));
+  }
+  const empty = field(gifted(['trip'], (g) => { g.districts[ME]!.open = []; }));
+  empty.press('place-d0');
+  empty.press('order-0');
+  assert.match(empty.text('orderAbout'), /просить не о чем/);
+});
+
+test('сосед отказал: приказ цел, сказано каким словом, просить до конца хода больше нельзя; протокол — о приказе', () => {
+  const p = gifted(['trip', 'candy']);
+  for (const [order, told, line] of [
+    ['candy', 'Сосед отказал. Конфеты целы. ', /приказ «Коробка конфет»: .+, отказ — Крот$/],
+    ['trip', 'Сосед отказал. Командировка осталась у вас. ', /приказ «Командировка»: .+, отказ — Крот, дело осталось на месте$/],
+  ] as const) {
+    const after = act(act(p.game, give(order, 1)), NO), added = after.log.slice(p.game.log.length);
+    assert.equal(refusedWords(added), told);
+    assert.equal(playedWords(after, added, 0), told);
+    assert.deepEqual(after.districts, p.game.districts);
+    assert.deepEqual([whyNotFavour(after, 'trip'), whyNotFavour(after, 'candy')], ['сосед уже отказал в этом ходу', 'сосед уже отказал в этом ходу']);
+    const page = field({ ...p, game: after });
+    page.press('piece-1');
+    assert.ok(!page.can('trip-1') && !page.can('move-1') && /сосед уже отказал в этом ходу/i.test(page.text('panel')));
+    const mine = protocol(act(after, END)).find((b) => b.seat === ME)!.lines[0]!;
+    assert.match(mine, line);
+    assert.doesNotMatch(mine, /переселение/);
+    // «За печать» на приказ правила не принимают, но строка о ней приказ тоже назвала бы.
+    const noDeal: Game = { ...act(after, END), log: act(after, END).log.map((e) => (e.kind === 'consent' ? { ...e, answer: 'noDeal' } : e)) };
+    const strange = protocol(noDeal).find((b) => b.seat === ME)!.lines[0]!;
+    assert.match(strange, order === 'trip' ? /приказ «Командировка»: .+сделки нет, дело осталось на месте$/ : /приказ «Коробка конфет»: .+сделки нет$/);
+    assert.deepEqual(story(p.game, after).map((s) => s.kind), [order === 'trip' ? 'stamp' : 'refuse'], 'о подписи просили — зверь никуда не ходил');
+  }
+  assert.equal(refusedWords([]), null);
+});
+
+// Просят меня: ход соседа, приказ у него на руке.
+function askedBy(order: 'trip' | 'candy', change: (g: Game) => void = () => {}): Party {
+  const g = lay(3, (t) => {
+    Object.assign(t.districts[ME]!, { bans: [...LOOSE], open: [paper(20, 2, 0, NOISY)] });
+    t.districts[2]!.bans = [...STRICT];
+  }, ON);
+  const his = structuredClone(act(g, END));
+  Object.assign(his.districts[1]!, { open: [paper(1, 3)], bans: [...STRICT], hand: shut(order) });
+  his.zones = his.zones.map(() => []);
+  his.words = ['honest', 'honest', 'never'];
+  change(his);
+  return { game: act(his, { kind: 'play', order, case: 1, to: ME }), styles: ['trade', 'paper'], read: 1 };
+}
+
+test('просят меня приказом: условия — его, ответов два; слово соседа — только у «Командировки»', () => {
+  const [trip, candy] = (['trip', 'candy'] as const).map((order) => {
+    const page = field(askedBy(order));
+    assert.ok(!page.has('feeIt'));
+    assert.deepEqual(['refuseIt', 'acceptIt'].map((id) => page.text(id)), ['Отказать', 'Принять']);
+    assert.equal(page.text('windowTitle'), 'Просьба соседа');
+    assert.doesNotMatch(page.text('window'), /За печать/);
+    return page.text('window');
+  });
+  assert.match(trip!, /просит подписать дело своего участка — приказом «Командировка»/);
+  assert.match(trip!, /Поставите подпись сейчас — он должен вам подпись: .*не поставит — вам \+1/i);
+  assert.match(trip!, /Расписок не давал: слово не проверено/);
+  assert.match(trip!, /было 0 из 3, станет 1 из 3/);
+  assert.match(candy!, /приказом «Коробка конфет».*Вам \+1 и печать/s);
+  assert.doesNotMatch(candy!, /слово не проверено|пропадёт/);
+  assert.match(candy!, /Вам\+1Крот, сразу\+3/);
+  assert.match(field(askedBy('candy', (g) => { g.districts[ME]!.seals = g.rules.numbers.maxSeals; })).text('window'), /Печатей у вас \d, больше не хранят: эта пропадёт/);
+  assert.match(field(askedBy('trip', (g) => { g.districts[1]!.open = [paper(1, 3, 2)]; })).text('dealTerms'), /подпись последняя, сразу\+5/);
+});
+
+test('ответы на просьбу приказом: случилось то, что обещано; закрыли партию — вопрос тот же', () => {
+  for (const order of ['trip', 'candy'] as const) {
+    const p = askedBy(order), again = restoreParty(JSON.parse(JSON.stringify(p)))!;
+    assert.deepEqual(again, p);
+    assert.equal(field(again).text('window'), field(p).text('window'));
+
+    const no = askedBy(order), was = no.game, refused = field(no);
+    refused.press('refuseIt');
+    assert.deepEqual([no.game.districts, no.game.turn!.refused], [was.districts, true]);
+    assert.match(refused.text('turnLine'), /^Вы отказали/);
+    assert.match(words(playToTurn(no.game, no.styles)), order === 'trip' ? /«Командировка»: .+, отказ — Вы, дело осталось на месте/ : /«Коробка конфет»: .+, отказ — Вы/);
+  }
+  const trip = askedBy('trip'), signed = field(trip);
+  signed.press('acceptIt');
+  assert.deepEqual([trip.game.districts[1]!.open, trip.game.districts[1]!.owes, trip.game.districts[ME]!.points], [[paper(1, 3, 1)], { to: ME, quarter: 2 }, 0]);
+  assert.match(signed.text('turnLine'), /^Подпись поставлена\. Крот должен вам подпись/);
+  assert.ok(signed.has('slip-0-1'));
+  const candy = askedBy('candy'), housed = field(candy);
+  housed.press('acceptIt');
+  assert.deepEqual([candy.game.districts[ME]!.points, candy.game.districts[ME]!.seals, candy.game.districts[1]!.points], [1, 3, 3]);
+  assert.match(housed.text('turnLine'), /^Зверь поселился у вас, печать — вам/);
+  const told = words(playToTurn(candy.game, candy.styles));
+  assert.match(told, /приказ «Коробка конфет»: переселение с подарком — .+, участок «Опушка» \(вы\), вам — печать/);
+  assert.doesNotMatch(told, /; переселение: /, 'об одном переселении — один раз');
+});
+
+test('200 партий с приказами: сколько на кнопке, столько и вышло, а светится ровно то, что можно', () => {
+  const seen = { candy: 0, trip: 0, closed: 0, pressed: 0 }, number = (text: string): number => Number(/([+−]\d+)/.exec(text)![1]!.replace('−', '-'));
+  for (let seed = 1; seed <= 200; seed++) {
+    const { styles, game } = partyWithOrders((2 + seed % 5) as Players, seed);
+    let g = game;
+    while (g.ask) {
+      if (!isMyTurn(g)) { g = waitsForMe(g) ? act(g, botMove(g, 'mixed')) : playToMe(g, styles); continue; }
+      const now: Party = { game: g, styles, read: g.quarter }, legal = legalMoves(g), cases = [...g.districts[ME]!.open, ...g.zones.flat()], where = `зерно ${seed}, квартал ${g.quarter}`;
+      let next: Game | null = null;
+      for (const order of ['candy', 'trip'] as const) {
+        const can = legal.filter((m) => m.kind === 'play' && m.order === order).map((m) => { const { case: id, to } = m as { case: number; to: number }; return `${id}-${to}`; });
+        if (!g.districts[ME]!.hand.some((held) => held.order === order)) continue;
+        assert.equal(whyNotFavour(g, order) === null, can.length > 0, where);
+        assert.deepEqual(new Set(askable(g, order)), new Set(can.map((one) => Number(one.split('-')[0]))), where);
+        for (const c of cases) {
+          const offers = order === 'trip' ? tripOffers(g, c.id) : moveOffers(now, c).map(({ to, candy }) => ({ to, why: candy ? candy.why : 'нет', gain: candy?.gain ?? 0 }));
+          for (const { to, why } of offers) {
+            assert.equal(why === null, can.includes(`${c.id}-${to}`), `${where}: ${why}`);
+            if (why !== null) continue;
+            const after = playOn(act(g, give(order, c.id, to)), styles), got = after.districts[ME]!.points - g.districts[ME]!.points;
+            const terms = tripWords(g, c), promised = order === 'candy' ? moveOffers(now, c).find((o) => o.to === to)!.candy!.gain : /[+−]/.test(terms) ? number(terms) : 0;
+            assert.equal(got, promised, `${where}, ${order}`);
+            assert.equal(after.districts[ME]!.seals, g.districts[ME]!.seals, 'своей печати не отдают');
+            if (order === 'trip') assert.deepEqual(after.districts[ME]!.owes, { to, quarter: g.quarter + 1 });
+            seen[order]++;
+            if (order === 'trip' && got) seen.closed++;
+            if (next || seed % 2) continue;
+            const p: Party = { ...now }, page = field(p);
+            if (!page.has(`piece-${c.id}`)) continue;
+            page.press(`piece-${c.id}`);
+            page.press(order === 'trip' ? `trip-${c.id}` : `go-move-${to}`);
+            if (order === 'candy') assert.equal(number(page.text('candyGo')), got);
+            page.press(order === 'trip' ? `trip-to-${to}` : 'candyGo');
+            assert.deepEqual(p.game, after);
+            if (got) assert.ok(page.text('turnLine').includes(signed(got)), page.text('turnLine'));
+            seen.pressed++;
+            next = after;
+          }
+        }
+      }
+      g = next ?? act(g, botMove(g, 'mixed'));
+    }
+  }
+  assert.ok(seen.candy > 200 && seen.trip > 200 && seen.closed > 50 && seen.pressed > 60, JSON.stringify(seen));
 });
 
 // ── Самовывоз ──

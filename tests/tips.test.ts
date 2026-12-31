@@ -59,11 +59,13 @@ test('у каждого предмета карты есть слова: что 
 
 test('с приказами на 2–6 участников: слова есть у метки руки и лишней папки, и пока выбирают дело для «Справки»', () => {
   const seen = new Set<string>();
-  for (const players of SEATS) for (let seed = 1; seed <= 6; seed++) {
+  for (const players of SEATS) for (let seed = 1; seed <= 12; seed++) {
     const party = partyWithOrders(players, seed);
     let g = party.game;
     for (let step = 0; g.ask; step++) {
-      if (waitsForMe(g) && g.quarter > 1) for (const key of keysOn(field({ ...party, game: g, read: g.quarter }).html())) {
+      // «Справку» соседу боты пишут редко: такое поле смотрим всегда, прочие — через раз.
+      const marked = g.districts.some(({ open }) => open.some((c) => c.extra));
+      if (waitsForMe(g) && g.quarter > 1 && (marked || step % 5 === 0)) for (const key of keysOn(field({ ...party, game: g, read: g.quarter }).html())) {
         for (const order of [null, 'certificate', 'trip', 'candy'] as const) {
           const tip = tipWords(g, key, [], null, order);
           assert.ok(tip?.name && tip.means, `${key}: слов нет`);

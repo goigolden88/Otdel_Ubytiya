@@ -190,7 +190,7 @@ test('6. взятое вслепую: сосед — без имени, свой
   assert.ok(rival !== ME && !/Выемка/.test(said(g, rival)), said(g, rival));
 
   const rows = blockRows(protocol(kept)).map((row) => (row as unknown as { html(): string }).html()).join('');
-  const named = rows.match(/«(Задним числом|Утратило силу|Выемка)»/g)!.length, drawn = rows.match(/<svg/g)!.length;
+  const named = rows.match(new RegExp(`«(${ORDERS.map((card) => card.title).join('|')})»`, 'g'))!.length, drawn = rows.match(/<svg/g)!.length;
   assert.equal(drawn, named);
 });
 
@@ -241,6 +241,29 @@ test('8. наблюдение с приказами доходит до отчё
     assert.deepEqual(party.game, g, `за столом ${players}`);
   }
   assert.ok(taken >= 8, String(taken));
+});
+
+test('8. просьбы приказом — обе — наблюдение не держат, а советчик в окне молчит и ставит только знак', () => {
+  for (const order of ['trip', 'candy'] as const) {
+    let found: Party | null = null;
+    for (let seed = 1; !found; seed++) {
+      assert.ok(seed < 500, `«${title(order)}» ни разу не просили`);
+      const party = partyWithOrders(4, seed);
+      for (let g = party.game; g.ask && !found;) {
+        if (g.ask.kind === 'consent' && g.ask.seat === ME && g.ask.order === order) found = { ...party, game: g, read: g.quarter };
+        g = waitsForMe(g) ? act(g, botMove(g, 'mixed')) : playOn(g, party.styles);
+      }
+    }
+    const memory = adviceMemory(), was = found.game;
+    memory.choose(true);
+    const helped = open({ ...found }, memory).page;
+    assert.ok(!helped.has('windowAdvice') && /advised acceptIt/.test(helped.html()));
+    memory.choose(false);
+    const watched: Party = { ...found, watch: true };
+    open(watched);
+    clock.pass(60_000);
+    assert.ok(watched.game.log.length > was.log.length && watched.game.log[was.log.length]!.kind === 'consent', 'ответил и пошёл дальше');
+  }
 });
 
 test('8. «Играть самому» на вопросе о приказе: вопрос остаётся мой; с советчиком знак — на одном, и ведёт до «Взять»', () => {

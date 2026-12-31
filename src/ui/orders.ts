@@ -30,6 +30,11 @@ export const withPictures = (line: string): (Node | string)[] => line.split(NAME
 
 // ── Взять ──
 
+// Букв: слово длиннее («Командировка») в треть телефона не встаёт — карты тогда друг под другом.
+const LONG_WORD = 9;
+const longClass = (look: string, list: readonly OrderKind[]): string =>
+  (list.some((kind) => cardOf(kind).title.split(' ').some((word) => word.length > LONG_WORD)) ? `${look} long` : look);
+
 export interface TakeDoes {
   become(next: Game): void;                 // партия изменилась
   taken(words: string): void;               // приказ на руке; words — какой
@@ -65,7 +70,7 @@ export function takeWindow(party: Party, sheet: Sheet, does: TakeDoes): { resume
       const kind = picked === null ? undefined : g.board[picked];
       for (const node of blind) late(node);
       fill(body,
-        ...(cards.length ? [el('p', 'small', 'С Доски — это увидят все'), el('div', 'order-board', ...cards)] : []),
+        ...(cards.length ? [el('p', 'small', 'С Доски — это увидят все'), el('div', longClass('order-board', g.board), ...cards)] : []),
         ...(kind ? [el('div', 'order-about', el('p', 'order-rule', cardOf(kind).rule(numbers)), late(button(`takeIt-${picked}`, 'Взять', 'main', () => take(picked))))] : []),
         ...blind);
     }
@@ -120,7 +125,7 @@ export function ownHand(g: Game, play: OrderPlay | null): HTMLElement[] {
     fill(about, el('p', 'order-rule', fullRule(kind, g.rules.numbers)), ...playRow(i, kind), el('p', 'card-text', cardOf(kind).text));
     if (shown !== null) about.scrollIntoView?.({ block: 'nearest' });
   }
-  const node = el('div', 'hand', el('div', 'order-hand', ...buttons), about);
+  const node = el('div', 'hand', el('div', longClass('order-hand', held.map(({ kind }) => kind)), ...buttons), about);
   node.id = 'hand';
   node.setAttribute('role', 'group');
   node.setAttribute('aria-label', 'Ваши приказы');

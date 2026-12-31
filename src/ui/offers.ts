@@ -6,7 +6,7 @@ import { HABITS } from '../data/habits.ts';
 import { isHuman, ME, type Party } from '../party.ts';
 import { asksFee } from '../rules/bots.ts';
 import { stepGain } from '../rules/ladder.ts';
-import { extraFee, NO_NOTE, VETOED, whyNot } from '../rules/moves.ts';
+import { extraFee, NO_NOTE, VETOED, whyNot, whyNotSpecial } from '../rules/moves.ts';
 import { whyNotPlay } from '../rules/orders.ts';
 import { candyValue, caseValue, district, isLawful, isSmezhnik, isThick, jubileeValue, moveValue, neighbours, signsToGo, workplaces } from '../rules/state.ts';
 import type { Case, Favour, Game, LogEntry } from '../rules/types.ts';
@@ -174,7 +174,8 @@ export const askable = (g: Game, order: Favour): number[] =>
 // Почему приказ-просьбу сейчас не сыграть ни с каким делом.
 export function whyNotFavour(g: Game, order: Favour): string | null {
   const cases = workplaces(g, ME).flat(), [first] = neighbours(g, ME);
-  const why = whyNotPlay(g, g.turn!, { kind: 'play', order, case: -1, to: first! });
+  // Сперва то, что закрывает просьбу на весь ход, потом — соседи и звери.
+  const why = whyNotPlay(g, g.turn!, { kind: 'play', order, case: -1, to: first! }) ?? (order === 'candy' ? whyNotSpecial(g, g.turn!, 'move') : null);
   if (why) return why;
   if (!cases.length) return 'открытых дел нет: просить не о чем';
   return joined(g, neighbours(g, ME).map((to) => {

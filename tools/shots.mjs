@@ -694,6 +694,7 @@ async function orders(url) {
   await player.page.screenshot(path.join(DIR, 'orders-seizing-390.png'));
   await motionOver(player);
   await shoot(player, 'orders-seized', NARROW);
+  await favours(player);
   await closePapers(player);
 
   // Карта квартала на компьютере: длинные слова названия.
@@ -711,6 +712,57 @@ async function orders(url) {
     await wide.page.screenshot(path.join(DIR, `${name}-1920.png`));
   }
   await closePapers(wide);
+}
+// Просьбы приказом: три условия на листе и в окне, «Командировка» — какое дело, кто подпишет и что
+// вышло, и обе просьбы ко мне.
+async function favours(game) {
+  const HIS = ['whistle', 'stock'];
+  const lay = (change) => layOrders(game, { hosts: [1], zone: [{ id: 9031, thickness: 1 }], open: {
+    0: [{ id: 9001, thickness: 1 }, { id: 9002, thickness: 3, signs: 1 }], 1: [{ id: 9011, thickness: 2, habits: HIS }], 2: [], 3: [],
+  }, ...change });
+  await lay({ hands: { 0: ['candy'] } });
+  await choose(game, 9002);
+  await game.click('#go-move-1');
+  await game.see('#asked');
+  for (const [width, height] of [[320, 568], [360, 640]]) {
+    await resizeTo(game, width, height);
+    for (const large of [false, true]) {
+      await largeType(game, large);
+      for (const what of await game.page.evaluate(choiceFaults, ['dealGo', 'noteGo', 'candyGo'])) problems.push(`orders-three, ширина ${width}${large ? ', крупный шрифт' : ''}: ${what}`);
+      await game.page.screenshot(path.join(DIR, `orders-three-low-${width}${large ? '-large' : ''}.png`));
+    }
+    await largeType(game, false);
+  }
+  await resizeTo(game, 390, 844);
+  await shoot(game, 'orders-three', NARROW);
+  await game.click('#mapNo');
+  await openDeal(game, { kind: 'move', case: 9002 });
+  await shootWindow(game, 'orders-three-window', NARROW);
+  await game.click('#notNow');
+
+  await lay({ hands: { 0: [{ order: 'trip', open: true }, 'candy'] } });
+  await look(game, 'place-d0');
+  await game.click('#order-0');
+  await shoot(game, 'orders-trip-card', NARROW);
+  await game.click('#playOrder-0');
+  await shoot(game, 'orders-trip-case', NARROW);
+  await game.click('#piece-9002');
+  await shoot(game, 'orders-trip-who', NARROW);
+  await game.click('#trip-to-1');
+  for (let frame = 1; frame <= 3; frame++) {
+    await sleep(300);
+    await game.page.screenshot(path.join(DIR, `orders-trip-moving-${frame}-390.png`));
+  }
+  await motionOver(game);
+  await shoot(game, 'orders-trip-signed', NARROW);
+  await lay({ hands: { 0: ['trip'] } });
+  await choose(game, 9031);
+  await shoot(game, 'orders-trip-zone', NARROW);
+  for (const order of ['trip', 'candy']) {
+    await lay({ hands: { 1: [order] }, hosts: [0], open: { 0: [{ id: 9041, thickness: 2, habits: HIS }], 1: [{ id: 9051, thickness: 2 }], 2: [], 3: [] }, asks: { from: 1, case: 9051, order } });
+    await seeStep(game, 'consent');
+    await shootWindow(game, `orders-asked-${order}`, NARROW);
+  }
 }
 // Первое особое сделано, второе — выезд: окно с вычетом.
 async function secondSpecial(game) {

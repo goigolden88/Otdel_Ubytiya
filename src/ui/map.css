@@ -448,6 +448,7 @@ button.advised, .choice.advised { outline: 3px solid var(--m-advice); outline-of
 /* Три карты в ряд, а не встали — друг под другом: две и одна не бывает. */
 .order-board { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .order-board .order { flex: 1 1 calc((20rem - 100%) * 999); min-width: min(100%, 5rem); flex-wrap: wrap; justify-content: center; }
+.order-board.long .order { flex-basis: calc((26rem - 100%) * 999); }
 .order-board .order b { flex: 1 1 5rem; text-align: center; }
 .order { display: flex; align-items: center; gap: 0.25rem 0.5rem; min-height: 3rem; padding: 0.375rem 0.25rem; font-size: 1rem; line-height: 1.15; hyphens: auto; color: var(--ink); background: var(--paper); }
 .order > span { min-width: 0; }
@@ -474,6 +475,7 @@ button.advised, .choice.advised { outline: 3px solid var(--m-advice); outline-of
 .option { width: 100%; min-height: 2.75rem; display: grid; gap: 0.125rem; padding: 0.25rem 0.625rem; font-size: 1rem; line-height: 1.2; text-align: left; border-color: var(--ink-soft); background: var(--paper); }
 .hand { display: grid; gap: 0.25rem; }
 .order-hand { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: 0.375rem; }
+.order-hand.long { grid-template-columns: repeat(auto-fit, minmax(min(100%, 10.25rem), 1fr)); }
 .order-hand .order { padding: 0.25rem 0.375rem; text-align: left; }
 .order-hand .order-picture { width: 2.125rem; height: 2.125rem; }
 .order-hand b { display: block; }

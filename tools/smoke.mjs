@@ -15,7 +15,7 @@ import {
   BARGAINS, beforeNotes, choiceFaults, creditorHas, giveNote, largeType,
   ADVICE, DEALS, called, endByAdvice, watched, watchSteps, OPENER, PAPERS, QUARTERS, RISKS, ROOT, askToEnd, choose, endTurn, hurryOn, litPlaces, look, measure, mine, motionOver, nowOn, openComplaint,
   openDeal, openFolder, openGame, openRisk, passTurn, passTurns, pieceId, playByAdvice, playToReport, reachable, readCard, resizeTo, seeStep, serve, sign, startParty as start,
-  cardFaults, gameNow, layOrders, playOrder, rivalHands, takeFaults, toFinalAudit, toMyTurn as reachMyTurn, toTake, withOrders, withSeed, writeFolders,
+  cardFaults, gameNow, layOrders, optionsNow, playOrder, rivalHands, takeFaults, toFinalAudit, toMyTurn as reachMyTurn, toTake, withOrders, withSeed, writeFolders,
 } from './play.mjs';
 
 const LIMIT_MS = 900_000;                   // весь прогон
@@ -2473,13 +2473,17 @@ async function orders(browser, address) {
       await seeStep(game, 'take');
     };
     const every = (await partyNow()).rules.orders.map(({ kind }) => kind);
-    await lay(every);
-    for (const [place, kind] of every.entries()) {
-      await game.click(`#take-${place}`);
-      await game.see(`#takeIt-${place}`);
-      await takeFits(`правило «${titleOf(kind)}»`);
+    same(every.length, ORDERS.length, 'видов в колоде');
+    for (let from = 0; from < every.length; from += 3) { // по три, как и лежат
+      const three = every.slice(from, from + 3);
+      await lay(three);
+      for (const [place, kind] of three.entries()) {
+        await game.click(`#take-${place}`);
+        await game.see(`#takeIt-${place}`);
+        await takeFits(`правило «${titleOf(kind)}»`);
+      }
+      await fits('окно «взять», правило');
     }
-    await fits('окно «взять», правило');
     await lay(kinds);
     // Мимо окна не нажать: поле под ним только видно.
     await game.page.mouseClick(195, 60);
@@ -2544,6 +2548,7 @@ async function orders(browser, address) {
   await close();
 
   await playing(browser, url);
+  await favours(browser, url);
   await step('карта квартала на компьютере: слова названия рисунка не касаются — на всех картах', async () => {
     game = await openGame(await browser.newContext(), withSeed(address, SEED), { width: 1920, height: 1000, mobile: false });
     await startParty(3);
@@ -2719,6 +2724,22 @@ async function playing(browser, url) {
     await game.click('#mapNo');
     await closed();
   });
+  await step('«Что снять?»: на 390 точках оба ответа видны сразу, на 320 — сказано, что ниже есть ещё, и до него листается', async () => {
+    const what = { hands: { 0: ['void'] }, open: { 0: [{ id: 9042, thickness: 2, signs: 2, extra: 1 }, { id: 9041, thickness: 1, extra: 1 }] }, veto: { force: 9 } };
+    await lay({ ...what, open: { 0: what.open[0].slice(0, 1) } });
+    await playOrder(game);
+    const wide = await game.page.evaluate(optionsNow);
+    same(`${wide.all}, ${wide.whole}, ${wide.more}`, '2, 2, false', 'ответов, видно целиком, «ниже ещё»');
+    await resizeTo(game, 320, 568);
+    await lay(what);
+    await playOrder(game);
+    const low = await game.page.evaluate(optionsNow);
+    check(low.all === 3 && low.whole < 3 && low.more, `на 320 не видно, что лист листается: ${JSON.stringify(low)}`);
+    await game.page.evaluate(() => { const options = document.querySelectorAll('.option'); options[options.length - 1].scrollIntoView({ block: 'end' }); });
+    await game.page.waitFor('долистали — «ниже ещё» ушло', () => !document.getElementById('panel').classList.contains('more'));
+    await game.click('#void-9041');
+    await resizeTo(game, 390, 844);
+  });
   await step('«Выемка»: «Изъять» на участке соперника; что досталось — в нижней строке; нет закрытых — причина', async () => {
     await each(async (where) => {
       await lay({ hands: { 0: ['seize'], 2: ['void'], 3: [{ order: 'void', open: true }] } });
@@ -2782,6 +2803,147 @@ async function playing(browser, url) {
   });
 }
 const titled = (kind) => ORDERS.find((card) => card.kind === kind).title;
+
+// Просьбы приказом: «Конфеты» третьим условием, «Командировка» — с карточки и с дела; и то же — ко мне.
+async function favours(browser, url) {
+  const HIS = ['whistle', 'stock'];
+  const open = { 0: [{ id: 9001, thickness: 1 }, { id: 9002, thickness: 3 }], 1: [{ id: 9011, thickness: 2, habits: HIS }], 2: [], 3: [] };
+  const lay = (change) => layOrders(game, { open, hosts: [1], zone: [{ id: 9031, thickness: 1 }], ...change });
+  const sizes = [[390, 844], [320, 568]];
+  const three = () => game.page.evaluate(() => ['dealGo', 'noteGo', 'candyGo'].map((id) => { const { left, top } = document.getElementById(id).getBoundingClientRect(); return [Math.round(left), Math.round(top)]; }));
+
+  await step('«Конфеты»: три условия — в ряд, на 320 столбцом, все видны и крупным шрифтом; вышло столько, сколько на кнопке', async () => {
+    game = await openGame(await browser.newContext(), url);
+    await startParty(3);
+    await toMyTurn();
+    for (const [width, height] of [...sizes, [360, 640]]) {
+      await resizeTo(game, width, height);
+      await lay({ hands: { 0: ['candy'] } });
+      const { rules: { numbers } } = await gameNow(game), gain = numbers.caseValue[3] - numbers.candyCut, had = await points(), stamps = await seals();
+      for (const large of [true, false]) {    // вопрос задают уже при своём размере
+        await largeType(game, large);
+        await choose(game, 9002);
+        await game.click('#go-move-1');
+        await game.see('#asked');
+        same((await game.page.evaluate(choiceFaults, ['dealGo', 'noteGo', 'candyGo'])).join('; '), '', `три условия, ${width} × ${height}${large ? ', крупный шрифт' : ''}`);
+        if (large) await game.click('#mapNo');
+      }
+      const spots = await three(), column = width === 320;
+      same(new Set(spots.map(([left]) => left)).size, column ? 1 : 3, `столбцов при ${width}`);
+      same(new Set(spots.map(([, top]) => top)).size, column ? 3 : 1, `рядов при ${width}`);
+      same(await game.text('#candyGo'), `С конфетами · +${gain}`, 'кнопка');
+      await says('#asked', `С конфетами: +${gain} вам, соседу печать не из ваших`);
+      await game.click('#candyGo');
+      await motionOver(game);
+      same(`${await points()}, ${await seals()}`, `${had + gain}, ${stamps}`, 'баллы и печати');
+      await says('#turnLine', `+${gain}`);
+    }
+    await resizeTo(game, 390, 844);
+    await lay({ hands: { 0: ['candy'] } });
+    await choose(game, 9002);
+    await game.click('#go-move-1');
+    await fits('вопрос с тремя условиями');
+    await game.click('#mapNo');
+  });
+  await step('«Конфеты» с карточки: дело касанием, дальше — окно «Кому» с тремя условиями', async () => {
+    await playOrder(game);
+    await says('#asked', 'кого переселить');
+    await game.click('#piece-9001');
+    await seeStep(game, 'move');
+    check(await game.has('#to-1') && await game.has('#note-1') && await game.has('#candy-1'), 'условий у соседа не три');
+    await fits('окно «Кому» с «Конфетами»');
+    const { districts: [, { seals: his }] } = await gameNow(game);
+    await game.click('#candy-1');
+    await windowGone();
+    await motionOver(game);
+    same((await gameNow(game)).districts[1].seals, his + 1, 'печатей у соседа');
+  });
+  await step('«Командировка»: с карточки и с дела; до согласия — о долге, после — подпись, листок и строка долга', async () => {
+    for (const [width, height] of sizes) {
+      await resizeTo(game, width, height);
+      await lay({ hands: { 0: ['trip'] } });
+      await playOrder(game);
+      check(await game.page.evaluate(() => ['piece-9001', 'piece-9002', 'piece-9031'].every((id) => document.getElementById(id).closest('.token').classList.contains('owed-token'))), 'дела не светятся');
+      await game.click('#piece-9002');
+      await says('#asked', 'было 0 из 3, станет 1 из 3');
+      await says('#trip-to-1', 'в следующий ход — ваша подпись на');
+      check(await game.page.evaluate(() => document.getElementById('trip-to-3').disabled), 'просят того, у кого нет дел');
+      await says('#trip-to-3', 'нет открытых дел');
+      const { all, whole, more } = await game.page.evaluate(optionsNow);
+      check(all === 2 && (whole === 2 || more), `при ${width} второй сосед срезан молча`);
+      await game.click('#trip-to-1');
+      await motionOver(game);
+      const g = await gameNow(game);
+      same(`${g.districts[0].open[1].signs}, ${g.districts[0].owes.to}, ${g.turn.actions}, ${g.turn.played}`, '1, 1, 3, trip', 'подпись, долг, действия, приказ');
+      await game.see('#slip-1-0');
+      await says('#turnLine', 'Должны подпись');
+      // Дело зоны — кнопкой; пятая кнопка на узком экране — своей строкой.
+      await lay({ hands: { 0: ['trip'] } });
+      await choose(game, 9031);
+      await game.click('#trip-9031');
+      await says('#asked', 'дело закроется, вам +');
+      const had = await points();
+      await game.click('#trip-to-1');
+      await motionOver(game);
+      check(await points() > had, 'дело не закрылось');
+    }
+    await resizeTo(game, 390, 844);
+    await lay({ hands: { 0: ['trip'] } });
+    await choose(game, 9031);
+    await fits('дело зоны с «Командировкой»');
+    await game.click('#trip-9031');
+    await fits('кто подпишет');
+    await goBack();
+    check(!await game.has('#asked'), '«Назад» не закрыл вопрос');
+  });
+  await step('сосед уже отказал: обе просьбы закрыты, и сказано почему', async () => {
+    await lay({ hands: { 0: ['trip', 'candy'] }, refused: true });
+    await choose(game, 9001);
+    check(await game.page.evaluate(() => ['trip-9001', 'move-9001'].every((id) => document.getElementById(id).disabled)), 'просить ещё можно');
+    await says('#panel', 'осед уже отказал в этом ходу');
+    await look(game, 'place-d0');
+    for (const i of [0, 1]) {
+      await game.click(`#order-${i}`);
+      check(await game.page.evaluate((at) => document.getElementById(`playOrder-${at}`).disabled, i), 'карточка играется');
+      await says('#orderAbout', 'осед уже отказал');
+    }
+    await fits('после отказа');
+  });
+  await step('просят меня: «Командировка» и «Конфеты» — «да» или «нет»; закрыли партию — вопрос тот же; отказ — в протоколе', async () => {
+    for (const [order, words] of [['trip', 'Поставите подпись сейчас'], ['candy', 'Вам +1 и печать']]) {
+      const ask = () => lay({ hands: { 1: [order] }, hosts: [0], open: { ...open, 0: [{ id: 9041, thickness: 2, habits: HIS }], 1: [{ id: 9051, thickness: 2 }] }, asks: { from: 1, case: 9051, order } });
+      await ask();
+      await seeStep(game, 'consent');
+      await says('#window', `«${titled(order)}»`);
+      await says('#window', words);
+      check(!await game.has('#feeIt') && await count('#window .answers button') === 2, 'ответов не два');
+      same((await game.text('#window')).includes('слово не проверено'), order === 'trip', 'о слове соседа');
+      await fits(`просьба: «${titled(order)}»`);
+      await game.page.reload();
+      await seeStep(game, 'consent');
+      await says('#window', words);
+      const had = await points();
+      await game.click('#acceptIt');
+      await windowGone();
+      const g = await gameNow(game);
+      if (order === 'trip') same(`${g.log.find((e) => e.kind === 'signed' && e.case === 9051)?.signs}`, '1', 'моя подпись на деле соседа');
+      else check(await points() > had || g.log.some((e) => e.kind === 'moved' && e.case === 9051), 'зверь не поселился');
+      await ask();
+      await seeStep(game, 'consent');
+      await game.click('#refuseIt');
+      await windowGone();
+      await toMyTurn();
+      await game.click('#protocol');
+      await game.see('#back');
+      const told = (await game.all('.entry')).find((line) => line.includes(`«${titled(order)}»`) && line.includes('отказ — Вы'));
+      check(told && told.includes('дело осталось на месте') === (order === 'trip'), `в протоколе об отказе: ${told}`);
+      await game.click('#back');
+      await game.see('#yard-0');
+    }
+    await game.page.close();
+    game = null;
+  });
+}
 
 // ---------- Прогон ----------
 
