@@ -464,7 +464,8 @@ export const BARGAINS = {
     if (asked?.from !== 1) return null;
     let g = agreed(asked);
     while (!waitsForMe(g)) g = playOn(g, asked.styles);
-    return isMyTurn(g) && g.quarter === 2 && cheatedMe(g, asked.from) ? { bots: 3, from: asked.from } : null;
+    // С приказами мой ход начинается с вопроса, какой взять.
+    return (isMyTurn(g) || myTakeAsk(g)) && g.quarter === 2 && cheatedMe(g, asked.from) ? { bots: 3, from: asked.from } : null;
   }),
   asked: () => search('просьба под расписку', (seed) => {
     const asked = notedAsk(seed);
