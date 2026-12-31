@@ -273,7 +273,7 @@ export function adviser(memory: AdviceMemory | null, game: () => Game, does: Adv
       if (ANSWERS.includes(name)) {
         const is = answer(g), text = adviceText(g, is);
         buttons = answerButton(g, is.move);
-        if (is.move.kind === 'take') return []; // слов о приказах у него ещё нет — только знак
+        if (is.move.kind === 'take' || g.ask?.kind === 'consent' && g.ask.order) return []; // слов о приказах у него ещё нет — только знак
         const say = does.watching() ? hisWords : String;
         return put(titled(say(text.what)), el('p', '', say(text.why)));
       }

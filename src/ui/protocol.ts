@@ -12,7 +12,7 @@ import type { Case, Game, LogEntry } from '../rules/types.ts';
 import { visibleLog } from '../rules/view.ts';
 import { button, el } from './dom.ts';
 import { casesOf, parts, sum, type Entry, type Part } from './log.ts';
-import { closedByVoid } from './order-words.ts';
+import { closedByOrder, named } from './order-words.ts';
 import { orderLines, withPictures } from './orders.ts';
 import { details } from './quarter.ts';
 import { caseText, chief, count, place, signed } from './words.ts';
@@ -49,8 +49,10 @@ export function protocol(g: Game, me = ME): Block[] {
     const done: string[] = orderLines(g, entries, seat, me, { name, where }), aside: string[] = []; // приказ берут первым делом
 
     for (const e of all('drawn')) if (e.zone !== null) done.push(`в зону ${zone(e.zone)} — ${caseText(g, e.case).name}`);
-    // Дело, которое закрыл приказ, снявший лишнюю подпись, уже названо вместе с ним.
-    const signs = all('signed').length, voided = closedByVoid(entries)?.case, byHand = closed('sign').filter((c) => c !== voided);
+    // Дело, которое закрыл приказ, уже названо вместе с ним.
+    // Подпись соседа по «Командировке» — в строке приказа, а не среди своих.
+    const orders = all('played'), lent = orders.filter((e) => e.order === 'trip').length, ordered = closedByOrder(entries)?.case;
+    const signs = all('signed').length - lent, byHand = closed('sign').filter((c) => c !== ordered);
     if (signs) done.push([`подписей — ${signs}`, ...(byHand.length ? [left(byHand)] : [])].join(', '));
 
     // За каждым броском в журнале — его итог.
@@ -75,10 +77,14 @@ export function protocol(g: Game, me = ME): Block[] {
       const ends = all('closed').some((c) => c.seat === e.to) ? `, убыл${all('planDone').some((p) => p.seat === e.to) ? ', личный план там выполнен' : ''}` : '';
       done.push(`подпись по расписке — дело соседа: ${name(e.case)}, участок ${where(e.to)}${ends}`);
     }
-    for (const e of all('moved')) done.push(`переселение${e.note ? ' под расписку' : e.fee ? ' за печать' : ''}: ${name(e.case)} — участок ${where(e.to)}`);
+    // Переселение «Конфетами» сказано строкой приказа.
+    const gifts = orders.flatMap((e) => (e.order === 'candy' ? [e.case] : []));
+    for (const e of all('moved')) if (!gifts.includes(e.case)) done.push(`переселение${e.note ? ' под расписку' : e.fee ? ' за печать' : ''}: ${name(e.case)} — участок ${where(e.to)}`);
     for (const e of all('consent')) {
-      if (e.answer === 'refuse') done.push(`переселение: ${name(e.case)}, отказ — ${who(e.seat)}`);
-      if (e.answer === 'noDeal') done.push(`переселение: ${name(e.case)}, участок ${where(e.seat)} просит печать — отказ, сделки нет`);
+      // Просили приказом — назван он; у «Командировки» никто никуда и не ехал.
+      const what = `${e.order ? `приказ ${named(e.order)}` : 'переселение'}: ${name(e.case)}`, kept = e.order === 'trip' ? ', дело осталось на месте' : '';
+      if (e.answer === 'refuse') done.push(`${what}, отказ — ${who(e.seat)}${kept}`);
+      if (e.answer === 'noDeal') done.push(`${what}, участок ${where(e.seat)} просит печать — отказ, сделки нет${kept}`);
     }
     for (const e of all('sent')) done.push(`дело из зоны переслано: ${name(e.case)} — участок ${where(e.to)}`);
     for (const e of all('folder')) done.push(`папка в отчёт, всего — ${e.folders}`);

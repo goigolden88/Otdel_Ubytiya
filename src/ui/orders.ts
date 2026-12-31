@@ -4,29 +4,17 @@
 
 import { COURT } from '../data/court.ts';
 import { ORDERS, type OrderKind } from '../data/orders.ts';
-import type { Players } from '../data/tables.ts';
-import { createParty, ME, myTakeAsk, type Party } from '../party.ts';
+import { ME, myTakeAsk, type Party } from '../party.ts';
 import { act } from '../rules/game.ts';
 import { whyNot } from '../rules/moves.ts';
-import type { Favour, Game, LogEntry, Move } from '../rules/types.ts';
+import type { Game, LogEntry, Move } from '../rules/types.ts';
 import { handView } from '../rules/view.ts';
 import { button, el, fill, within } from './dom.ts';
 import { sum, type Entry } from './log.ts';
 import { orderPicture } from './map/pictures.ts';
-import { cardOf, closedByVoid, fullRule, named } from './order-words.ts';
+import { cardOf, closedByOrder, fullRule, named } from './order-words.ts';
 import { late, type Sheet } from './sheet.ts';
 import { byGender, signed } from './words.ts';
-
-// Что экран уже умеет: в партии по ?karty=1 колода — только из этого.
-// Остальные два — просьбы к соседу: кнопки «Сыграть» у них ещё нет.
-export type Playable = Exclude<OrderKind, Favour>;
-const SHOWN: readonly Playable[] = ['backdate', 'certificate', 'void', 'seize'];
-
-// Видов меньше, а карт столько же: иначе на шестерых не хватит.
-export function partyWithOrders(players: Players, seed: number, own: number | null = null): Party {
-  const count = Math.ceil(ORDERS.reduce((all, card) => all + card.count, 0) / SHOWN.length);
-  return createParty(players, seed, own, { cards: true }, SHOWN.map((kind) => ({ kind, count })));
-}
 
 // ── Рисунок рядом с именем ──
 
@@ -41,6 +29,11 @@ export const withPictures = (line: string): (Node | string)[] => line.split(NAME
 });
 
 // ── Взять ──
+
+// Букв: слово длиннее («Командировка») в треть телефона не встаёт — карты тогда друг под другом.
+const LONG_WORD = 9;
+const longClass = (look: string, list: readonly OrderKind[]): string =>
+  (list.some((kind) => cardOf(kind).title.split(' ').some((word) => word.length > LONG_WORD)) ? `${look} long` : look);
 
 export interface TakeDoes {
   become(next: Game): void;                 // партия изменилась
@@ -77,7 +70,7 @@ export function takeWindow(party: Party, sheet: Sheet, does: TakeDoes): { resume
       const kind = picked === null ? undefined : g.board[picked];
       for (const node of blind) late(node);
       fill(body,
-        ...(cards.length ? [el('p', 'small', 'С Доски — это увидят все'), el('div', 'order-board', ...cards)] : []),
+        ...(cards.length ? [el('p', 'small', 'С Доски — это увидят все'), el('div', longClass('order-board', g.board), ...cards)] : []),
         ...(kind ? [el('div', 'order-about', el('p', 'order-rule', cardOf(kind).rule(numbers)), late(button(`takeIt-${picked}`, 'Взять', 'main', () => take(picked))))] : []),
         ...blind);
     }
@@ -98,7 +91,7 @@ export function takeWindow(party: Party, sheet: Sheet, does: TakeDoes): { resume
 // ── Рука ──
 
 // Мой ход: можно ли приказ сыграть и что будет по нажатию.
-export interface OrderPlay { why(kind: Playable): string | null; run(kind: Playable): void }
+export interface OrderPlay { why(kind: OrderKind): string | null; run(kind: OrderKind): void }
 
 // Свои приказы — кнопками: касание раскрывает правило, «Сыграть» и шутку.
 export function ownHand(g: Game, play: OrderPlay | null): HTMLElement[] {
@@ -118,11 +111,11 @@ export function ownHand(g: Game, play: OrderPlay | null): HTMLElement[] {
   });
   // Нельзя — кнопка бледная, а причина рядом.
   function playRow(i: number, kind: OrderKind): HTMLElement[] {
-    const mine = SHOWN.find((one) => one === kind);
-    if (!play || !mine) return [];
-    const why = play.why(mine), go = button(`playOrder-${i}`, 'Сыграть', 'main', () => play.run(mine));
+    if (!play) return [];
+    const why = play.why(kind), go = button(`playOrder-${i}`, 'Сыграть', 'main', () => play.run(kind));
     go.disabled = why !== null;
-    return [el('div', 'order-play', go, el('span', 'small why', why ?? 'Действий не тратит'))];
+    // Переселение «Конфетами» — особое действие, как всякое другое.
+    return [el('div', 'order-play', go, el('span', 'small why', why ?? (kind === 'candy' ? 'Стоит как переселение' : 'Действий не тратит')))];
   }
   function show(i: number): void {
     shown = shown === i ? null : i;
@@ -132,7 +125,7 @@ export function ownHand(g: Game, play: OrderPlay | null): HTMLElement[] {
     fill(about, el('p', 'order-rule', fullRule(kind, g.rules.numbers)), ...playRow(i, kind), el('p', 'card-text', cardOf(kind).text));
     if (shown !== null) about.scrollIntoView?.({ block: 'nearest' });
   }
-  const node = el('div', 'hand', el('div', 'order-hand', ...buttons), about);
+  const node = el('div', 'hand', el('div', longClass('order-hand', held.map(({ kind }) => kind)), ...buttons), about);
   node.id = 'hand';
   node.setAttribute('role', 'group');
   node.setAttribute('aria-label', 'Ваши приказы');
@@ -159,7 +152,8 @@ export interface OrderNames { name(id: number): string; where(seat: number): str
 export function orderLines(g: Game, entries: readonly LogEntry[], seat: number, me: number, { name, where }: OrderNames): string[] {
   const all = <K extends LogEntry['kind']>(kind: K) => entries.filter((e): e is Entry<K> => e.kind === kind);
   const took = seat === me ? 'взяли' : byGender(seat, g, 'взял', 'взяла');
-  const known = all('inbox')[0], seized = all('seized')[0];
+  const known = all('inbox')[0], seized = all('seized')[0], { tripSigns } = g.rules.numbers;
+  const ends = closedByOrder(entries) ? ', подписи собраны, убыл' : '';
   const sealed = (to: number): boolean => all('seals').some((e) => e.why === 'order' && e.seat === to);
 
   function done(e: Entry<'played'>): string {
@@ -169,7 +163,7 @@ export function orderLines(g: Game, entries: readonly LogEntry[], seat: number, 
         return `ещё одно особое действие${paid ? `, ${signed(paid)}` : ''}`;
       }
       case 'void':
-        if (e.case !== undefined) return `лишняя подпись снята — ${name(e.case)}${closedByVoid(entries) ? ', подписи собраны, убыл' : ''}`;
+        if (e.case !== undefined) return `лишняя подпись снята — ${name(e.case)}${ends}`;
         if (e.veto) return `снято — ${COURT.filter((card) => e.veto!.includes(card.veto)).map((card) => `«${card.title}»`).join(', ')}`;
         return `снимать нечего, ${sealed(seat) ? 'печать из запаса' : 'а печать хранить негде'}`;
       case 'seize': {
@@ -179,9 +173,10 @@ export function orderLines(g: Game, entries: readonly LogEntry[], seat: number, 
       case 'certificate':
         return e.to === seat ? `дело толще — ${name(e.case!)}` : `нужна ещё подпись — ${name(e.case!)}, участок ${where(e.to!)}`;
       case 'trip':
-        return `подпись соседа — ${name(e.case!)}, участок ${where(e.to!)}`;
+        // Сколько подписей — число «Командировки»; долг за них — всегда одна.
+        return `${tripSigns === 1 ? 'подпись соседа' : `подписи соседа, ${tripSigns}`} — ${name(e.case!)}, участок ${where(e.to!)}${ends}, взамен — расписка`;
       case 'candy':
-        return `переселение с подарком — ${name(e.case!)}, участок ${where(e.to!)}`;
+        return `переселение с подарком — ${name(e.case!)}, участок ${where(e.to!)}${sealed(e.to!) ? `, ${e.to === me ? 'вам' : 'соседу'} — печать` : ''}`;
     }
   }
 

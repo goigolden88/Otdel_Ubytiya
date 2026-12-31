@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Players } from '../src/data/tables.ts';
 import { TABLES } from '../src/data/tables.ts';
-import { createParty, isMyTurn, ME, playOn, waitsForMe, type Party } from '../src/party.ts';
+import { createParty, isMyTurn, ME, partyWithOrders, playOn, waitsForMe, type Party } from '../src/party.ts';
 import { botMove } from '../src/rules/bots.ts';
 import { act } from '../src/rules/game.ts';
 import { yearEnd } from '../src/rules/state.ts';
@@ -14,7 +14,6 @@ import { aims, pillsOf, type AimDoes } from '../src/ui/aims.ts';
 import { gameScreen, type FieldDoes } from '../src/ui/game.ts';
 import { LAPS, lapWords, tipWords } from '../src/ui/map-words.ts';
 import { newGameScreen } from '../src/ui/new-game.ts';
-import { partyWithOrders } from '../src/ui/orders.ts';
 import { installDom, show } from './dom.ts';
 import { lay, paper } from './table.ts';
 
@@ -60,13 +59,15 @@ test('у каждого предмета карты есть слова: что 
 
 test('с приказами на 2–6 участников: слова есть у метки руки и лишней папки, и пока выбирают дело для «Справки»', () => {
   const seen = new Set<string>();
-  for (const players of SEATS) for (let seed = 1; seed <= 6; seed++) {
+  for (const players of SEATS) for (let seed = 1; seed <= 12; seed++) {
     const party = partyWithOrders(players, seed);
     let g = party.game;
     for (let step = 0; g.ask; step++) {
-      if (waitsForMe(g) && g.quarter > 1) for (const key of keysOn(field({ ...party, game: g, read: g.quarter }).html())) {
-        for (const certifying of [false, true]) {
-          const tip = tipWords(g, key, [], null, certifying);
+      // «Справку» соседу боты пишут редко: такое поле смотрим всегда, прочие — через раз.
+      const marked = g.districts.some(({ open }) => open.some((c) => c.extra));
+      if (waitsForMe(g) && g.quarter > 1 && (marked || step % 5 === 0)) for (const key of keysOn(field({ ...party, game: g, read: g.quarter }).html())) {
+        for (const order of [null, 'certificate', 'trip', 'candy'] as const) {
+          const tip = tipWords(g, key, [], null, order);
           assert.ok(tip?.name && tip.means, `${key}: слов нет`);
           const all = [tip.name, ...(tip.now ? [tip.now] : []), tip.means].join(' ');
           assert.doesNotMatch(all, /undefined|NaN|null|\.\.|\s\s|\s[.,]/, all);
@@ -90,10 +91,25 @@ test('у зверя с лишней подписью она сосчитана; 
   assert.match(tipWords(g, 'extra-6')!.now!, /подписей 1 из 3, а баллы прежние/);
   assert.equal(tipWords(g, 'extra-5'), null);
   assert.match(tipWords(g, 'case-5', [], 1)!.means, /подпись по расписке/);
-  assert.match(tipWords(g, 'case-5', [], 1, true)!.means, /^Коснитесь, чтобы выдать «Справку»: нужна будет ещё подпись/);
-  assert.match(tipWords(g, 'case-6', [], 1, true)!.means, /уже есть/);
-  assert.match(tipWords(g, 'case-1', [], null, true)!.means, /толще и дороже/);
-  assert.match(tipWords(g, 'case-3', [], null, true)!.means, /толстое/);
+  assert.match(tipWords(g, 'case-5', [], 1, 'certificate')!.means, /^Коснитесь, чтобы выдать «Справку»: нужна будет ещё подпись/);
+  assert.match(tipWords(g, 'case-6', [], 1, 'certificate')!.means, /уже есть/);
+  assert.match(tipWords(g, 'case-1', [], null, 'certificate')!.means, /толще и дороже/);
+  assert.match(tipWords(g, 'case-3', [], null, 'certificate')!.means, /толстое/);
+});
+
+test('выбирают дело для просьбы — подсказка о ней; листок расписки верен и для «Командировки»', () => {
+  const g = lay(4, (t) => {
+    t.districts[ME]!.hand = [{ order: 'trip', open: true }, { order: 'candy', open: true }];
+    t.districts[ME]!.open = [paper(1, 1)];
+    t.districts[1]!.open = [paper(5, 2)];
+  }, { options: { cards: true, notes: true } });
+  assert.match(tipWords(g, 'case-1', [], null, 'trip')!.means, /подпись на нём поставит сосед/);
+  assert.match(tipWords(g, 'case-1', [], null, 'candy')!.means, /^Просить не о чем: зверь и там «лишний»/);
+  assert.match(tipWords(g, 'case-5', [], null, 'trip')!.means, /«Командировка» — не сюда/);
+  const owing = act(act(g, { kind: 'play', order: 'trip', case: 1, to: 1 }), { kind: 'consent', answer: 'accept' });
+  assert.ok(keysOn(field({ game: owing, styles: ['paper', 'paper', 'paper'], read: 1 }).html()).includes('slip-1-0'));
+  assert.match(tipWords(owing, 'slip-1-0')!.now!, /Вы должны подпись/);
+  assert.doesNotMatch(Object.values(tipWords(owing, 'slip-1-0')!).join(), /переселение/);
 });
 
 test('чужая закрытая карта: подмена вида ни одной подсказки не меняет, названо только число', () => {

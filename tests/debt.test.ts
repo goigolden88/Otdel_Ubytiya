@@ -186,6 +186,52 @@ test('долга нет — на чужом участке подписыват�
   assert.equal(payable(due(NONE, { given: 0 })), null);
 });
 
+// ── Долг за «Командировку» — тот же, что за расписку ──
+
+// Сосед подписал моё дело в первом квартале, дальше все заканчивали ход: срок — в этом моём ходу.
+function lent(setup: PenaltyKind = 'bonus'): Game {
+  let g = lay(3, (t) => {
+    Object.assign(seat(t, ME), { open: [paper(1, 3)], hand: [{ order: 'trip', open: true }] });
+    Object.assign(seat(t, HOST), { bans: [...LOOSE], open: [paper(10, 3, 0, NOISY)] });
+  }, { ...card(setup), options: { notes: true, cards: true } });
+  g = play(g, { kind: 'play', order: 'trip', case: 1, to: HOST }, { kind: 'consent', answer: 'accept' });
+  assert.equal(debtWords(g, HOST), 'Вы должны подпись, до конца следующего хода');
+  assert.equal(endQuestion(g), null, 'в тот же ход не спрашивают');
+  while (g.quarter < 2 || g.ask!.kind !== 'turn' || g.ask!.seat !== ME) g = act(g, g.ask!.kind === 'take' ? { kind: 'take', place: 0 } : END);
+  return g;
+}
+
+test('«Командировка»: листок, строка, вопрос в конце хода — как у расписки; подпись гасит долг', () => {
+  const g = lent(), page = field(g);
+  assert.ok(page.has(`slip-${HOST}-${ME}`));
+  assert.match(page.text('turnLine'), /^Должны подпись: Крот/);
+  page.end();
+  assert.equal(page.text('turnLine'), 'Крот ждёт подпись. Не поставите: −3, клеймо и «Взыскание»');
+  page.press('keepWorking');
+  assert.match(page.text('panel'), /Вы должны подпись, до конца этого хода/);
+  page.press('piece-10');
+  page.press('piece-10');
+  assert.equal(seat(page.party.game, ME).owes, null);
+  assert.deepEqual(page.party.game.log.at(-1), { kind: 'repaid', seat: ME, to: HOST, case: 10, signs: 1 });
+  assert.ok(!page.has(`slip-${HOST}-${ME}`));
+});
+
+test('«Командировка»: подписи нет — прежний иск и «Взыскание»; советчик ведёт к подписи и не зовёт её переселением', () => {
+  const g = lent('freeze'), page = field(g);
+  page.end();
+  page.press('endAnyway');
+  assert.match(page.text('window'), /^ВзысканиеВы обещали подпись и не поставили: Крот подаёт иск/);
+  assert.equal(page.text('windowTotal'), signed(seat(page.party.game, ME).points - seat(g, ME).points));
+  assert.ok(seat(page.party.game, ME).branded);
+
+  const memory = adviceMemory();
+  memory.choose(true);
+  const said = field(g, {}, memory).text('advice');
+  assert.match(said, /Подпишите по расписке/);
+  assert.match(said, /Обещано за «Командировку»/);
+  memory.choose(false);
+});
+
 // ── Конец хода ──
 
 test('вопрос: цена обмана словами; «Поставлю» открывает кредитора, «Не поставлю» — иск', () => {

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { preview } from 'vite';
 import {
-  answerNeighbour, createParty, isMyTurn, ME, myAuditAsk, myConsentAsk, myRiskAsk, mySafeAsk, mySealAsk, myTakeAsk, openQuarter, playOn, playToMe, waitsForMe,
+  answerNeighbour, createParty, isMyTurn, ME, myAuditAsk, myConsentAsk, myRiskAsk, mySafeAsk, mySealAsk, myTakeAsk, openQuarter, partyWithOrders, playOn, playToMe, waitsForMe,
 } from '../src/party.ts';
 import { advise } from '../src/rules/advice.ts';
 import { asksFee, paysFee } from '../src/rules/bots.ts';
@@ -13,7 +13,6 @@ import { whyNot } from '../src/rules/moves.ts';
 import { isLawful, neighbours, workplaces } from '../src/rules/state.ts';
 import { handView } from '../src/rules/view.ts';
 import { moveOffers } from '../src/ui/offers.ts';
-import { partyWithOrders } from '../src/ui/orders.ts';
 import { byGender, chief, place } from '../src/ui/words.ts';
 import { sleep } from './browser.mjs';
 
@@ -658,22 +657,29 @@ export function takeFaults(lines) {
 
 // Мой ход с такими приказами и делами: стол разложен в записи партии, её открывают заново. hands и
 // open — по местам, veto — моё; в этом ходу ещё ничего не сделано. «Лишний» с привычками LOUD — у
-// всех: их и дают делам.
+// всех: их и дают делам. hosts — у кого такой зверь законен; refused — мне уже отказали; asks —
+// ход соседа, и он просит меня приказом: { from, case, order }.
 export const LOUD = ['tail', 'sleep'];
-export async function layOrders(game, { hands = {}, open = {}, zone = null, veto = {}, seals = 2 }) {
+export async function layOrders(game, { hands = {}, open = {}, zone = null, veto = {}, seals = 2, hosts = [], refused = false, asks = null }) {
   await game.page.evaluate((loud, next) => {
     const record = JSON.parse(localStorage.getItem('ou_game')), { game: g } = record.value, full = (c) => ({ habits: loud, signs: 0, ...c });
     g.districts.forEach((d, seat) => {
       d.hand = (next.hands[seat] ?? []).map((order) => (typeof order === 'string' ? { order, open: false } : order));
-      d.bans = [...loud];
-      d.owes = null;
+      d.bans = next.hosts.includes(seat) ? ['whistle', 'burrow'] : [...loud];
+      Object.assign(d, { owes: null, hosted: 0, branded: false, seals: 1 });
       if (next.open[seat]) d.open = next.open[seat].map(full);
     });
     Object.assign(g.districts[0], { veto: next.veto, seals: next.seals, streak: 0, plan: null });
     if (next.zone) g.zones[0] = next.zone.map(full);
-    Object.assign(g.turn, { actions: 3, signed: 0, specials: [], clean: true, refused: false, played: null });
+    Object.assign(g.turn, { seat: 0, actions: 3, signed: 0, specials: [], clean: true, refused: next.refused, played: null });
+    g.ask = { kind: 'turn', seat: 0 };
+    if (next.asks) {
+      g.turn.seat = next.asks.from;
+      g.ask = { kind: 'consent', seat: 0, ...next.asks };
+      g.queue = g.queue.filter((step) => step.seat !== next.asks.from);
+    }
     localStorage.setItem('ou_game', JSON.stringify(record));
-  }, LOUD, { hands, open, zone, veto, seals });
+  }, LOUD, { hands, open, zone, veto, seals, hosts, refused, asks });
   await game.page.reload();
   await game.see('#yard-0');
 }
@@ -682,6 +688,13 @@ export async function playOrder(game, i = 0) {
   await look(game, 'place-d0');
   await game.click(`#order-${i}`);
   await game.click(`#playOrder-${i}`);
+}
+// Что не так с ответами друг под другом: какие видны на листе целиком и сказано ли, что ниже есть
+// ещё. Выполняется в странице.
+export function optionsNow() {
+  const sheet = document.querySelector('.panel-body').getBoundingClientRect(), all = [...document.querySelectorAll('.option')];
+  const whole = all.filter((node) => { const box = node.getBoundingClientRect(); return box.top >= sheet.top - 1 && box.bottom <= sheet.bottom + 1; });
+  return { all: all.length, whole: whole.length, more: document.getElementById('panel').classList.contains('more') };
 }
 export const gameNow = (game) => game.page.evaluate(() => JSON.parse(localStorage.getItem('ou_game')).value.game);
 

@@ -5,6 +5,7 @@
 // хода человека или до карты нового квартала. Наблюдение (watch.ts) берёт партию на себя
 // целиком: и мой ход, и ответы в окнах, и соседей — по шагу за раз.
 
+import type { OrderKind } from '../data/orders.ts';
 import { RISK_TEXTS } from '../data/risk.ts';
 import type { AdviceMemory } from '../advice.ts';
 import type { Hints } from '../hints.ts';
@@ -15,11 +16,11 @@ import {
 } from '../party.ts';
 import { act } from '../rules/game.ts';
 import { extraFee, legalMoves, VETOED, whyNot, whyNotSpecial } from '../rules/moves.ts';
-import { whyNotOrder, type FavourPlay, type Play } from '../rules/orders.ts';
+import { isFavour, whyNotOrder, type Play } from '../rules/orders.ts';
 import { district, findCase, workplaces } from '../rules/state.ts';
 import type { Bet, Case, Game, Move } from '../rules/types.ts';
 import { adviser } from './adviser.ts';
-import { aims, pillsOf, STATION, type Aim, type Aims, type Chosen } from './aims.ts';
+import { aims, pillsOf, STATION, type Aim, type Aims, type Chosen, type Pointing } from './aims.ts';
 import type { Gone } from './case.ts';
 import { checkWindow } from './check.ts';
 import { DEAL_TEXTS, dealMove, dealWindow, type Deal, type Done } from './deal.ts';
@@ -31,9 +32,9 @@ import { tipWords } from './map-words.ts';
 import { artOf, board, casesAt, samePlace } from './map/board.ts';
 import { eventPicture, type ActIcon } from './map/pictures.ts';
 import { lastTurn, story, type PlaceId } from './map/story.ts';
-import { conditions, moveTerms, noteMeans, planBonus, type Offer } from './offers.ts';
-import { certificate, closedByVoid, extraWords, named, NOTHING_TO_VOID, playedWords, sealRoom, seizeOffers, specialsLine, voidOffers, whyNotCertified } from './order-words.ts';
-import { takeWindow, type Playable } from './orders.ts';
+import { conditions, moveTerms, planBonus, refusedWords, tripOffers, tripWords, wayMeans, whyNotCase, whyNotFavour, type Offer, type Way } from './offers.ts';
+import { cardOf, certificate, closedByOrder, extraWords, named, NOTHING_TO_VOID, playedWords, sealRoom, seizeOffers, specialsLine, voidOffers, whyNotCertified } from './order-words.ts';
+import { takeWindow } from './orders.ts';
 import { toMove, total, type Outcome } from './outcome.ts';
 import { news, panel, type Act, type Asked } from './panel.ts';
 import { papers } from './papers.ts';
@@ -62,10 +63,10 @@ interface Last { cases: readonly number[]; points: number; plan: number; words: 
 
 // Вопрос на самом поле, без окна: закончить ли ход, отдать ли печать, кого на собрание.
 type Question = { kind: 'end' } | { kind: 'deal'; deal: Deal; id: number; offer: Offer } | { kind: 'gather'; place: PlaceId; picked: readonly number[] } | OrderQuestion;
-// …и о приказе: на какое дело «Справка» (выбранное — на карте), что снять, у кого изъять (target —
-// участок уже назван).
-type OrderQuestion = { kind: 'certify' } | { kind: 'void' } | { kind: 'seize'; target: number | null };
-const ofOrder = (question: Question | null): question is OrderQuestion => question !== null && ['certify', 'void', 'seize'].includes(question.kind);
+// …и о приказе: к какому делу его приложить (выбранное — на карте), что снять, у кого изъять
+// (target — участок уже назван).
+type OrderQuestion = { kind: 'point'; order: Pointing } | { kind: 'void' } | { kind: 'seize'; target: number | null };
+const ofOrder = (question: Question | null): question is OrderQuestion => question !== null && ['point', 'void', 'seize'].includes(question.kind);
 
 export interface FieldDoes {
   moved(): void;                            // партия изменилась — пора записать
@@ -92,7 +93,9 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
   const buttons = el('div', 'bar-buttons');
   const hud = el('div', 'hud'), sheetBox = el('div', 'panel'), journal = el('div', 'journal');
   sheetBox.id = 'panel';
-  const map = board({ pick: touch, open: (at) => pick(at, null), press, card: reread, top: () => top, laid: () => { top = null; point(); sheet.placed(); } });
+  // Выбирают дело для приказа — тесную зону касание тоже только открывает, а вопрос остаётся.
+  const map = board({ pick: touch, open: (at) => (pointing() ? touch(at, null) : pick(at, null)), press, card: reread, top: () => top, laid: () => { top = null; reveal(); cue(); point(); sheet.placed(); } });
+  sheetBox.addEventListener('scroll', cue, true); // листают не сам лист, а его середину
   map.node.addEventListener('scroll', () => { view.top = map.node.scrollTop; });
   const row = el('div', 'turn-row', line, buttons);
   const screen = el('section', 'field', hud, map.node, sheetBox, journal, el('div', 'bar', row));
@@ -102,7 +105,7 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
   let pressing = false;                     // кнопку окна нажимает советчик, а не человек
   // Подсказки слушают раньше: касание, доигравшее движение, не закроет ту, что ждала его конца.
   const guide = hintGuide(screen, hints);
-  const names = mapTips(screen, tips, (key) => tipWords(party.game, key, targets ? pillsOf(targets) : [], targets?.owes ?? null, question?.kind === 'certify'), map.busy);
+  const names = mapTips(screen, tips, (key) => tipWords(party.game, key, targets ? pillsOf(targets) : [], targets?.owes ?? null, pointing()), map.busy);
   const helper = adviser(advice, () => party.game, { back: () => pick(null, null), redraw: () => { answered(); chosen = { place: null, case: null }; render(); }, rules: does.rules,
     watching: watch.on, watch: startWatching });
   // Касание доигрывает движение. Если его ждало окно — оно уже открылось, и касание — не ему.
@@ -215,11 +218,13 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
   // ── Приказы ──
 
   // «Сыграть»: «Задним числом» — сразу, остальным сперва скажут, к чему их приложить.
-  function startOrder(kind: Playable): void {
+  function startOrder(kind: OrderKind): void {
     if (kind === 'backdate') return go(() => playOrder({ kind: 'play', order: 'backdate' }))();
     chosen = { place: { seat: ME }, case: null };
-    askOrder(kind === 'certificate' ? { kind: 'certify' } : kind === 'void' ? { kind } : { kind, target: null });
+    askOrder(kind === 'void' ? { kind } : kind === 'seize' ? { kind, target: null } : { kind: 'point', order: kind });
   }
+  // Какому приказу сейчас указывают дело.
+  const pointing = (): Pointing | null => (question?.kind === 'point' ? question.order : null);
 
   function askOrder(next: OrderQuestion): void {
     opener = '';
@@ -228,23 +233,27 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
     document.getElementById('askedTitle')?.focus({ preventScroll: true });
   }
 
-  // Дело для «Справки»; нельзя — причина, и выбор прежний не держится.
-  function certify(at: PlaceId, id: number): void {
-    const why = whyNotCertified(party.game, id);
+  // Дело для приказа; нельзя — причина, и выбор прежний не держится. «Конфетами» дальше просят в
+  // окне переселения: там все условия рядом.
+  function pointAt(order: Pointing, at: PlaceId, id: number): void {
+    const g = party.game, spot = findCase(g, ME, id);
+    const why = order === 'certificate' ? whyNotCertified(g, id) : spot ? whyNotCase(g, order, spot.case) : 'просят о своём деле или из зоны';
     refused = why ? { place: at, why } : null;
     chosen = { place: at, case: why ? null : id };
+    if (!why && order === 'candy') return go(() => openDeal('move', id))();
     render();
   }
 
-  function playOrder(move: Exclude<Play, FavourPlay>): void {
-    const before = party.game;
-    become(act(before, move));
-    const added = party.game.log.slice(before.log.length), closed = closedByVoid(added)?.case.id;
+  // Просьбу сосед-бот решает сразу; отказал — приказ остался на руке, и сказано об этом.
+  function playOrder(move: Play): void {
+    const before = party.game, next = act(before, move);
+    become(isFavour(move) ? playOn(next, party.styles) : next);
+    const added = party.game.log.slice(before.log.length), closed = closedByOrder(added)?.case.id;
     const { points, plan } = result(before, closed === undefined ? [] : [closed]);
     last = { ...last!, words: `${playedWords(party.game, added, points)}${planWords(plan)}` };
     if (closed !== undefined) leave(before, closed, 'left', points, undefined, departure(party.game, closed));
-    // «Справка» — у дела, на которое легла; остальное видно на своём участке.
-    if (move.order !== 'certificate') chosen = { place: { seat: ME }, case: null };
+    // «Справка» и подпись соседа — у дела, на которое легли; остальное видно на своём участке.
+    if (move.order !== 'certificate' && move.order !== 'trip') chosen = { place: { seat: ME }, case: null };
     answered();
     render();
   }
@@ -303,7 +312,9 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
   }
 
   function dealClosed(done: Done | null): void {
-    if (done) {
+    const no = done && refusedWords(party.game.log.slice(done.before.log.length));
+    if (no) result(done.before, [], no);
+    else if (done) {
       const { contracts } = district(party.game, ME);
       const { points, closed } = result(done.before, [done.case], done.deal === 'move' ? `Договор № ${contracts} заключён. ` : 'Дело переслано. ');
       leave(done.before, done.case, closed ? 'left' : 'sent', points, place(done.to, party.game));
@@ -408,7 +419,7 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
     refused = pointed = null;
     switch (move.kind) {
       case 'sign': return sign(move.case);
-      case 'move': return make('move', move.case, move.to, move.note);
+      case 'move': return make('move', move.case, move.to, move.note ? 'note' : 'usual');
       case 'send': return make('send', move.case, move.to);
       case 'repay': return repay(move.case);
       case 'force': return risk.roll({ for: 'force', case: move.case });
@@ -512,16 +523,18 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
     };
     return [{ id: `sign-${c.id}`, icon: 'sign', label: 'Подписать', main: true, why, run: () => sign(c.id) },
       special(`force-${c.id}`, 'force', RISK_TEXTS.force.button, vetoReason(g, whyNot(g, { kind: 'force', case: c.id })), () => openBet({ for: 'force', case: c.id })),
-      dealt('move'), ...('zone' in at ? [dealt('send')] : [])];
+      dealt('move'), ...('zone' in at ? [dealt('send')] : []),
+      ...(holds(g, 'trip') ? [{ id: `trip-${c.id}`, icon: { order: 'trip' }, label: cardOf('trip').title, why: whyNotCase(g, 'trip', c), run: () => askOrder({ kind: 'point', order: 'trip' }) } as const] : [])];
   }
+  const holds = (g: Game, order: OrderKind): boolean => district(g, ME).hand.some((held) => held.order === order);
 
   function placeActs(g: Game, at: PlaceId): Act[] {
     const { meetingCases, meetingMaxThickness } = g.rules.numbers, turn = g.turn!;
     const paper = (id: 'folder' | 'complaint', label: string) => special(id, id, label, whyNotSpecial(g, turn, id), () => openPaper(id));
     if ('seat' in at && at.seat !== ME) {
-      const { seat } = at, held = district(g, ME).hand.some(({ order }) => order === 'seize');
+      const { seat } = at;
       return isAutomat(seat, g.players) ? [] : [paper('complaint', 'Кляуза'),
-        ...(held ? [{ id: `seize-${seat}`, icon: { order: 'seize' }, label: 'Изъять', why: whyNot(g, { kind: 'play', order: 'seize', target: seat }), run: () => askOrder({ kind: 'seize', target: seat }) } as const] : [])];
+        ...(holds(g, 'seize') ? [{ id: `seize-${seat}`, icon: { order: 'seize' }, label: 'Изъять', why: whyNot(g, { kind: 'play', order: 'seize', target: seat }), run: () => askOrder({ kind: 'seize', target: seat }) } as const] : [])];
     }
     const spot = 'zone' in at ? at.zone + 1 : 0, all = workplaces(g, ME)[spot]!;
     const fit = all.filter((c) => c.thickness <= meetingMaxThickness), ids = fit.map((c) => c.id);
@@ -564,9 +577,9 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
   // исключение — подпись по расписке: дело кредитора подписывают касанием, как своё.
   function touch(at: PlaceId | null, id: number | null): void {
     if (watch.on()) return pick(at, id);
-    const now = targets!;
-    if (question?.kind === 'certify' && at) {
-      if (id !== null) return certify(at, id);
+    const now = targets!, order = pointing();
+    if (order && at) {
+      if (id !== null) return pointAt(order, at, id);
       refused = null;                       // только открыть участок: выбирают на нём
       chosen = { place: at, case: null };
       return render();
@@ -615,23 +628,30 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
     run();
   };
 
-  // Даром — сразу; отдаётся печать, рвётся серия вымпелов, возьмут и расписку или это второе особое,
-  // а оно стоит баллов, — сперва вопрос
-  // на листе: расписку дают только его кнопкой.
+  // Даром — сразу; отдаётся печать, рвётся серия вымпелов, возьмут и расписку или конфеты или это
+  // второе особое, а оно стоит баллов, — сперва вопрос на листе: расписку и конфеты дают только его
+  // кнопкой.
   function agree(kind: Deal, id: number, offer: Offer): void {
-    if (offer.fee || offer.note?.why === null || breaks(party.game) || extraFee(party.game)) {
+    if (offer.fee || offer.note?.why === null || offer.candy?.why === null || breaks(party.game) || extraFee(party.game)) {
       ask({ kind: 'deal', deal: kind, id, offer });
-      // Низкий экран, карту пролистали к соседу: о ком вопрос, должно быть видно.
-      if (offer.note) document.getElementById(`piece-${id}`)?.scrollIntoView?.({ block: 'nearest' });
-      return;
+      return reveal();
     }
     go(() => make(kind, id, offer.to))();
   }
+  // Низкий экран, карту пролистали к соседу: о ком вопрос, должно быть видно.
+  function reveal(): void {
+    if (question?.kind === 'deal' && conditions(question.offer).length) document.getElementById(`piece-${question.id}`)?.scrollIntoView?.({ block: 'nearest' });
+  }
+  // Не все ответы встали на лист — он говорит, что ниже есть ещё.
+  function cue(): void {
+    const body = sheetBox.querySelector('.panel-body'), options = sheetBox.querySelectorAll('.option, .three button'), last = options[options.length - 1];
+    sheetBox.classList.toggle('more', last ? last.getBoundingClientRect().bottom > body!.getBoundingClientRect().bottom + 2 : false);
+  }
   const breaks = (g: Game): boolean => g.turn!.clean && district(g, ME).streak > 0;
 
-  function make(kind: Deal, id: number, to: number, noted = false): void {
+  function make(kind: Deal, id: number, to: number, way: Way = 'usual'): void {
     const before = party.game;
-    become(playOn(act(before, dealMove(kind, id, to, noted)), party.styles));
+    become(playOn(act(before, dealMove(kind, id, to, way)), party.styles));
     dealClosed({ deal: kind, case: id, to, before });
   }
 
@@ -665,7 +685,17 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
         yes: { id: 'gatherGo', label: 'Собрать', off: !picked.length, run: go(() => openBet({ for: 'meeting', cases: [...picked] })) },
       };
     }
-    if (question?.kind === 'certify') {
+    if (question?.kind === 'point' && question.order !== 'certificate') {
+      const { order } = question, id = chosen.case, c = id === null ? null : findCase(g, ME, id)?.case;
+      // О «Конфетах» спросят в окне: здесь — только чьё дело.
+      if (!c || order === 'candy') {
+        return { title: `${named(order)}: ${order === 'trip' ? 'какое дело' : 'кого переселить'}?`, brief: true, no, yes: null, lines: ['Коснитесь зверя, который светится: у вас или в зоне.',
+          order === 'trip' ? 'Сосед поставит на его деле подпись, а в следующий ход — ваша подпись на деле соседа.' : 'Печать и расписка не понадобятся, соседу — подарок. Действие — как у переселения.'] };
+      }
+      return { title: `Кто подпишет: ${caseText(g, c).name}?`, brief: true, no, lines: [tripWords(g, c)], yes: { options: tripOffers(g, c.id).map(({ to, note, why }) => ({
+        id: `trip-to-${to}`, label: chief(to, g), note, off: why !== null, run: go(() => playOrder({ kind: 'play', order: 'trip', case: c.id, to })) })) } };
+    }
+    if (question?.kind === 'point') {
       const id = chosen.case, yes = { id: 'certifyGo', label: 'Выдать справку', off: id === null, run: go(() => playOrder({ kind: 'play', order: 'certificate', case: id! })) };
       if (id === null) return { title: `${named('certificate')}: на какое дело?`, brief: true, no, yes, lines: ['Коснитесь зверя, который светится.', 'Своё дело станет толще, чужому нужна будет ещё подпись. Чужих дел много — сперва коснитесь участка.'] };
       const { name, line: terms } = certificate(g, id);
@@ -686,10 +716,10 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
     if (question?.kind !== 'deal') return null;
     const { deal: kind, id, offer } = question, c = findCase(g, ME, id)!.case, { streak } = district(g, ME);
     const { now, contract, later } = moveTerms(g, ME, c), plan = planBonus(g, c), fee = extraFee(g), second = fee ? [specialsLine(g)] : [];
-    const choices = conditions(offer).map((one) => ({ ...one, id: one.note ? 'noteGo' : 'dealGo', run: go(() => make(kind, id, offer.to, one.note)) }));
+    const choices = conditions(offer).map((one) => ({ ...one, id: one.way === 'usual' ? 'dealGo' : `${one.way}Go`, run: go(() => make(kind, id, offer.to, one.way)) }));
     if (choices.length) {
       return {
-        title: `${chief(offer.to, g)}: на каких условиях?`, no, yes: { choices, means: offer.note?.why === null ? noteMeans(g, offer.to) : null },
+        title: `${chief(offer.to, g)}: на каких условиях?`, no, yes: { choices, means: wayMeans(g, offer) },
         lines: [...second, ...offer.lines, `Договор № ${contract} — ещё ${signed(later)} в отчёте.${plan ? ' Личный план — уже в баллах на кнопках.' : ''}`,
           ...(breaks(g) ? [`Серия вымпелов прервётся: подряд — ${streak}.`] : [])],
       };
@@ -830,16 +860,17 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
     // Подсказки поля — только в свой ход, когда поверх ничего не ждёт.
     guide.frame(!watch.on() && !question && isMyTurn(g) && !cardWaits(party) ? g : null, chosen.case !== null);
     head(g);
-    const watching = watch.on();
-    targets = { ...aims(party, watching || cardWaits(party) ? { place: null, case: null } : chosen, question?.kind === 'gather' ? question.picked : null, mapDoes, question?.kind === 'certify'), pointed, ...(watching ? { ready: false } : {}), ...(watching || cardWaits(party) ? { owes: null } : {}) };
+    const watching = watch.on(), ways = question?.kind === 'deal' ? conditions(question.offer).length : 0;
+    targets = { ...aims(party, watching || cardWaits(party) ? { place: null, case: null } : chosen, question?.kind === 'gather' ? question.picked : null, mapDoes, pointing()), pointed, ...(watching ? { ready: false } : {}), ...(watching || cardWaits(party) ? { owes: null } : {}) };
     const hint = pointed === null ? undefined : targets.seats.get(pointed);
     map.draw(g, chosen, targets);
     helper.frame(g, chosen, !question || ofOrder(question) ? null : (question.kind === 'deal' ? { kind: 'deal', move: { kind: question.deal, case: question.id, to: question.offer.to } } : question));
-    screen.className = `field${helper.on() ? ' advised-field' : ''}${watching ? ' watching' : ''}${question?.kind === 'end' && endQuestion(g) ? ' debt-asked' : ''}`;
+    screen.className = `field${helper.on() ? ' advised-field' : ''}${watching ? ' watching' : ''}${question?.kind === 'end' && endQuestion(g) ? ' debt-asked' : ''}${ways > 2 ? ' three-asked' : ''}`;
     const mine = chosen.place !== null && !('seat' in chosen.place && chosen.place.seat !== ME);
-    sheetBox.className = question?.kind === 'deal' && question.offer.note || question?.kind === 'certify' && chosen.case !== null ? 'panel bargaining' : 'panel';
+    const asking = asked(g), options = asking?.yes && 'options' in asking.yes;
+    sheetBox.className = options ? 'panel choosing' : ways || question?.kind === 'point' && chosen.case !== null ? 'panel bargaining' : 'panel';
     fill(sheetBox, ...panel(g, { chosen, advice: { card: cardWaits(party) || reading ? [] : helper.card(), line: reading || ofOrder(question) ? [] : helper.line() }, reading, acts: actsNow(g),
-      extra: watching ? null : extraWords(g), orders: isMyTurn(g) && !watching ? { why: (kind) => whyNotOrder(g, g.turn!, kind), run: startOrder } : null, trace: traces(g), trail: papers(g), gone, asked: asked(g), planned: last?.plan ?? 0, refused: refused?.why ?? null, promised: mine && !watching ? promised(g) : null, pick: question?.kind === 'gather' || question?.kind === 'certify' ? touch : pick,
+      extra: watching ? null : extraWords(g), orders: isMyTurn(g) && !watching ? { why: (kind) => (kind === 'trip' || kind === 'candy' ? whyNotFavour(g, kind) : whyNotOrder(g, g.turn!, kind)), run: startOrder } : null, trace: traces(g), trail: papers(g), gone, asked: asking, planned: last?.plan ?? 0, refused: refused?.why ?? null, promised: mine && !watching ? promised(g) : null, pick: question?.kind === 'gather' || pointing() ? touch : pick,
       gather: targets.gather, pointed: hint ? `Ход — жетоном на карте. ${chief(pointed!, g)}: ${hint.words}${hint.note ? `. ${hint.note}` : ''}.` : null }));
     fill(journal, ...news(g));
     bar(g);
@@ -862,6 +893,7 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
       skipping = false;
     }
     Object.assign(view, { game: g, chosen });
+    cue();
     whenStill(point);
     whenStill(follow);
   }

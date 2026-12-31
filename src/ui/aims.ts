@@ -4,11 +4,11 @@
 import { ME, isMyTurn, type Party } from '../party.ts';
 import { legalMoves, specialsLeft, VETOED, whyNot, whyNotSpecial } from '../rules/moves.ts';
 import { caseValue, isLawful, district, findCase, jubileeValue, neighbours, signsToGo, workplaces } from '../rules/state.ts';
-import type { Case, Game } from '../rules/types.ts';
+import type { Case, Favour, Game } from '../rules/types.ts';
 import type { ActIcon } from './map/pictures.ts';
 import type { PlaceId } from './map/story.ts';
 import { FROZEN, payable, vetoReason } from './debt.ts';
-import { alreadyHosted, hostedShort, moveOffers, NO_SEAL, planBonus, sendOffers, UNLAWFUL_THERE, type Offer } from './offers.ts';
+import { alreadyHosted, askable, hostedShort, moveOffers, NO_SEAL, planBonus, sendOffers, UNLAWFUL_THERE, type Offer } from './offers.ts';
 import { certifiable } from './order-words.ts';
 import { stakes, toMove } from './outcome.ts';
 import { isAutomat, percent, signed } from './words.ts';
@@ -28,8 +28,11 @@ export interface Aims {
   station: Aim | null;                      // «Вокзал», первая зона: выехать
   chips: readonly Aim[];                    // жетоны ходов у выбранного места
   gather: { fit: readonly number[]; picked: readonly number[] } | null; // собрание: звери по выбору
-  certify: readonly number[] | null;        // «Справка»: дела, на которые её можно выдать, — свои и соперников
+  // Выбирают дело для приказа: ids — какие годятся; rivals — и дела соперников тоже («Справка»)
+  target: { ids: readonly number[]; rivals: boolean } | null;
 }
+// Приказы, которым дело указывают на карте.
+export type Pointing = 'certificate' | Favour;
 
 // Все жетоны, которые стоят на карте.
 export const pillsOf = ({ sign, seats, station, chips }: Aims): readonly Aim[] =>
@@ -65,11 +68,11 @@ function open(g: Game, kind: 'force' | 'move' | 'send'): boolean {
 const fitForMeeting = (g: Game, place: PlaceId): Case[] =>
   workplaces(g, ME)['zone' in place ? place.zone + 1 : 0]!.filter((c) => c.thickness <= g.rules.numbers.meetingMaxThickness);
 
-// certifying — выбирают дело для «Справки»: светятся только они, прочих ходов на карте нет.
-export function aims(party: Party, { place, case: id }: Chosen, picked: readonly number[] | null, does: AimDoes, certifying = false): Aims {
+// order — выбирают дело для этого приказа: светятся только они, прочих ходов на карте нет.
+export function aims(party: Party, { place, case: id }: Chosen, picked: readonly number[] | null, does: AimDoes, order: Pointing | null = null): Aims {
   const g = party.game, mine = isMyTurn(g);
-  const none: Aims = { ready: mine && legalMoves(g).some((m) => m.kind === 'sign'), owes: payable(g), sign: null, seats: new Map(), pointed: null, station: null, chips: [], gather: null, certify: null };
-  if (mine && certifying) return { ...none, ready: false, owes: null, certify: certifiable(g) };
+  const none: Aims = { ready: mine && legalMoves(g).some((m) => m.kind === 'sign'), owes: payable(g), sign: null, seats: new Map(), pointed: null, station: null, chips: [], gather: null, target: null };
+  if (mine && order) return { ...none, ready: false, owes: null, target: { ids: order === 'certificate' ? certifiable(g) : askable(g, order), rivals: order === 'certificate' } };
   if (!mine || !place) return none;
   if (picked) return { ...none, owes: null, gather: { fit: fitForMeeting(g, place).map((c) => c.id), picked } };
   // Дело кредитора: с ним можно только одно.
@@ -91,12 +94,13 @@ function forCase(party: Party, c: Case, here: PlaceId, inZone: boolean, does: Ai
     const kind = !isLawful(district(g, to), c) && inZone ? 'send' : 'move';
     const offer = (kind === 'move' ? moves : sends).find((one) => one.to === to);
     if (!offer) continue;
-    // Печати нет, а расписку возьмут — жетон о ней; можно и так и так — о ней скажет лист.
-    const { usual, note } = offer, noted = note?.why === null ? `под расписку ${signed(note.gain)}` : null, only = usual.why !== null && noted;
-    const gain = signed(usual.gain);
+    // Печати нет, а расписку или конфеты возьмут — жетон о них; можно и так и так — о них скажет лист.
+    const { usual, note, candy } = offer, gain = signed(usual.gain);
+    const ways = [...(note?.why === null ? [`под расписку ${signed(note.gain)}`] : []), ...(candy?.why === null ? [`с конфетами ${signed(candy.gain)}`] : [])];
+    const only = usual.why !== null && ways.shift();
     seats.set(to, {
       id: `go-${kind}-${to}`, at: { seat: to }, icon: kind, why: offer.why, run: () => does.deal(kind, c.id, offer),
-      note: [...offer.lines, ...(noted && !only ? [`Или ${noted}`] : [])].join('. '),
+      note: [...offer.lines, ...ways.map((one) => `Или ${one}`)].join('. '),
       words: offer.why === alreadyHosted(g, to) ? hostedShort(g, to) : offer.why ? short(offer.why) : kind === 'send' ? usual.gain ? `переслать ${gain}` : 'переслать' : only ? only : offer.fee ? `за печать ${gain}` : `поселить ${gain}`,
     });
   }

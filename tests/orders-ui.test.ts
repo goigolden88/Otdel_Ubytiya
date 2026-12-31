@@ -1,11 +1,12 @@
-// Приказы на экране: окно «взять», своя и чужая рука, протокол, наблюдение. Партии — с тем
-// набором, который экран умеет (partyWithOrders); правила приказов проверяет orders.test.ts.
+// Приказы на экране: окно «взять», своя и чужая рука, протокол, наблюдение. Партии — как по адресу
+// ?karty=1 (partyWithOrders); правила приказов проверяет orders.test.ts, просьбы к соседу и долг за
+// них — ещё и deals.test.ts и debt.test.ts.
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 import { adviceMemory } from '../src/advice.ts';
 import { ORDERS, type OrderKind } from '../src/data/orders.ts';
 import type { Players } from '../src/data/tables.ts';
-import { answerNeighbour, cardWaits, createParty, isMyTurn, ME, mySealAsk, myTakeAsk, playOn, playToMe, restoreParty, waitsForMe, type Party } from '../src/party.ts';
+import { answerNeighbour, cardWaits, createParty, isMyTurn, ME, mySealAsk, myTakeAsk, partyWithOrders, playOn, playToMe, restoreParty, waitsForMe, type Party } from '../src/party.ts';
 import { advise } from '../src/rules/advice.ts';
 import { botMove } from '../src/rules/bots.ts';
 import { act } from '../src/rules/game.ts';
@@ -23,7 +24,6 @@ import { LAYER, orderPicture, token, tokenHeight } from '../src/ui/map/pictures.
 import { story } from '../src/ui/map/story.ts';
 import { moveOffers, sendOffers } from '../src/ui/offers.ts';
 import { certificate, seizeOffers, voidOffers } from '../src/ui/order-words.ts';
-import { partyWithOrders } from '../src/ui/orders.ts';
 import { outcome, stakes, total } from '../src/ui/outcome.ts';
 import { blockRows, protocol } from '../src/ui/protocol.ts';
 import { byGender, signed } from '../src/ui/words.ts';
@@ -61,11 +61,11 @@ function asked(seed = 1, players: Players = 4): Party {
   return { ...party, game: g, read: g.quarter };
 }
 
-test('1. пробная колода: четыре вида по пять карт за любым столом; обычная партия — без приказов и та же', () => {
+test('1. колода по адресу — полная: шесть видов по три карты, вдвоём без «Командировки»; обычная партия — без приказов и та же', () => {
   for (const players of TABLES) {
     const { game } = partyWithOrders(players, 3), all = [...game.inbox, ...game.board];
-    assert.deepEqual((['backdate', 'certificate', 'void', 'seize'] as const).map((kind) => all.filter((one) => one === kind).length), [5, 5, 5, 5]);
-    assert.equal(all.length, 20);
+    assert.deepEqual(ORDERS.map(({ kind }) => [kind, all.filter((one) => one === kind).length]), ORDERS.map(({ kind, count, duel }) => [kind, duel || players > 2 ? count : 0]));
+    assert.equal(all.length, players === 2 ? 15 : 18);
     const plain = createParty(players, 3).game;
     assert.deepEqual([plain.rules.options.cards, plain.inbox, plain.board], [false, [], []]);
     const dealt = (g: Game) => g.log.filter((e) => e.kind === 'dealt');
@@ -190,7 +190,7 @@ test('6. взятое вслепую: сосед — без имени, свой
   assert.ok(rival !== ME && !/Выемка/.test(said(g, rival)), said(g, rival));
 
   const rows = blockRows(protocol(kept)).map((row) => (row as unknown as { html(): string }).html()).join('');
-  const named = rows.match(/«(Задним числом|Утратило силу|Выемка)»/g)!.length, drawn = rows.match(/<svg/g)!.length;
+  const named = rows.match(new RegExp(`«(${ORDERS.map((card) => card.title).join('|')})»`, 'g'))!.length, drawn = rows.match(/<svg/g)!.length;
   assert.equal(drawn, named);
 });
 
@@ -241,6 +241,29 @@ test('8. наблюдение с приказами доходит до отчё
     assert.deepEqual(party.game, g, `за столом ${players}`);
   }
   assert.ok(taken >= 8, String(taken));
+});
+
+test('8. просьбы приказом — обе — наблюдение не держат, а советчик в окне молчит и ставит только знак', () => {
+  for (const order of ['trip', 'candy'] as const) {
+    let found: Party | null = null;
+    for (let seed = 1; !found; seed++) {
+      assert.ok(seed < 500, `«${title(order)}» ни разу не просили`);
+      const party = partyWithOrders(4, seed);
+      for (let g = party.game; g.ask && !found;) {
+        if (g.ask.kind === 'consent' && g.ask.seat === ME && g.ask.order === order) found = { ...party, game: g, read: g.quarter };
+        g = waitsForMe(g) ? act(g, botMove(g, 'mixed')) : playOn(g, party.styles);
+      }
+    }
+    const memory = adviceMemory(), was = found.game;
+    memory.choose(true);
+    const helped = open({ ...found }, memory).page;
+    assert.ok(!helped.has('windowAdvice') && /advised acceptIt/.test(helped.html()));
+    memory.choose(false);
+    const watched: Party = { ...found, watch: true };
+    open(watched);
+    clock.pass(60_000);
+    assert.ok(watched.game.log.length > was.log.length && watched.game.log[was.log.length]!.kind === 'consent', 'ответил и пошёл дальше');
+  }
 });
 
 test('8. «Играть самому» на вопросе о приказе: вопрос остаётся мой; с советчиком знак — на одном, и ведёт до «Взять»', () => {
@@ -470,7 +493,7 @@ test('11. светится то, что можно, а обещанное вых
     for (let turns = 0; g.ask;) {
       if (!isMyTurn(g)) { g = act(g, waitsForMe(g) ? botMove(g, 'mixed') : botMove(g, styles[g.ask.seat - 1]!)); continue; }
       const legal = legalMoves(g).flatMap((m) => (m.kind === 'play' ? [m] : [])), of = (kind: OrderKind) => legal.filter(({ order }) => order === kind);
-      const lit = aims({ game: g, styles }, { place: null, case: null }, null, does, true).certify!;
+      const lit = aims({ game: g, styles }, { place: null, case: null }, null, does, 'certificate').target!.ids;
       assert.deepEqual([...lit].sort(), of('certificate').map((m) => (m as { case: number }).case).sort());
       for (const kind of kinds) {
         if (!g.districts[ME]!.hand.some(({ order }) => order === kind)) continue;

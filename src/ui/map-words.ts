@@ -10,9 +10,10 @@ import { ME } from '../party.ts';
 import { caseValue, district, isVetoed, jubileeValue, yearEnd } from '../rules/state.ts';
 import type { Case, Game, Numbers } from '../rules/types.ts';
 import { handView, safeView } from '../rules/view.ts';
-import type { Aim } from './aims.ts';
+import type { Aim, Pointing } from './aims.ts';
 import type { ActIcon } from './map/pictures.ts';
-import { handWords, whyNotCertified } from './order-words.ts';
+import { whyNotCase } from './offers.ts';
+import { handWords, named, whyNotCertified } from './order-words.ts';
 import { quarterCard } from './quarter.ts';
 import { byGender, caseText, chief, count, isAutomat, place, plural, points, side, signed, signsWords, until } from './words.ts';
 
@@ -102,13 +103,18 @@ const findCase = (g: Game, id: number): { c: Case; seat: number | null } | null 
   return null;
 };
 
-// Пока выбирают дело для «Справки», касание значит её, а не подпись или долг.
-function certifyWords(g: Game, id: number, own: boolean): string {
-  const why = whyNotCertified(g, id);
-  return why ? `«Справку» сюда не выдать: ${why}.` : `Коснитесь, чтобы выдать «Справку»: ${own ? 'дело станет толще и дороже' : 'нужна будет ещё подпись, баллы прежние'}.`;
+// Пока выбирают дело для приказа, касание значит его, а не подпись или долг.
+function pointWords(g: Game, c: Case, seat: number | null, order: Pointing): string {
+  if (order === 'certificate') {
+    const why = whyNotCertified(g, c.id);
+    return why ? `«Справку» сюда не выдать: ${why}.` : `Коснитесь, чтобы выдать «Справку»: ${seat === ME ? 'дело станет толще и дороже' : 'нужна будет ещё подпись, баллы прежние'}.`;
+  }
+  if (seat !== null && seat !== ME) return `${named(order)} — не сюда: просят о своём деле или из зоны.`;
+  const why = whyNotCase(g, order, c);
+  return why ? `Просить не о чем: ${why}.` : order === 'trip' ? 'Коснитесь: подпись на нём поставит сосед.' : 'Коснитесь: покажем, кто примет его с конфетами.';
 }
 
-function beast(g: Game, id: number, drawn: Words, owed: number | null, certifying: boolean): Tip | null {
+function beast(g: Game, id: number, drawn: Words, owed: number | null, order: Pointing | null): Tip | null {
   const found = findCase(g, id);
   if (!found) return null;
   const { c, seat } = found, mine = seat === null || seat === ME, { plan } = district(g, ME), bans = seat === null ? [] : district(g, seat).bans;
@@ -117,7 +123,7 @@ function beast(g: Game, id: number, drawn: Words, owed: number | null, certifyin
   return {
     name: caseText(g, c).name,
     now: `Привычки: ${habits}. Подписей ${signsWords(c)}, за дело ${signed(worth)}.${mine && plan && c.habits.includes(plan) ? ' Звёздочка — в ваш личный план.' : ''}`,
-    means: certifying ? certifyWords(g, id, seat === ME) : mine ? 'Коснитесь — засветятся места, куда его можно деть. Ещё раз — подпись.'
+    means: order ? pointWords(g, c, seat, order) : mine ? 'Коснитесь — засветятся места, куда его можно деть. Ещё раз — подпись.'
       : owed === seat ? 'Коснитесь: здесь вы должны подпись по расписке.' : `${drawn.means} Чужое дело — чужая забота.`,
   };
 }
@@ -145,13 +151,13 @@ function handTip(g: Game, seat: number): Tip | null {
 }
 
 // Слова под мышью; null — сказать нечего: предмета уже нет. aims — жетоны, которые сейчас на
-// карте; certifying — выбирают дело для «Справки».
-export function tipWords(g: Game, key: string, aims: readonly Aim[] = [], owed: number | null = null, certifying = false): Tip | null {
+// карте; order — выбирают дело для этого приказа.
+export function tipWords(g: Game, key: string, aims: readonly Aim[] = [], owed: number | null = null, order: Pointing | null = null): Tip | null {
   const [kind, first = '', ...rest] = key.split('-'), seat = Number(first), n = g.rules.numbers, words = thingWords(n, g.rules.options);
   const with_ = (what: Drawn, now: string): Tip => ({ ...words[what], now });
   switch (kind) {
     case 'yard': return yard(g, seat);
-    case 'case': return beast(g, seat, words.case, owed, certifying);
+    case 'case': return beast(g, seat, words.case, owed, order);
     case 'extra': return extraFolder(g, seat);
     case 'hand': return handTip(g, seat);
     case 'more': return words.more;

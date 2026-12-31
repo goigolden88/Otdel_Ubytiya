@@ -188,10 +188,22 @@ function whyMove(g: Game, move: Turn<'move'>): string {
   return `У соседа его привычки не запрещены. ${costsSeal(g, seatOf(g), move) ? 'За приём он возьмёт одну вашу печать. ' : ''}Вам ${points(now)} сразу и договор: ещё ${later} в конце года.`;
 }
 
+// За что обещано: расписка у места одна, поэтому речь о последней данной.
+function owedByTrip(g: Game): boolean {
+  const seat = seatOf(g);
+  for (let i = g.log.length - 1; i >= 0; i--) {
+    const e = g.log[i]!;
+    if (e.kind === 'moved' && e.note && e.seat === seat) return false;
+    if (e.kind === 'played' && e.order === 'trip' && e.seat === seat) return true;
+  }
+  return false;
+}
+
 // Обещанная подпись: что она даёт соседу и во что обойдётся её не поставить.
 function whyRepay(g: Game, { case: id }: Turn<'repay'>): string {
   const c = caseOf(g, id), { suitFee, suitLastFee } = g.rules.numbers, closes = signsToGo(c) === 1;
-  const start = closes ? `Обещано за переселение. Подпись последняя: ${points(caseValue(g, c) + jubileeValue(g, c))} — соседу.` : 'Обещано за переселение, стоит одного действия.';
+  const forWhat = `Обещано за ${owedByTrip(g) ? '«Командировку»' : 'переселение'}`;
+  const start = closes ? `${forWhat}. Подпись последняя: ${points(caseValue(g, c) + jubileeValue(g, c))} — соседу.` : `${forWhat}, стоит одного действия.`;
   return `${start} Не поставите — вам ${isLast(g) ? `${signed(-suitFee - suitLastFee)}, и отыграть уже не успеть.`
     : `${signed(-suitFee)}, карта «Взыскание» и клеймо${closes ? ' до конца года' : ': расписок с вас больше не возьмут'}.`}`;
 }

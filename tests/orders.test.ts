@@ -757,7 +757,7 @@ test('слова и рассказ: «подписей нужно» — вмес
   assert.match(said(extra(1, 1)), /подписей нужно 3/);
 
   const g = holding(['trip'], errand);
-  assert.deepEqual(story(g, play(g, trip(2), YES)), [{ actor: ME, kind: 'sign', case: paper(2, 3, 1), at: { seat: ME } }]);
+  assert.deepEqual(story(g, play(g, trip(2), YES)), [{ actor: ME, kind: 'sign', case: paper(2, 3, 1), at: { seat: ME }, hand: RIVAL }]);
 });
 
 // ── Вымпел ──
