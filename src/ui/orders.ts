@@ -83,7 +83,7 @@ export function takeWindow(party: Party, sheet: Sheet, does: TakeDoes): { resume
 
     const advised = does.advised();
     draw(advised?.kind === 'take' ? advised.place : null);
-    sheet.show('take', 'Возьмите приказ', does.title, body);
+    sheet.show('take', 'Возьмите приказ', does.title, ...sheet.hint('take'), body);
   }
   return { resume };
 }
@@ -91,7 +91,8 @@ export function takeWindow(party: Party, sheet: Sheet, does: TakeDoes): { resume
 // ── Рука ──
 
 // Мой ход: можно ли приказ сыграть и что будет по нажатию.
-export interface OrderPlay { why(kind: OrderKind): string | null; run(kind: OrderKind): void }
+// shown — раскрыли или свернули карту: знак советчика переходит на новую кнопку.
+export interface OrderPlay { why(kind: OrderKind): string | null; run(kind: OrderKind): void; shown(): void }
 
 // Свои приказы — кнопками: касание раскрывает правило, «Сыграть» и шутку.
 export function ownHand(g: Game, play: OrderPlay | null): HTMLElement[] {
@@ -122,8 +123,9 @@ export function ownHand(g: Game, play: OrderPlay | null): HTMLElement[] {
     buttons.forEach((node, at) => node.setAttribute('aria-expanded', String(at === shown)));
     about.hidden = shown === null;
     const { kind } = held[i]!;
-    fill(about, el('p', 'order-rule', fullRule(kind, g.rules.numbers)), ...playRow(i, kind), el('p', 'card-text', cardOf(kind).text));
+    fill(about, ...(shown === null ? [] : [el('p', 'order-rule', fullRule(kind, g.rules.numbers)), ...playRow(i, kind), el('p', 'card-text', cardOf(kind).text)]));
     if (shown !== null) about.scrollIntoView?.({ block: 'nearest' });
+    play?.shown();
   }
   const node = el('div', 'hand', el('div', longClass('order-hand', held.map(({ kind }) => kind)), ...buttons), about);
   node.id = 'hand';

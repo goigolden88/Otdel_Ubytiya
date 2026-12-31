@@ -6,6 +6,7 @@ import { afterEach, beforeEach, test } from 'node:test';
 import { adviceMemory } from '../src/advice.ts';
 import { ORDERS, type OrderKind } from '../src/data/orders.ts';
 import type { Players } from '../src/data/tables.ts';
+import { hintMemory } from '../src/hints.ts';
 import { answerNeighbour, cardWaits, createParty, isMyTurn, ME, mySealAsk, myTakeAsk, partyWithOrders, playOn, playToMe, restoreParty, waitsForMe, type Party } from '../src/party.ts';
 import { advise } from '../src/rules/advice.ts';
 import { botMove } from '../src/rules/bots.ts';
@@ -19,6 +20,7 @@ import { aims, type AimDoes } from '../src/ui/aims.ts';
 import { beastOf } from '../src/ui/beasts.ts';
 import { complaintRules, verdict } from '../src/ui/checks.ts';
 import { gameScreen, newView } from '../src/ui/game.ts';
+import { HINT_TEXTS } from '../src/ui/hints.ts';
 import { parts } from '../src/ui/log.ts';
 import { LAYER, orderPicture, token, tokenHeight } from '../src/ui/map/pictures.ts';
 import { story } from '../src/ui/map/story.ts';
@@ -219,8 +221,9 @@ test('7. рисунков шесть, все разные, и у «Входящ�
 
 // ── Советчик и наблюдение ──
 
-test('8. наблюдение с приказами доходит до отчёта тем же, чем ходы по совету; берут, как взял бы бот', () => {
+test('8. наблюдение с приказами доходит до отчёта тем же, чем ходы по совету; берут, как взял бы бот; взятое и сыгранное видно', () => {
   let taken = 0;
+  const seen = { took: 0, played: 0 };
   for (const players of TABLES) {
     const party: Party = { ...partyWithOrders(players, players), watch: true };
     let g = party.game;
@@ -233,17 +236,29 @@ test('8. наблюдение с приказами доходит до отчё
       }
       g = move.kind === 'consent' ? answerNeighbour({ game: g, styles: party.styles }, move.answer as 'accept' | 'fee' | 'refuse') : act(g, move);
     }
-    open(party);
+    const { page } = open(party);
     for (let steps = 0; !party.game.result; steps++) {
-      clock.pass(400);
-      assert.ok(steps < 50_000, `партия стоит: ${JSON.stringify(party.game.ask)}`);
+      const was = party.game;
+      clock.pass(100);
+      assert.ok(steps < 200_000, `партия стоит: ${JSON.stringify(party.game.ask)}`);
+      // Советчик взял или сыграл — строка хода называет приказ или то, что он сделал.
+      for (const e of was === party.game || !isMyTurn(was) && !myTakeAsk(was) ? [] : party.game.log.slice(was.log.length)) {
+        if (!('seat' in e) || e.seat !== ME) continue;
+        if (e.kind === 'took' || e.kind === 'inbox') {
+          assert.ok(page.text('turnLine').includes(`«${title(e.order)}»`), page.text('turnLine'));
+          seen.took++;
+        } else if (e.kind === 'played') {
+          assert.match(page.text('turnLine'), /«Задним числом»|Договор №|Дело толще|нужна ещё подпись|снята|Вето снято|вам печать|печать хранить негде|Изъят приказ|Сосед подписал|Подпись соседа/);
+          seen.played++;
+        }
+      }
     }
     assert.deepEqual(party.game, g, `за столом ${players}`);
   }
-  assert.ok(taken >= 8, String(taken));
+  assert.ok(taken >= 8 && seen.took >= 8 && seen.played >= 4, `${taken}, ${JSON.stringify(seen)}`);
 });
 
-test('8. просьбы приказом — обе — наблюдение не держат, а советчик в окне молчит и ставит только знак', () => {
+test('8. просьбы приказом — обе: советчик отвечает словами и знаком, наблюдение не держат, «Играть самому» оставляет вопрос мне', () => {
   for (const order of ['trip', 'candy'] as const) {
     let found: Party | null = null;
     for (let seed = 1; !found; seed++) {
@@ -257,8 +272,19 @@ test('8. просьбы приказом — обе — наблюдение н�
     const memory = adviceMemory(), was = found.game;
     memory.choose(true);
     const helped = open({ ...found }, memory).page;
-    assert.ok(!helped.has('windowAdvice') && /advised acceptIt/.test(helped.html()));
+    assert.match(helped.text('windowAdvice'), order === 'trip' ? /Примите просьбу: подпись на деле соседа.*Слово его не проверено|Обещанных подписей/ : /Примите зверя с «Коробкой конфет».*Вам \+1/);
+    assert.match(helped.html(), /advised acceptIt/);
     memory.choose(false);
+    const own: Party = { ...found, watch: true }, mine = open(own).page;
+    mine.press('refuseIt');
+    assert.equal(own.game, was, 'пока смотрят, отвечает советчик');
+    assert.match(mine.text('windowAdvice'), /Принимает/);
+    mine.press('watchSelf');
+    clock.pass(60_000);
+    assert.equal(own.game, was, 'вопрос забрали, а на него ответили');
+    mine.press('refuseIt');
+    const answer = own.game.log[was.log.length]!;
+    assert.ok(answer.kind === 'consent' && answer.answer === 'refuse');
     const watched: Party = { ...found, watch: true };
     open(watched);
     clock.pass(60_000);
@@ -277,10 +303,11 @@ test('8. «Играть самому» на вопросе о приказе: в
   assert.deepEqual(party.game, act(was, take(null)));
 
   for (let seed = 1; seed <= 8; seed++) {
-    const own = asked(seed), before = own.game, memory = adviceMemory(), { move } = advise(before, new Set())!;
+    const own = asked(seed), before = own.game, memory = adviceMemory(), { move } = advise(before, new Set())!, { place } = move as Extract<Move, { kind: 'take' }>;
     memory.choose(true);
-    const helped = open(own, memory).page, marked = () => [...helped.html().matchAll(/<button [^{]*?advised (take\S+)/g)].map(([, id]) => id);
-    const place = (move as Extract<Move, { kind: 'take' }>).place;
+    const helped = open(own, memory).page, said = helped.text('windowAdvice');
+    assert.ok(said.includes(place === null ? 'из «Входящих»' : `«${title(before.board[place]!)}»`), said);
+    const marked = () => [...helped.html().matchAll(/<button [^{]*?advised (take\S+)/g)].map(([, id]) => id);
     if (place !== null) {
       assert.deepEqual(marked(), [`take-${place}`]);
       helped.press(`take-${place}`);
@@ -481,6 +508,54 @@ test('8.9 метка у участка: сколько приказов и ес�
   assert.match(seen([shut('void'), { order: 'seize', open: true }]), /"tip":"hand-1"/);
   assert.match(seen([shut('void')]), /На руке — 1 приказ, закрытый/);
   assert.equal(seen([shut('void')]), seen([shut('backdate')]));
+});
+
+test('10. советчик ведёт к «Сыграть»: своя земля, приказ, кнопка; открыли вопрос о другом приказе — молчит', () => {
+  const party = holding(['void', 'certificate'], (g) => {
+    Object.assign(g.districts[ME]!, { veto: { force: 3, meeting: 3, move: 3 }, open: [paper(1, 1)] });
+    Object.assign(g.turn!, { actions: 0, specials: ['folder'], clean: false });
+  });
+  const memory = adviceMemory();
+  memory.choose(true);
+  const { page } = open(party, memory), marks = () => [...page.html().matchAll(/advised ([\w-]+)/g)].map(([, id]) => id);
+  assert.deepEqual(advise(party.game, new Set())!.move, { kind: 'play', order: 'void', from: null });
+  assert.match(page.text('advice'), /Сыграйте «Утратило силу»: снять вето.*Суд запретил выезды, сборы, переселения.*Как: коснитесь своей земли/);
+  page.press('place-d0');
+  assert.deepEqual(marks(), ['order-0']);
+  assert.match(page.text('adviceLine'), /приказа в синей рамке: «Утратило силу»/);
+  page.press('order-1');
+  assert.deepEqual(marks(), ['order-0'], 'раскрыт другой');
+  page.press('playOrder-1');
+  assert.ok(page.has('asked') && !marks().length && !page.has('adviceLine'), 'касание сейчас значит другой приказ');
+  page.press('mapNo');
+  page.press('order-0');
+  assert.deepEqual(marks(), ['playOrder-0']);
+  assert.match(page.text('adviceLine'), /«Сыграть»/);
+  page.press('order-0');
+  assert.deepEqual(marks(), ['order-0'], 'свернули — знак вернулся');
+  page.press('order-0');
+  page.press('playOrder-0');
+  assert.deepEqual(marks(), ['voidGo']);
+  const was = party.game;
+  page.press('voidGo');
+  assert.deepEqual(party.game, act(was, { kind: 'play', order: 'void', from: null }));
+});
+
+test('10. вопрос «взять» в первой партии: подсказка одна, с любым касанием уходит; с советчиком молчит', () => {
+  const show_ = (on: boolean) => {
+    const party = asked(), memory = adviceMemory(), hints = hintMemory();
+    memory.choose(on);
+    const does = { moved() {}, title() {}, protocol() {}, rules() {}, report() {}, ask() {}, answered() {} };
+    return show(gameScreen(party, does, { ...hints, wants: (id) => !memory.on() && hints.wants(id) }, undefined, memory));
+  };
+  assert.ok(!show_(true).has('hint'));
+  const page = show_(false);
+  assert.ok(page.text('hint').startsWith(HINT_TEXTS.take));
+  page.press('take-0');
+  assert.ok(!page.has('hint') && page.has('takeIt-0'), 'касание и закрыло её, и раскрыло правило');
+  assert.ok(!show_(false).has('hint'), 'второй раз — нет');
+  hintMemory().restore();
+  assert.ok(show_(false).has('hint'), '«Вернуть подсказки» возвращает и её');
 });
 
 test('11. светится то, что можно, а обещанное выходит: 200 партий, каждый мой ход', () => {

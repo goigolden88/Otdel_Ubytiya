@@ -66,7 +66,6 @@ type Question = { kind: 'end' } | { kind: 'deal'; deal: Deal; id: number; offer:
 // …и о приказе: к какому делу его приложить (выбранное — на карте), что снять, у кого изъять
 // (target — участок уже назван).
 type OrderQuestion = { kind: 'point'; order: Pointing } | { kind: 'void' } | { kind: 'seize'; target: number | null };
-const ofOrder = (question: Question | null): question is OrderQuestion => question !== null && ['point', 'void', 'seize'].includes(question.kind);
 
 export interface FieldDoes {
   moved(): void;                            // партия изменилась — пора записать
@@ -165,8 +164,7 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
   // Поле стоит: подсказка — у своей цели, знак советчика — у своей.
   function point(): void {
     guide.point();
-    // Выбирают, к чему приказ: касание сейчас значит его, и совет о другом сбил бы.
-    map.advise(reading || ofOrder(question) ? null : helper.point());
+    map.advise(reading ? null : helper.point());
   }
 
   function ask(next: Question): void {
@@ -426,6 +424,7 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
       case 'meeting': return risk.roll({ for: 'meeting', cases: move.cases });
       case 'raid': return risk.roll({ for: 'raid', zone: move.zone });
       case 'folder': case 'door': case 'complaint': return check.make(move);
+      case 'play': return move.order === 'candy' ? make('move', move.case, move.to, 'candy') : playOrder(move);
       case 'end': return finishTurn();
     }
   }
@@ -864,13 +863,13 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
     targets = { ...aims(party, watching || cardWaits(party) ? { place: null, case: null } : chosen, question?.kind === 'gather' ? question.picked : null, mapDoes, pointing()), pointed, ...(watching ? { ready: false } : {}), ...(watching || cardWaits(party) ? { owes: null } : {}) };
     const hint = pointed === null ? undefined : targets.seats.get(pointed);
     map.draw(g, chosen, targets);
-    helper.frame(g, chosen, !question || ofOrder(question) ? null : (question.kind === 'deal' ? { kind: 'deal', move: { kind: question.deal, case: question.id, to: question.offer.to } } : question));
+    helper.frame(g, chosen, question && (question.kind === 'deal' ? { kind: 'deal', move: { kind: question.deal, case: question.id, to: question.offer.to } } : question));
     screen.className = `field${helper.on() ? ' advised-field' : ''}${watching ? ' watching' : ''}${question?.kind === 'end' && endQuestion(g) ? ' debt-asked' : ''}${ways > 2 ? ' three-asked' : ''}`;
     const mine = chosen.place !== null && !('seat' in chosen.place && chosen.place.seat !== ME);
     const asking = asked(g), options = asking?.yes && 'options' in asking.yes;
     sheetBox.className = options ? 'panel choosing' : ways || question?.kind === 'point' && chosen.case !== null ? 'panel bargaining' : 'panel';
-    fill(sheetBox, ...panel(g, { chosen, advice: { card: cardWaits(party) || reading ? [] : helper.card(), line: reading || ofOrder(question) ? [] : helper.line() }, reading, acts: actsNow(g),
-      extra: watching ? null : extraWords(g), orders: isMyTurn(g) && !watching ? { why: (kind) => (kind === 'trip' || kind === 'candy' ? whyNotFavour(g, kind) : whyNotOrder(g, g.turn!, kind)), run: startOrder } : null, trace: traces(g), trail: papers(g), gone, asked: asking, planned: last?.plan ?? 0, refused: refused?.why ?? null, promised: mine && !watching ? promised(g) : null, pick: question?.kind === 'gather' || pointing() ? touch : pick,
+    fill(sheetBox, ...panel(g, { chosen, advice: { card: cardWaits(party) || reading ? [] : helper.card(), line: reading ? [] : helper.line() }, reading, acts: actsNow(g),
+      extra: watching ? null : extraWords(g), orders: isMyTurn(g) && !watching ? { why: (kind) => (kind === 'trip' || kind === 'candy' ? whyNotFavour(g, kind) : whyNotOrder(g, g.turn!, kind)), run: startOrder, shown: () => { helper.settle(); whenStill(point); } } : null, trace: traces(g), trail: papers(g), gone, asked: asking, planned: last?.plan ?? 0, refused: refused?.why ?? null, promised: mine && !watching ? promised(g) : null, pick: question?.kind === 'gather' || pointing() ? touch : pick,
       gather: targets.gather, pointed: hint ? `Ход — жетоном на карте. ${chief(pointed!, g)}: ${hint.words}${hint.note ? `. ${hint.note}` : ''}.` : null }));
     fill(journal, ...news(g));
     bar(g);

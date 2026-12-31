@@ -242,8 +242,7 @@ test('6. подмена чужих закрытых карт и порядка �
         for (const style of Object.keys(BOTS) as BotStyle[]) assert.deepEqual(botMove(other, style), botMove(g, style));
         const advice = advise(g, tried)!;
         assert.deepEqual(advise(other, tried), advice);
-        // Слов о приказах у советчика пока нет: сыграть не советует, а на «какой взять» не падает.
-        for (const choice of [advice, advice.instead, advice.untried]) assert.notEqual(choice?.move.kind, 'play');
+        assert.deepEqual(adviceText(other, advice), adviceText(g, advice));
         assert.doesNotMatch(JSON.stringify(adviceText(g, advice)), /undefined|NaN/);
         assert.deepEqual(g.districts.map((_, i) => i === me || handView(other, me, i)), g.districts.map((_, i) => i === me || handView(g, me, i)));
         assert.equal(whyNot(g, botMove(g, 'mixed')), null);

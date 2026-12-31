@@ -1,7 +1,7 @@
 // npm run smoke — собранную игру проходит настоящий Chrome: сайтом из dist/ и
 // одним файлом из dist-web/. Сборку делает команда в package.json. Ошибка в
 // консоли страницы, несошедшийся шаг или зависание — код выхода 1.
-// npm run smoke -- <часть> — одна часть из parts.mjs.
+// npm run smoke -- <часть> — одна часть из parts.mjs; ещё и --karty — в партиях с приказами.
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -15,7 +15,7 @@ import {
   BARGAINS, beforeNotes, choiceFaults, creditorHas, giveNote, largeType,
   ADVICE, DEALS, called, endByAdvice, watched, watchSteps, OPENER, PAPERS, QUARTERS, RISKS, ROOT, askToEnd, choose, endTurn, hurryOn, litPlaces, look, measure, mine, motionOver, nowOn, openComplaint,
   openDeal, openFolder, openGame, openRisk, passTurn, passTurns, pieceId, playByAdvice, playToReport, reachable, readCard, resizeTo, seeStep, serve, sign, startParty as start,
-  cardFaults, gameNow, layOrders, optionsNow, playOrder, rivalHands, takeFaults, toFinalAudit, toMyTurn as reachMyTurn, toTake, withOrders, withSeed, writeFolders,
+  cardFaults, gameNow, layOrders, optionsNow, orderAdvice, playOrder, playWithOrders, rivalHands, takeFaults, toFinalAudit, toMyTurn as reachMyTurn, toTake, withOrders, withSeed, writeFolders,
 } from './play.mjs';
 
 const LIMIT_MS = 900_000;                   // весь прогон
@@ -2578,16 +2578,23 @@ async function orders(browser, address) {
     await close();
   });
 
-  await step('с советчиком: знак доводит до взятого приказа, партия по советам не встаёт', async () => {
-    game = await openGame(await browser.newContext(), url);
-    await startParty(2, { adviser: true });
+  const advised = orderAdvice();
+  await step(`с советчиком: знак доводит и до взятого приказа, и до сыгранного — почему, сказано; партия по советам не встаёт (зерно ${advised.seed})`, async () => {
+    game = await openGame(await browser.newContext(), withOrders(address, advised.seed));
+    await startParty(advised.bots, { adviser: true });
     const met = new Set();
+    let narrow = false;
     await playByAdvice(game, async ({ window: shown, target }) => {
-      if (shown !== 'take') return;
-      met.add(target.replace(/-.*/, ''));
-      same((await game.page.evaluate(() => document.querySelectorAll('#window .advised').length)), 1, 'знаков в окне');
+      const touched = target?.replace(/-.*/, '');
+      if (shown !== 'take' && !/^(order|playOrder|certifyGo|voidGo|void|seizeGo|seizeAt|trip|candyGo|candy)$/.test(touched ?? '')) return;
+      met.add(touched);
+      if (shown === 'take') check(/Советчик\s*Возьмите приказ .+\n.+/s.test(await game.text('#windowAdvice')), `в окне — ${await game.text('#windowAdvice')}`);
+      narrow = !narrow;                     // через одно касание — на самом узком телефоне
+      const [width, height] = narrow ? [320, 568] : [390, 844];
+      await resizeTo(game, width, height);
+      same((await game.page.evaluate(adviceFaults)).join('; '), '', `${shown ?? 'поле'} → ${target}, ${width} × ${height}`);
     });
-    check(met.has('takeBlind') || met.has('take') && met.has('takeIt'), `чего касались: ${[...met].join()}`);
+    for (const what of ['take', 'takeIt', 'takeBlind', 'order', 'playOrder']) check(met.has(what), `не коснулись ${what}: ${[...met].join()}`);
     await reportAdds();
     await close();
   });
@@ -3006,7 +3013,9 @@ async function run(browser, url, parts) {
 
 const listed = `Части: ${PARTS.join(', ')}`;
 const lost = [...PARTS.filter((part) => !Object.hasOwn(SCENES, part)), ...Object.keys(SCENES).filter((part) => !PARTS.includes(part))];
-const asked = process.argv.slice(2);        // без слова — все части по порядку
+const KARTY = '--karty', words = process.argv.slice(2);
+const asked = words.filter((word) => word !== KARTY); // без слова — все части по порядку
+if (words.includes(KARTY)) playWithOrders();
 if (lost.length) {
   console.error(`✗ parts.mjs и smoke.mjs расходятся: ${lost.join(', ')}`);
   process.exit(1);

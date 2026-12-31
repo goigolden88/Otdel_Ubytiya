@@ -147,12 +147,12 @@ function memoryStorage(start: Record<string, string> = {}) {
   storage({ get: () => ({ getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => { data.set(k, v); } }) });
   return data;
 }
-const IDS: HintId[] = ['extra', 'sign', 'zone', 'door', 'pennant', 'special', 'raid', 'folders', 'seal', 'consent', 'note'];
+const IDS: HintId[] = ['extra', 'sign', 'zone', 'door', 'pennant', 'special', 'raid', 'folders', 'seal', 'consent', 'note', 'take'];
 
 test('память: показанное не повторяется, вторая партия — без подсказок, вернуть можно', () => {
   const data = memoryStorage();
   const hints = hintMemory();
-  assert.ok(IDS.length === 11 && IDS.every(hints.wants) && hints.fresh() && !hints.restorable());
+  assert.ok(IDS.length === 12 && IDS.every(hints.wants) && hints.fresh() && !hints.restorable());
   hints.newParty();                          // первая партия: ещё ничего не показано
   assert.ok(hints.wants('extra'));
   hints.close('extra');

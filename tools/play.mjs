@@ -3,6 +3,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { preview } from 'vite';
+import { OPTIONS } from '../src/data/options.ts';
 import {
   answerNeighbour, createParty, isMyTurn, ME, myAuditAsk, myConsentAsk, myRiskAsk, mySafeAsk, mySealAsk, myTakeAsk, openQuarter, partyWithOrders, playOn, playToMe, waitsForMe,
 } from '../src/party.ts';
@@ -83,10 +84,15 @@ export function called({ bots, seed }) {
   return { chief: (seat) => chief(seat, game), byGender: (seat, he, she) => byGender(seat, game, he, she), place: (seat) => place(seat, game), rivals: Array.from({ length: bots }, (_, i) => chief(i + 1, game)).join('|') };
 }
 
-// Партию с заданным случаем открывает адрес: ?seed=7.
-export const withSeed = (url, seed) => `${url}?seed=${seed}`;
+// Прогон с ключом --karty: приказы — во всех партиях сразу, и в тех, где прогон ищет зерно (их
+// заводит createParty по общему ключу), и в тех, что открывает страница (им их приносит адрес).
+export const playWithOrders = () => { OPTIONS.cards = true; };
+
+// Партию с заданным случаем открывает адрес: ?seed=7…
+const addressOf = (url, seed, cards) => `${url}?seed=${seed}${cards ? '&karty=1' : ''}`;
+export const withSeed = (url, seed) => addressOf(url, seed, OPTIONS.cards);
 // …а с приказами — ещё и ?karty=1.
-export const withOrders = (url, seed) => `${withSeed(url, seed)}&karty=1`;
+export const withOrders = (url, seed) => addressOf(url, seed, true);
 
 // Что сейчас на поле. Выполняется в странице. Движение на карте доигрывает касанием: окно,
 // которое его ждёт, открывается сразу, а не между двумя шагами прогона.
@@ -226,8 +232,8 @@ export async function watchSteps(game, seen) {
 }
 
 // Чем кончится партия, если каждый ход — по совету.
-export function endByAdvice(seed, bots) {
-  const { game, styles } = createParty(bots + 1, seed);
+export function endByAdvice(seed, bots, create = createParty) {
+  const { game, styles } = create(bots + 1, seed);
   let g = game;
   while (g.ask) {
     if (!waitsForMe(g)) g = playToMe(g, styles);
@@ -608,6 +614,12 @@ export const rivalHands = () => search('чужая рука', (seed) => {
     g = toMine(act(g, { kind: 'end' }), styles);
   }
   return null;
+});
+
+// Партия с приказами, где советчик берёт и с Доски, и вслепую, а потом играет — два разных приказа.
+export const orderAdvice = () => search('советчик с приказами', (seed) => {
+  const log = endByAdvice(seed, 2, partyWithOrders).log.filter((e) => e.seat === ME), kinds = new Set(log.map(({ kind }) => kind));
+  return kinds.has('took') && kinds.has('tookBlind') && new Set(log.flatMap((e) => (e.kind === 'played' ? [e.order] : []))).size > 1 ? { bots: 2 } : null;
 });
 
 // Кончать ходы, пока не спросят, какой приказ взять.
