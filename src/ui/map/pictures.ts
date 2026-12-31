@@ -3,6 +3,7 @@
 
 import type { CalmEvent } from '../../data/events.ts';
 import type { Habit } from '../../data/habits.ts';
+import type { OrderKind } from '../../data/orders.ts';
 import type { Case } from '../../rules/types.ts';
 import { beast, type Beast } from '../beasts.ts';
 import { at, box, group, n, oval, strokes, svg, text, type Stroke } from './svg.ts';
@@ -268,6 +269,29 @@ const ICONS: Readonly<Record<ActIcon, readonly Stroke[]>> = {
 export const actArt = (icon: ActIcon): SVGGElement => group('', ...strokes(ICONS[icon]));
 export const actPicture = (icon: ActIcon): SVGSVGElement =>
   svg('svg', { viewBox: '-15 -15 32 30', class: 'act-picture', 'aria-hidden': 'true' }, actArt(icon));
+
+// ── Приказы: 32 × 32 вокруг нуля; inbox — стопка «Входящие», lock — «видите только вы» ──
+
+export type OrderArt = OrderKind | 'inbox' | 'lock';
+
+const ORDER_ART: Readonly<Record<OrderArt, readonly Stroke[]>> = {
+  // Отрывной календарь листают назад.
+  backdate: [['paper', 'M-12 -10H12V13H-12Z'], ['red', 'M-12 -11H12V-4.6H-12Z'], ['l bold', 'M-6 -14V-8M6 -14V-8'], ['l bold', 'M8 9V5.6Q8 2.4 4.4 2.4H-6M-2 -1.6L-6.4 2.4L-2 6.6']],
+  // Котелок начальника на портфеле.
+  trip: [['wood', 'M-13 -1H13V13H-13Z'], ['wood2', 'M-13 -1H13V4.6H-13Z'], ['gold', 'M-2.4 2.4H2.4V7H-2.4Z'], ['iron2', 'M-6.4 -4.4Q-7 -13.6 0 -13.6Q7 -13.6 6.4 -4.4Z'], ['iron2', 'M-10.6 -5Q0 -2.4 10.6 -5Q9.4 -1 0 -1Q-9.4 -1 -10.6 -5Z'], ['l', 'M-6.4 -6.6Q0 -4.8 6.4 -6.6']],
+  // Справка, а под ней — ещё справка.
+  certificate: [['paper2', 'M-6 -14H13V7H-6Z'], ['l thin', 'M8.6 -10V3'], ['paper', 'M-13 -8.6H7V13.4H-13Z'], ['l thin', 'M-9.6 -4H3.4M-9.6 -.4H3.4M-9.6 3.2H-2'], ['red', oval(1.4, 7.4, 3.6)]],
+  // Бумага, перечёркнутая крест-накрест.
+  void: [['paper', 'M-11 -13.6H11V13.6H-11Z'], ['l thin', 'M-7 -8.6H7M-7 -4H7M-7 .6H7M-7 5.2H2'], ['l alert', 'M-13.6 10L13.6 -10M-13.6 -10L13.6 10']],
+  candy: [['red', 'M-12.6 -2.4H12.6V12.6H-12.6Z'], ['red', 'M-14 -7H14V-1.6H-14Z'], ['gold', 'M-2.4 -7H2.4V12.6H-2.4Z'], ['gold', 'M0 -7Q-9.4 -16.4 -9.8 -10Q-9.6 -6.4 0 -7Q9.6 -6.4 9.8 -10Q9.4 -16.4 0 -7Z']],
+  // Из ящика картотеки уходит бумага.
+  seize: [['paper', 'M-8 -14H8V4H-8Z'], ['l bold', 'M0 -.6V-10M-3.8 -6.4L0 -10.4L3.8 -6.4'], ['iron', 'M-13.4 2H13.4V13.6H-13.4Z'], ['iron2', 'M-4.6 6H4.6V9H-4.6Z']],
+  inbox: [['card-back', 'M-9 -13H13V9H-9Z'], ['card-back', 'M-11 -10.6H11V11.4H-11Z'], ['card-back', 'M-13 -8.2H9V13.8H-13Z'], ['gold', 'M-2 -4.6L.2 .2L5.2 .6L1.4 4L2.6 9L-2 6.2L-6.6 9L-5.4 4L-9.2 .6L-4.2 .2Z']],
+  lock: [['l bold', 'M-6.4 -1V-6Q-6.4 -12.6 0 -12.6Q6.4 -12.6 6.4 -6V-1'], ['gold', 'M-10 -1.6H10V13H-10Z'], ['ink', 'M-1.4 9.4L-2.2 4.6Q-3 1.8 0 1.6Q3 1.8 2.2 4.6L1.4 9.4Z']],
+};
+
+export const orderPicture = (kind: OrderArt): SVGSVGElement =>
+  svg('svg', { viewBox: '-16 -16 32 32', class: 'act-picture order-picture', 'aria-hidden': 'true' }, ...strokes(ORDER_ART[kind]));
 
 // Место — для листа: знак участка или постройка зоны.
 export const seatPicture = (face: number, automat: boolean): SVGSVGElement =>

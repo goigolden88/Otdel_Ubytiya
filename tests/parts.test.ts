@@ -10,10 +10,10 @@ const tool = (name: string, ...args: string[]) =>
 test('список частей — одной строкой; опечатка и лишнее слово — код 1 и тот же список', () => {
   const listed = tool('parts.mjs');
   assert.equal(listed.status, 0);
-  assert.equal(listed.stdout, '["dogovor","pole","sosedi","sovet","web"]\n');
+  assert.equal(listed.stdout, '["dogovor","pole","prikazy","sosedi","sovet","web"]\n');
   for (const args of [['dogovr'], ['site'], ['pole', 'web']]) {
     const run = tool('smoke.mjs', ...args);
     assert.equal(run.status, 1, args.join(' '));
-    assert.match(run.stderr, /Части: dogovor, pole, sosedi, sovet, web/);
+    assert.match(run.stderr, /Части: dogovor, pole, prikazy, sosedi, sovet, web/);
   }
 });

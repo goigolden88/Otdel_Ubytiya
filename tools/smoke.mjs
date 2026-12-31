@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { EVENTS, FINAL_AUDIT } from '../src/data/events.ts';
+import { ORDERS } from '../src/data/orders.ts';
 import { DISTRICTS } from '../src/data/tables.ts';
 import { ME } from '../src/party.ts';
 import { launch, sleep } from './browser.mjs';
@@ -14,7 +15,7 @@ import {
   BARGAINS, beforeNotes, choiceFaults, creditorHas, giveNote, largeType,
   ADVICE, DEALS, called, endByAdvice, watched, watchSteps, OPENER, PAPERS, QUARTERS, RISKS, ROOT, askToEnd, choose, endTurn, hurryOn, litPlaces, look, measure, mine, motionOver, nowOn, openComplaint,
   openDeal, openFolder, openGame, openRisk, passTurn, passTurns, pieceId, playByAdvice, playToReport, reachable, readCard, resizeTo, seeStep, serve, sign, startParty as start,
-  toFinalAudit, toMyTurn as reachMyTurn, withSeed, writeFolders,
+  rivalHands, takeFaults, toFinalAudit, toMyTurn as reachMyTurn, toTake, withOrders, withSeed, writeFolders,
 } from './play.mjs';
 
 const LIMIT_MS = 900_000;                   // весь прогон
@@ -2430,6 +2431,173 @@ async function watching(browser, address, whole) {
   });
 }
 
+// ---------- Приказы ----------
+
+async function orders(browser, address) {
+  const titleOf = (kind) => ORDERS.find((card) => card.kind === kind).title;
+  const partyNow = () => game.page.evaluate(() => JSON.parse(localStorage.getItem('ou_game')).value.game);
+  const names = () => game.all('.order-board .order');
+  const close = async () => { await game.page.close(); game = null; };
+  const takeFits = async (what) => {
+    for (const [width, height, large] of [[320, 568], [320, 568, true], [360, 640], [360, 740, true], [390, 844], [768, 1024], [844, 390], [568, 320], [533, 320], [1280, 800], [1920, 1080]]) {
+      await resizeTo(game, width, height, width < 1000);
+      await largeType(game, large === true);
+      same((await game.page.evaluate(takeFaults, large ? 4 : 2)).join('; '), '', `${what}, экран ${width} × ${height}${large ? ', крупный шрифт' : ''}`);
+    }
+    await largeType(game, false);
+    await resizeTo(game, 390, 844);
+  };
+  const url = withOrders(address, SEED);
+  let context;
+
+  await step('приказ с Доски: касание — правило, «Взять» — на руке; отказаться нельзя, «Назад» — титул, а вопрос ждёт', async () => {
+    context = await browser.newContext();
+    game = await openGame(context, url);
+    await startParty(3);
+    check(!await game.has('#takeBlind'), 'о приказе спросили в первом квартале');
+    await toTake(game);
+    same((await game.text('#quarter')).slice(0, 9), 'Квартал 2', 'когда спросили');
+    const board = await names(), { board: kinds } = await partyNow();
+    same(board.join(), kinds.map(titleOf).join(), 'карты Доски');
+    await takeFits('приказ не выбран');
+    await fits('окно «взять»');
+    check(await count('[id^="takeIt-"]') === 0, '«Взять» раньше выбора');
+    // Правило каждого вида, который бывает в этой партии: Доска разложена руками, потом — прежняя.
+    const lay = async (cards) => {
+      await game.page.evaluate((next) => {
+        const record = JSON.parse(localStorage.getItem('ou_game'));
+        record.value.game.board = next;
+        localStorage.setItem('ou_game', JSON.stringify(record));
+      }, cards);
+      await game.page.reload();
+      await seeStep(game, 'take');
+    };
+    const every = (await partyNow()).rules.orders.map(({ kind }) => kind);
+    await lay(every);
+    for (const [place, kind] of every.entries()) {
+      await game.click(`#take-${place}`);
+      await game.see(`#takeIt-${place}`);
+      await takeFits(`правило «${titleOf(kind)}»`);
+    }
+    await fits('окно «взять», правило');
+    await lay(kinds);
+    // Мимо окна не нажать: поле под ним только видно.
+    await game.page.mouseClick(195, 60);
+    check(await game.has('#takeBlind'), 'окно закрылось касанием мимо');
+    await goBack();
+    await game.see('#resume');
+    await game.click('#resume');
+    await seeStep(game, 'take');
+    await game.page.reload();
+    await seeStep(game, 'take');
+    await game.page.close();
+    game = await openGame(context, address);  // дальше — без адреса: партия идёт по своим правилам
+    await game.click('#resume');
+    await seeStep(game, 'take');
+    same((await names()).join(), board.join(), 'Доска после закрытия');
+    await game.click('#take-0');
+    await game.click('#takeIt-0');
+    await windowGone();
+    await says('#turnLine', `«${board[0]}»`);
+    same((await game.all('#arrivals li')).length, 2, 'новых дел после приказа');
+  });
+  await step('свой участок: приказ с Доски и тайный — с пометкой; касание — правило и шутка', async () => {
+    await toTake(game);
+    same((await game.text('#quarter')).slice(0, 9), 'Квартал 4', 'второй раз');
+    await game.click('#takeBlind');
+    await windowGone();
+    await look(game, 'place-d0');
+    const { districts: [{ hand }] } = await partyNow();
+    same(hand.map(({ open }) => open).join(), 'true,false', 'открытый и закрытый');
+    same(await count('#hand .order'), 2, 'приказов на листе');
+    await says('#order-0', titleOf(hand[0].order));
+    check(!(await game.text('#order-0')).includes('видите только вы'), 'открытый назван тайным');
+    await says('#order-1', titleOf(hand[1].order));
+    await says('#order-1', 'видите только вы');
+    await game.click('#order-1');
+    const card = ORDERS.find(({ kind }) => kind === hand[1].order);
+    await says('#orderAbout', card.text);
+    check(await game.page.evaluate(() => {
+      const about = document.getElementById('orderAbout').getBoundingClientRect(), sheet = document.querySelector('.panel-body').getBoundingClientRect();
+      return about.top >= sheet.top - 1 && about.bottom <= sheet.bottom + 1;
+    }), 'правило раскрылось за краем листа');
+    await fits('свой участок с приказами');
+    await game.click('#order-1');
+    check(await game.page.evaluate(() => document.getElementById('orderAbout').getClientRects().length === 0), 'второе касание не свернуло');
+    await game.click('#protocol');
+    await game.see('#back');
+    const said = await game.text('.screen');
+    check(/Вы: взяли с Доски «/.test(said), 'в протоколе нет взятого с Доски');
+    await fits('протокол с приказами');
+    await game.click('#back');
+  });
+  await step('партия с приказами доходит до отчёта, «Ещё партия» без адреса — без приказов', async () => {
+    await playToReport(game);
+    await reportAdds();
+    await game.click('#again');
+    await game.see('#yard-0');
+    same((await partyNow()).rules.options.cards, false, 'приказы в новой партии');
+  });
+  await close();
+
+  const found = rivalHands();
+  await step(`чужая рука: открытый — по имени, закрытый — числом, и нигде больше (зерно ${found.seed})`, async () => {
+    game = await openGame(await browser.newContext(), withOrders(address, found.seed));
+    await startParty(found.bots);
+    await toMyTurn();
+    await passTurns(game, found.turns);
+    await look(game, `place-d${found.seat}`);
+    same(await game.text('#rivalHand'), `Приказы: «${titleOf(found.open)}» и один закрытый`, 'строка на листе');
+    check(!(await game.page.evaluate(() => document.getElementById('panel').outerHTML)).includes(titleOf(found.secret)), 'закрытый приказ виден на листе');
+    await fits('чужой участок с приказами');
+    await close();
+  });
+
+  await step('с советчиком: знак доводит до взятого приказа, партия по советам не встаёт', async () => {
+    game = await openGame(await browser.newContext(), url);
+    await startParty(2, { adviser: true });
+    const met = new Set();
+    await playByAdvice(game, async ({ window: shown, target }) => {
+      if (shown !== 'take') return;
+      met.add(target.replace(/-.*/, ''));
+      same((await game.page.evaluate(() => document.querySelectorAll('#window .advised').length)), 1, 'знаков в окне');
+    });
+    check(met.has('takeBlind') || met.has('take') && met.has('takeIt'), `чего касались: ${[...met].join()}`);
+    await reportAdds();
+    await close();
+  });
+  await step('наблюдение: приказ взят сам, и видно какой', async () => {
+    game = await openGame(await browser.newContext(), url);
+    await game.page.media({ 'prefers-reduced-motion': 'reduce' });
+    await startParty(3, { watch: true });
+    await game.click('#watchPause');
+    let asked = false;
+    await watchSteps(game, async ({ window: shown }) => {
+      if (shown === 'take') {
+        asked = true;
+        for (const [width, height] of [[320, 568], [844, 390], [1920, 1080], [390, 844]]) {
+          await resizeTo(game, width, height, width < 1000);
+          same((await game.page.evaluate(watchFaults)).join('; '), '', `окно «взять» в наблюдении, ${width} × ${height}`);
+        }
+      }
+      return !(asked && shown === null);
+    });
+    same((await partyNow()).districts[ME].hand.length, 1, 'приказов на руке');
+    await close();
+  });
+
+  await step('без адреса приказов нет', async () => {
+    game = await openGame(await browser.newContext(), withSeed(address, SEED));
+    await startParty(3);
+    await playToReport(game, async ({ quarter }) => !quarter.startsWith('3'));
+    const g = await partyNow();
+    same(`${g.rules.options.cards}, ${g.board.length + g.inbox.length}, ${g.log.filter(({ kind }) => ['took', 'tookBlind'].includes(kind)).length}`, 'false, 0, 0', 'ключ, колода и взятое');
+    await look(game, 'place-d0');
+    check(!await game.has('#hand') && !/приказ/i.test(await game.text('body')), 'на поле — о приказах');
+    await close();
+  });
+}
+
 // ---------- Прогон ----------
 
 // Стол на двоих и на многих — на одной открытой игре. Сайтом — ещё и на троих соседей, а у
@@ -2458,7 +2626,10 @@ const SCENES = {
     await tables(browser, url, true);
     for (const scene of [risks, pills, names, grips, titles, station, scrollbars]) await scene(browser, url);
   },
-  async sosedi(browser, url) {              // договоры, бумаги, кварталы, подсказки, закрытие
+  async prikazy(browser, url) {             // приказы: взять, своя и чужая рука
+    await orders(browser, url);
+  },
+  async sosedi(browser, url) {             // договоры, бумаги, кварталы, подсказки, закрытие
     for (const scene of [deals, papers, quarters, hints, closing]) await scene(browser, url);
   },
   async sovet(browser, url) {               // советчик и наблюдение

@@ -9,7 +9,7 @@ import { act, newGame } from './rules/game.ts';
 import { legalMoves } from './rules/moves.ts';
 import { createRandom, next, sample, shuffle } from './rules/random.ts';
 import { isLast } from './rules/state.ts';
-import type { Ask, Favour, Game, Move, Venture } from './rules/types.ts';
+import type { Ask, Favour, Game, Move, OrderRule, Venture } from './rules/types.ts';
 
 export const ME = 0;
 
@@ -32,11 +32,12 @@ export interface Decisions {
 const STYLES: readonly BotStyle[] = (Object.keys(BOTS) as BotStyle[]).filter((style) => style !== 'novice');
 
 // own — участок, который человек выбрал сам; null — какой выпадет. options — другие ответы
-// развилок на эту партию: в игре не меняются, партию без расписок так заводят проверки.
-export function createParty(players: Players, seed: number, own: number | null = null, options: Partial<Options> = {}): Party {
+// развилок на эту партию: в игре их меняет только адрес (?karty=1), партию без расписок так
+// заводят проверки. orders — своя колода приказов; нет её — вся.
+export function createParty(players: Players, seed: number, own: number | null = null, options: Partial<Options> = {}, orders?: readonly OrderRule[]): Party {
   // Свой случай, не партийный: стили не сдвигают кубика. Первый квартал начинает человек.
   const styles = sample(createRandom(~seed), STYLES, players - 1);
-  const game: Game = { ...newGame({ players, seed, options }), faces: seating(players, seed, own), words: givenWords(players, seed) };
+  const game: Game = { ...newGame({ players, seed, options, ...(orders ? { orders } : {}) }), faces: seating(players, seed, own), words: givenWords(players, seed) };
   return { styles, decisions: { own: 0, adviser: 0 }, game: openQuarter(game, styles) };
 }
 
@@ -154,6 +155,9 @@ export function restoreParty(value: unknown): Party | null {
 // ── Ходы ──
 
 export const isMyTurn = (g: Game): boolean => g.ask?.kind === 'turn' && g.ask.seat === ME;
+
+// Мой ход начинается с приказа: какой взять.
+export const myTakeAsk = (g: Game): boolean => g.ask?.kind === 'take' && g.ask.seat === ME;
 
 // Человек бросил кубик, и вопрос о печати ждёт его самого.
 export function mySealAsk(g: Game): { die: number; bonus: number; cost: number; bet: Venture } | null {

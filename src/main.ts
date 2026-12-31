@@ -14,6 +14,7 @@ import { fill } from './ui/dom.ts';
 import { gameScreen, newView } from './ui/game.ts';
 import { newGameScreen, type Start } from './ui/new-game.ts';
 import { newsScreen } from './ui/news.ts';
+import { partyWithOrders } from './ui/orders.ts';
 import { protocolScreen } from './ui/protocol.ts';
 import { reportScreen } from './ui/report.ts';
 import { rulesScreen } from './ui/rules.ts';
@@ -36,8 +37,10 @@ const view = newView();                     // каким оставили по�
 let section: string | null = null;          // раздел «Правил», который открыл советчик
 
 // Прогон и разбор ошибок задают зерно в адресе: ?seed=7, следующая партия — 8.
-const givenSeed = new URLSearchParams(location.search).get('seed');
+const address = new URLSearchParams(location.search), givenSeed = address.get('seed');
 let nextSeed = givenSeed && /^\d+$/.test(givenSeed) ? Number(givenSeed) >>> 0 : null;
+// Новые партии этого запуска — с приказами (У-27): ?karty=1.
+const create = address.get('karty') === '1' ? partyWithOrders : createParty;
 
 function takeSeed(): number {
   return nextSeed === null ? Math.floor(Math.random() * 2 ** 32) : nextSeed++;
@@ -49,7 +52,7 @@ function takeSeed(): number {
 function start({ players, own, adviser, watch }: Start): void {
   advice.choose(adviser);
   hints.newParty();
-  party = { ...createParty(players, takeSeed(), own), ...(watch ? { watch } : {}) };
+  party = { ...create(players, takeSeed(), own), ...(watch ? { watch } : {}) };
   Object.assign(view, { paused: false, pace: 0, fresh: true });
   save(party);
   open('game', true);

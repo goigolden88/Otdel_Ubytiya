@@ -10,7 +10,7 @@ import {
   BARGAINS, askToEnd, choiceFaults, creditorHas, giveNote, largeType, toMyTurn,
   DEALS, PAPERS, QUARTERS, RISKS, ROOT, choose, endTurn, hurryOn, litPlaces, look, measure, motionOver, nowOn, openComplaint, openDeal,
   openFolder, openGame as open, openRisk, passTurns, pieceId, playByAdvice, playToReport, quietRound, readCard,resizeTo, seeStep, serve, sign, startParty, toFinalAudit, watchSteps,
-  withSeed, writeFolders,
+  rivalHands, takeFaults, toTake, withOrders, withSeed, writeFolders,
 } from './play.mjs';
 
 const DIR    = path.join(ROOT, 'shots');
@@ -582,7 +582,76 @@ async function owed(url) {
   await closePapers(mutual.game);
 }
 
-const part = process.argv[2];               // npm run shots -- dogovor: только договор под расписку
+// Приказы: окно «взять» — до выбора, с правилом, крупным шрифтом и в тёмной теме; своя и чужая рука,
+// протокол. Виды, которых в пробной колоде нет, разложены руками: рисунков шесть.
+async function orders(url) {
+  const { seed, bots, turns, seat } = rivalHands(), game = await openGame(await browser.newContext(), withOrders(url, seed));
+  const faults = async (name, lines) => {
+    for (const what of await game.page.evaluate(takeFaults, lines)) problems.push(`${name}: ${what}`);
+  };
+  const shootTake = async (name) => {
+    await sleep(500);                       // «Взять» ожила
+    for (const [width, height, mobile] of [...WIDTHS, ...NARROW]) {
+      await resizeTo(game, width, height, mobile);
+      await fits(game, name, width);
+      await faults(`${name}, ширина ${width}`, 2);
+      if (NARROW.some(([one]) => one === width)) await game.page.screenshot(path.join(DIR, `${name}-${width}.png`));
+    }
+    await resizeTo(game, 320, 568);
+    await largeType(game, true);
+    await faults(`${name}, ширина 320, крупный шрифт`, 4);
+    await game.page.screenshot(path.join(DIR, `${name}-large-320.png`));
+    await largeType(game, false);
+    await resizeTo(game, 390, 844);
+    console.log(`✓ ${name}`);
+  };
+  const edit = async (change) => {
+    await game.page.evaluate(({ board, hand }) => {
+      const record = JSON.parse(localStorage.getItem('ou_game')), { game: g } = record.value;
+      if (board) g.board = board;
+      if (hand) g.districts[0].hand = hand;
+      localStorage.setItem('ou_game', JSON.stringify(record));
+    }, change);
+    await game.page.reload();
+    await game.see('#yard-0');
+  };
+  await startParty(game, bots);
+  await toTake(game);
+  await shootTake('orders-take');
+  await game.click('#take-0');
+  await shootTake('orders-rule');
+  await game.page.media({ 'prefers-color-scheme': 'dark' });
+  await game.page.screenshot(path.join(DIR, 'orders-dark-390.png'));
+  await game.page.media({ 'prefers-color-scheme': 'light' });
+  await edit({ board: ['trip', 'certificate', 'candy'] });
+  await seeStep(game, 'take');
+  for (const [width, height] of [[320, 640], [390, 844]]) {
+    await resizeTo(game, width, height);
+    await game.page.screenshot(path.join(DIR, `orders-rest-${width}.png`));
+  }
+  await game.click('#takeBlind');
+  await look(game, 'place-d0');
+  await shoot(game, 'orders-blind', NARROW);
+  await edit({ hand: [{ order: 'void', open: true }, { order: 'backdate', open: false }] });
+  await look(game, 'place-d0');
+  await shoot(game, 'orders-hand', NARROW);
+  await game.click('#order-1');
+  await shoot(game, 'orders-own', NARROW);
+  await closePapers(game);
+
+  const rival = await openGame(await browser.newContext(), withOrders(url, seed));
+  await startParty(rival, bots);
+  await toMyTurn(rival);
+  await passTurns(rival, turns);
+  await look(rival, `place-d${seat}`);
+  await shoot(rival, 'orders-rival', NARROW);
+  await rival.click('#protocol');
+  await shoot(rival, 'orders-protocol', NARROW);
+  await closePapers(rival);
+}
+
+// npm run shots -- dogovor: только договор под расписку; prikazy — только приказы.
+const part = process.argv[2];
 let server, browser;
 
 async function everything() {
@@ -671,9 +740,12 @@ try {
   fs.mkdirSync(DIR, { recursive: true });
   server  = await serve();
   browser = await launch();
-  if (part !== 'dogovor') await everything();
-  await bargain(server.url);
-  await owed(server.url);
+  if (!['dogovor', 'prikazy'].includes(part)) await everything();
+  if (part !== 'prikazy') {
+    await bargain(server.url);
+    await owed(server.url);
+  }
+  if (part !== 'dogovor') await orders(server.url);
   if (problems.length) throw new Error(`снимки готовы, но:\n  ${problems.join('\n  ')}`);
   console.log('\n✓ Снимки — в shots/');
 } catch (e) {

@@ -10,7 +10,7 @@ import type { AdviceMemory } from '../advice.ts';
 import type { Hints } from '../hints.ts';
 import type { TipsMemory } from '../tips.ts';
 import {
-  cardWaits, decided, ME, isMyTurn, myAuditAsk, myConsentAsk, myRiskAsk, mySafeAsk, mySealAsk, openQuarter, playOn, playToMe, waitsForMe,
+  cardWaits, decided, ME, isMyTurn, myAuditAsk, myConsentAsk, myRiskAsk, mySafeAsk, mySealAsk, myTakeAsk, openQuarter, playOn, playToMe, waitsForMe,
   type Party,
 } from '../party.ts';
 import { act } from '../rules/game.ts';
@@ -31,6 +31,7 @@ import { artOf, board, casesAt, samePlace } from './map/board.ts';
 import { eventPicture, type ActIcon } from './map/pictures.ts';
 import { lastTurn, story, type PlaceId } from './map/story.ts';
 import { conditions, moveTerms, noteMeans, planBonus, type Offer } from './offers.ts';
+import { takeWindow } from './orders.ts';
 import { toMove, total, type Outcome } from './outcome.ts';
 import { news, panel, type Act, type Asked } from './panel.ts';
 import { papers } from './papers.ts';
@@ -137,6 +138,7 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
   const event = eventWindow(party, sheet, { closed: cardClosed, title: does.title });
   const risk = riskWindow(screen, party, sheet, { become, closed: riskClosed, decided: riskDecided, title: does.title });
   const deal = dealWindow(party, sheet, { become, closed: dealClosed, title: does.title, replied: (words) => { arrive(words); wait(); } });
+  const order = takeWindow(party, sheet, { become, taken: orderTaken, title: does.title, advised: () => (watch.on() ? helper.move() : null) });
   const check = checkWindow(screen, party, sheet, { become, closed: checkClosed, title: does.title, replied: (words) => { arrive(words); wait(); } });
 
   // ── Ходы ──
@@ -232,6 +234,14 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
   // Ответ на рисковую карту дан: квартал открыт, дальше — ходы.
   function riskDecided(o: Outcome | null): void {
     last = o && { cases: [], points: total(o.terms), plan: 0, words: '' };
+    arrive();
+    focusField();
+    wait();
+  }
+
+  // Приказ взят — с него мой ход и начался: дела хода открыты только теперь.
+  function orderTaken(words: string): void {
+    last = { cases: [], points: 0, plan: 0, words };
     arrive();
     focusField();
     wait();
@@ -425,7 +435,9 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
     risk.resume();
     deal.resume();
     check.resume();
-    if (cardWaits(party) && (isMyTurn(party.game) || !waitsForMe(party.game))) event.open();
+    // Приказ берут, зная карту квартала: она — раньше.
+    if (cardWaits(party) && (isMyTurn(party.game) || myTakeAsk(party.game) || !waitsForMe(party.game))) event.open();
+    else order.resume();
   }
 
   // ── Что можно сделать с выбранным ──
@@ -699,13 +711,13 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
       return;
     }
     if (reading) {
-      tell(`${rest}${wronged || replied || mover}Дальше — ${cardWaits(party) ? 'карта квартала' : isMyTurn(g) ? 'ваш ход' : 'вопрос вашему участку'}`);
+      tell(`${rest}${wronged || replied || mover}Дальше — ${cardWaits(party) ? 'карта квартала' : isMyTurn(g) || myTakeAsk(g) ? 'ваш ход' : 'вопрос вашему участку'}`);
       return;
     }
     if (waitsForMe(g) && !isMyTurn(g)) {    // ответ — в окне поверх поля
       tell(mySealAsk(g) || mySafeAsk(g) ? 'Кубик брошен: тратить ли печать'
         : myAuditAsk(g) ? 'Ваш отчёт проверяют: тратить ли печать'
-        : myRiskAsk(g) ? 'Карта квартала: рискнуть или нет?' : 'Сосед ждёт ответа');
+        : myRiskAsk(g) ? 'Карта квартала: рискнуть или нет?' : myTakeAsk(g) ? 'Ваш ход: сначала — приказ' : 'Сосед ждёт ответа');
       return;
     }
     if (g.result) {

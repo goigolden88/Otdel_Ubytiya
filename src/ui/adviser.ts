@@ -147,6 +147,8 @@ const answerButton = (g: Game, move: Move): string[] => {
     case 'complaint': return [`${move.safe ? 'onSafe' : 'onReport'}-${move.target}`];
     case 'move': return [`${move.note ? 'note' : 'to'}-${move.to}`];
     case 'send': return [`to-${move.to}`];
+    // Правило раскрыто — «Взять» под ним, иначе — сама карта на Доске.
+    case 'take': return move.place === null ? ['takeBlind'] : [`takeIt-${move.place}`, `take-${move.place}`];
     default: return [];
   }
 };
@@ -271,6 +273,7 @@ export function adviser(memory: AdviceMemory | null, game: () => Game, does: Adv
       if (ANSWERS.includes(name)) {
         const is = answer(g), text = adviceText(g, is);
         buttons = answerButton(g, is.move);
+        if (is.move.kind === 'take') return []; // слов о приказах у него ещё нет — только знак
         const say = does.watching() ? hisWords : String;
         return put(titled(say(text.what)), el('p', '', say(text.why)));
       }
@@ -282,7 +285,8 @@ export function adviser(memory: AdviceMemory | null, game: () => Game, does: Adv
       return put(titled(whatWords(g, move)), el('p', '', whyWords(g, same)));
     },
     markWindow(sheet) {
-      const found = buttons.flatMap((id) => within(sheet, id) ?? []);
+      const all = buttons.flatMap((id) => within(sheet, id) ?? []);
+      const found = sheet.dataset.step === 'take' ? all.slice(0, 1) : all; // шаги к одному ответу, а не выбор дел
       for (const node of found) node.classList.add(MARK);
       return found[0] ?? null;
     },

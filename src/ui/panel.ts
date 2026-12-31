@@ -18,6 +18,7 @@ import type { Chosen } from './aims.ts';
 import { casesAt, placeName, samePlace } from './map/board.ts';
 import { actPicture, habitPicture, seatPicture, zonePicture, type ActIcon } from './map/pictures.ts';
 import type { PlaceId } from './map/story.ts';
+import { ownHand, rivalHand } from './orders.ts';
 import { arrivals, blockRows, protocol, recent } from './protocol.ts';
 import { neighbourWord, planBonus } from './offers.ts';
 import type { Papers } from './papers.ts';
@@ -225,7 +226,7 @@ function ownBody(g: Game, look: Look): HTMLElement[] {
   return [
     // Чей участок достался — видно по лицу: начальник здесь — сам игрок.
     el('div', 'chief', chiefPicture(CHIEFS[faceOf(g, ME)]!)!, bansRow(g, ME, trace.district(ME).added)),
-    ...acts(look.acts), ...(me.branded ? [branded()] : []),
+    ...ownHand(g), ...acts(look.acts), ...(me.branded ? [branded()] : []),
     ...(me.plan ?[el('p', '', look.planned ? `План ${signed(look.planned)}. Новый: ` : 'План: ', el('b', '', `«${HABITS[me.plan].short}»`),
       ` — убыли ${me.planDone} из ${planCases}, даст ${signed(planGain)}`)] : []),
     ...changed(trace, ME), ...vetoes(g, ME),
@@ -243,7 +244,7 @@ function rivalBody(g: Game, seat: number, look: Look): HTMLElement[] {
     el('div', 'chief', ...(face ? [face] : []), el('div', 'chief-words',
       el('p', '', el('b', '', name), automat ? ' — автомат: принимает за печать, сам не ходит' : '', ...(at ? [' ', el('span', 'side', at)] : [])),
       bansRow(g, seat, look.trace.district(seat).added))),
-    ...owing(g, seat), ...acts(look.acts),
+    ...owing(g, seat), ...rivalHand(g, seat), ...acts(look.acts),
     ...(automat || !g.rules.options.notes ? [] : d.branded ? [branded()] : [el('p', 'word', neighbourWord(g, seat))]),
     ...changed(look.trace, seat), ...vetoes(g, seat),
     ...(automat ? [] : [facts([['Баллы', d.points], ['Печати', d.seals], ['Открытые дела', d.open.length], ['Вымпелы подряд', d.streak], ['Договоры', d.contracts],

@@ -1,6 +1,7 @@
 // Протокол: журнал партии словами, по одной-двум строкам на ход. Берёт только то,
 // что игроку видно (visibleLog): что соперник положил за дверью, сюда не попадает.
-// Начальники — и «он», и «она», поэтому фразы без глаголов прошедшего времени о них.
+// Начальники — и «он», и «она», поэтому фразы без глаголов прошедшего времени о них; род есть
+// только у взятого приказа (orders.ts).
 
 import { CONSEQUENCES, COURT } from '../data/court.ts';
 import { EVENTS, FINAL_AUDIT } from '../data/events.ts';
@@ -11,6 +12,7 @@ import type { Case, Game, LogEntry } from '../rules/types.ts';
 import { visibleLog } from '../rules/view.ts';
 import { button, el } from './dom.ts';
 import { casesOf, parts, sum, type Entry, type Part } from './log.ts';
+import { orderLines, withPictures } from './orders.ts';
 import { details } from './quarter.ts';
 import { caseText, chief, count, place, signed } from './words.ts';
 
@@ -43,7 +45,7 @@ export function protocol(g: Game, me = ME): Block[] {
     const all = <K extends LogEntry['kind']>(kind: K) => entries.filter((e): e is Entry<K> => e.kind === kind);
     // Дело, закрытое подписью по расписке, — отъезд его хозяина, а не того, кто ходит.
     const closed = (by: Entry<'closed'>['by']) => all('closed').filter((e) => e.by === by && e.seat === seat).map((e) => e.case);
-    const done: string[] = [], aside: string[] = [];
+    const done: string[] = orderLines(g, entries, seat, me, { name, where }), aside: string[] = []; // приказ берут первым делом
 
     for (const e of all('drawn')) if (e.zone !== null) done.push(`в зону ${zone(e.zone)} — ${caseText(g, e.case).name}`);
     const signs = all('signed').length;
@@ -161,7 +163,7 @@ export function blockRows(blocks: readonly Block[]): HTMLElement[] {
     const [first = '', ...rest] = lines;
     const row = el('li', `entry ${kind}${seat === ME ? ' own' : ''}`);
     if (kind === 'turn') {
-      row.append(el('p', '', el('b', '', title), `: ${first}`, ...(total ? [' ', el('b', 'gain', signed(total))] : [])),
+      row.append(el('p', '', el('b', '', title), ...withPictures(`: ${first}`), ...(total ? [' ', el('b', 'gain', signed(total))] : [])),
         ...rest.map((line) => el('p', '', line)));
     } else {
       row.append(el('p', '', el('b', '', title)), ...lines.map((line) => el('p', '', line)));

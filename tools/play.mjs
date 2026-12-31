@@ -4,14 +4,16 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { preview } from 'vite';
 import {
-  answerNeighbour, createParty, isMyTurn, ME, myAuditAsk, myConsentAsk, myRiskAsk, mySafeAsk, mySealAsk, openQuarter, playOn, playToMe, waitsForMe,
+  answerNeighbour, createParty, isMyTurn, ME, myAuditAsk, myConsentAsk, myRiskAsk, mySafeAsk, mySealAsk, myTakeAsk, openQuarter, playOn, playToMe, waitsForMe,
 } from '../src/party.ts';
 import { advise } from '../src/rules/advice.ts';
 import { asksFee, paysFee } from '../src/rules/bots.ts';
 import { act } from '../src/rules/game.ts';
 import { whyNot } from '../src/rules/moves.ts';
 import { isLawful, neighbours, workplaces } from '../src/rules/state.ts';
+import { handView } from '../src/rules/view.ts';
 import { moveOffers } from '../src/ui/offers.ts';
+import { partyWithOrders } from '../src/ui/orders.ts';
 import { byGender, chief, place } from '../src/ui/words.ts';
 import { sleep } from './browser.mjs';
 
@@ -84,6 +86,8 @@ export function called({ bots, seed }) {
 
 // Партию с заданным случаем открывает адрес: ?seed=7.
 export const withSeed = (url, seed) => `${url}?seed=${seed}`;
+// …а с приказами — ещё и ?karty=1.
+export const withOrders = (url, seed) => `${withSeed(url, seed)}&karty=1`;
 
 // Что сейчас на поле. Выполняется в странице. Движение на карте доигрывает касанием: окно,
 // которое его ждёт, открывается сразу, а не между двумя шагами прогона.
@@ -92,8 +96,8 @@ function fieldNow() {
   const has = (id) => document.getElementById(id) !== null;
   return {
     report: has('places'), finished: has('report'), waiting: has('next'), mine: has('endTurn'), asking: has('endAnyway'),
-    // Окно, которое открылось само: просьба соседа, карта квартала, рисковая карта, проверка.
-    window: ['acceptIt', 'closeCard', 'refuseRisk', 'payAudit'].find(has) ?? null,
+    // Окно, которое открылось само: просьба соседа, карта квартала, рисковая карта, проверка, приказ.
+    window: ['acceptIt', 'closeCard', 'refuseRisk', 'payAudit', 'takeBlind'].find(has) ?? null,
     toSign: document.querySelector('.token.can .hit')?.id ?? null,
     quarter: document.getElementById('quarter')?.innerText.replace('Квартал ', '') ?? '',
   };
@@ -527,10 +531,11 @@ export const QUARTERS = {
 
 // ---------- Приписки, кляуза и проверка ----------
 
-const mayReply = (g) => (myConsentAsk(g) ? { kind: 'consent', answer: 'accept' } : myRiskAsk(g) ? { kind: 'risk', take: false } : null);
+const mayReply = (g) => (myConsentAsk(g) ? { kind: 'consent', answer: 'accept' } : myRiskAsk(g) ? { kind: 'risk', take: false }
+  : myTakeAsk(g) ? { kind: 'take', place: null } : null);
 
 // До своего хода или до вопроса о печати — так же, как прогон жмёт кнопки: соседям не
-// отказывает, в риск не ввязывается.
+// отказывает, в риск не ввязывается, приказ берёт вслепую.
 function toMine(game, styles) {
   let g = game;
   while (!g.result && !isMyTurn(g)) {
@@ -588,6 +593,68 @@ export const PAPERS = {
     return isMyTurn(g) && audits.length >= Math.min(bots + 1, 3) ? { bots } : null;
   }),
 };
+
+// ---------- Приказы ----------
+
+// Мой ход, а у соседа на руке один открытый приказ и один закрытый, другого вида; до него — turns
+// пустых своих ходов.
+export const rivalHands = () => search('чужая рука', (seed) => {
+  const { game, styles } = partyWithOrders(4, seed);
+  let g = toMine(game, styles);
+  for (let turns = 0; isMyTurn(g) && g.quarter <= 4; turns++) {
+    for (let seat = 1; seat < 4; seat++) {
+      const { open } = handView(g, ME, seat), [secret] = handView(g, seat, seat).secret;
+      if (open.length === 1 && secret && secret !== open[0]) return { bots: 3, turns, seat, open: open[0], secret };
+    }
+    g = toMine(act(g, { kind: 'end' }), styles);
+  }
+  return null;
+});
+
+// Кончать ходы, пока не спросят, какой приказ взять.
+export async function toTake(game) {
+  for (let left = 200; left; left--) {
+    const now = await nowOn(game);
+    if (now.window === 'takeBlind') return;
+    if (now.window) await game.click(`#${now.window}`);
+    else if (now.mine) await passTurn(game);
+    else await hurryOn(game);
+  }
+  throw new Error('о приказе не спросили');
+}
+
+// Что не так с окном «взять». Выполняется в странице: касание мельче 48 точек, правило длиннее
+// двух строк, слово разорвано, поля над листом не видно, есть как закрыть.
+export function takeFaults(lines) {
+  const out = [], sheet = document.getElementById('window'), frame = sheet.getBoundingClientRect();
+  for (const node of sheet.querySelectorAll('button')) {
+    const box = node.getBoundingClientRect();
+    if (Math.min(box.width, box.height) < 47.9) out.push(`${node.id} мельче 48: ${Math.round(box.width)} × ${Math.round(box.height)}`);
+    if (!/^take/.test(node.id)) out.push(`лишняя кнопка ${node.id}`);
+    const words = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+    for (let text; (text = words.nextNode());) {
+      for (const { index, 0: word } of text.data.matchAll(/[\p{L}\p{N}]+/gu)) {
+        const range = document.createRange();
+        range.setStart(text, index);
+        range.setEnd(text, index + word.length);
+        const at = [...range.getClientRects()].filter((r) => r.width);
+        if (new Set(at.map((r) => Math.round(r.top))).size > 1) out.push(`слово «${word}» разорвано`);
+        if (at.some((r) => r.left < box.left || r.right > box.right)) out.push(`слово «${word}» вылезло из кнопки`);
+      }
+    }
+  }
+  const rule = sheet.querySelector('.order-rule');
+  if (rule) {
+    const rows = Math.round(rule.getBoundingClientRect().height / parseFloat(getComputedStyle(rule).lineHeight));
+    if (rows > lines) out.push(`правило в ${rows} строки`);
+  }
+  const tops = [...sheet.querySelectorAll('.order-board .order')].map((node) => Math.round(node.getBoundingClientRect().top));
+  if (tops.length === 3 && new Set(tops).size === 2) out.push('карты Доски: две в ряд и одна под ними');
+  if (sheet.scrollWidth > sheet.clientWidth) out.push('прокрутка вбок');
+  const map = document.querySelector('.map-box').getBoundingClientRect();
+  if (frame.top - map.top < 40 && frame.left - map.left < 120) out.push('поля под листом не видно');
+  return out;
+}
 
 // Закончить ход, даже если есть что подписать.
 export async function passTurn(game) {
