@@ -1107,6 +1107,7 @@ async function oldParty(browser, address) {
     game = await openGame(context, url);
     await startParty(bots);
     await game.page.evaluate(beforeNotes);
+    await game.page.evaluate(beforeCards);   // до расписок не было и приказов
     await game.page.close();
     game = await openGame(context, url);
     await silent('титул начатой партии');
