@@ -644,7 +644,7 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
   }
   // Не все ответы встали на лист — он говорит, что ниже есть ещё.
   function cue(): void {
-    const body = sheetBox.querySelector('.panel-body'), options = sheetBox.querySelectorAll('.option'), last = options[options.length - 1];
+    const body = sheetBox.querySelector('.panel-body'), options = sheetBox.querySelectorAll('.option, .three button'), last = options[options.length - 1];
     sheetBox.classList.toggle('more', last ? last.getBoundingClientRect().bottom > body!.getBoundingClientRect().bottom + 2 : false);
   }
   const breaks = (g: Game): boolean => g.turn!.clean && district(g, ME).streak > 0;
