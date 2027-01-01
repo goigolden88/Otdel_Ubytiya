@@ -19,7 +19,7 @@ import {
   cardFaults, gameNow, layOrders, optionsNow, orderAdvice, playOrder, rivalHands, takeFaults, toFinalAudit, toMyTurn as reachMyTurn, toTake, withSeed, writeFolders,
 } from './play.mjs';
 
-const LIMIT_MS = 900_000;                   // весь прогон
+const LIMIT_MS = 1_500_000;                 // весь прогон: с приказами — 836 с, на GitHub — частями
 const PART_LIMIT_MS = 450_000;              // одна часть
 const SEED = 7;                             // в адресе страницы: партии прогона всегда одни и те же
 const web = path.join(ROOT, 'dist-web', 'otdel-ubytiya.html');
