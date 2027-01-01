@@ -13,7 +13,8 @@ import { LADDERS, NUMBERS as N } from '../src/data/numbers.ts';
 import { OPTIONS } from '../src/data/options.ts';
 import { ORDERS } from '../src/data/orders.ts';
 import { PENALTIES } from '../src/data/penalty.ts';
-import { TABLES } from '../src/data/tables.ts';
+import { TABLES, type Players } from '../src/data/tables.ts';
+import { createParty } from '../src/party.ts';
 import { ladderTotal, stepGain } from '../src/rules/ladder.ts';
 import { SIM_ORDERS } from '../tools/series.ts';
 
@@ -111,6 +112,14 @@ test('приказы: десять чисел, колода и цена карт
   assert.deepEqual(named(({ count }) => count), cards.order_deck);
   for (const style of Object.keys(BOTS) as BotStyle[]) assert.deepEqual(named(({ kind }) => BOTS[style].orders[kind]), cards.order_worth[style] ?? cards.order_worth.mixed, style);
   assert.deepEqual([ORDER_KEEP, BACKDATE_SPARE, CERTIFICATE_HIT], [C.k_keep, C.k_back, C.k_hit]);
+});
+
+test('новая партия — с приказами: на каждом столе роздана их колода', () => {
+  assert.equal(OPTIONS.cards, true);
+  for (const players of Object.keys(TABLES).map(Number) as Players[]) {
+    const { inbox, board, rules } = createParty(players, 1).game;
+    assert.ok(rules.options.cards && inbox.length + board.length === ORDERS.filter(({ duel }) => duel || players > 2).reduce((sum, { count }) => sum + count, 0), `участков ${players}`);
+  }
 });
 
 test('лестница: с нуля по ступеням, дальше последней — столько же', () => {

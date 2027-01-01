@@ -1,5 +1,5 @@
-// Приказы на экране: окно «взять», своя и чужая рука, протокол, наблюдение. Партии — как по адресу
-// ?karty=1 (partyWithOrders); правила приказов проверяет orders.test.ts, просьбы к соседу и долг за
+// Приказы на экране: окно «взять», своя и чужая рука, протокол, наблюдение. Партии — какие заводит
+// игра (partyWithOrders); правила приказов проверяет orders.test.ts, просьбы к соседу и долг за
 // них — ещё и deals.test.ts и debt.test.ts.
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
@@ -7,7 +7,7 @@ import { adviceMemory } from '../src/advice.ts';
 import { ORDERS, type OrderKind } from '../src/data/orders.ts';
 import type { Players } from '../src/data/tables.ts';
 import { hintMemory } from '../src/hints.ts';
-import { answerNeighbour, cardWaits, createParty, isMyTurn, ME, mySealAsk, myTakeAsk, partyWithOrders, playOn, playToMe, restoreParty, waitsForMe, type Party } from '../src/party.ts';
+import { answerNeighbour, cardWaits, createParty, isMyTurn, ME, mySealAsk, myTakeAsk, playOn, playToMe, restoreParty, waitsForMe, type Party } from '../src/party.ts';
 import { advise } from '../src/rules/advice.ts';
 import { botMove } from '../src/rules/bots.ts';
 import { act } from '../src/rules/game.ts';
@@ -30,7 +30,7 @@ import { outcome, stakes, total } from '../src/ui/outcome.ts';
 import { blockRows, protocol } from '../src/ui/protocol.ts';
 import { byGender, signed } from '../src/ui/words.ts';
 import { installClock, installDom, show } from './dom.ts';
-import { END, lay, paper, play, playToTurn } from './table.ts';
+import { END, lay, paper, partyWithOrders, play, playToTurn } from './table.ts';
 
 installDom();
 let clock: ReturnType<typeof installClock>;
@@ -63,7 +63,7 @@ function asked(seed = 1, players: Players = 4): Party {
   return { ...party, game: g, read: g.quarter };
 }
 
-test('1. колода по адресу — полная: шесть видов по три карты, вдвоём без «Командировки»; обычная партия — без приказов и та же', () => {
+test('1. колода — полная: шесть видов по три карты, вдвоём без «Командировки»; партия без ключа — без приказов и та же', () => {
   for (const players of TABLES) {
     const { game } = partyWithOrders(players, 3), all = [...game.inbox, ...game.board];
     assert.deepEqual(ORDERS.map(({ kind }) => [kind, all.filter((one) => one === kind).length]), ORDERS.map(({ kind, count, duel }) => [kind, duel || players > 2 ? count : 0]));
@@ -103,6 +103,38 @@ test('3. партия, закрытая на вопросе, открывает�
   assert.deepEqual(again.game, act(party.game, take(null)));
   const [held] = again.game.districts[ME]!.hand;
   assert.ok(!held!.open && page.text('turnLine').includes(`Вслепую взят приказ «${title(held!.order)}»`), 'сразу сказано, что досталось');
+});
+
+test('3. сосед обманул прямо перед моим ходом: строка — об иске, а взятый приказ назван первым на листе, пока я не сходил', () => {
+  let found: Party | null = null;
+  for (let seed = 1; !found; seed++) {
+    assert.ok(seed < 50, 'обмана перед моим вопросом о приказе не вышло');
+    const party = partyWithOrders(4, seed);
+    let g = party.game;
+    // Второй квартал, ход третьего соседа: за ним — мой.
+    while (!(g.quarter === 2 && g.turn?.seat === 3)) g = isMyTurn(g) ? act(g, END) : g.ask!.seat === ME ? act(g, botMove(g, 'mixed')) : act(g, botMove(g, party.styles[g.ask!.seat - 1]!));
+    g = structuredClone(g);
+    Object.assign(g, { words: ['honest', 'honest', 'honest', 'never'], zones: g.zones.map(() => []) });
+    Object.assign(g.districts[3]!, { owes: { to: ME, quarter: 2 }, open: [] });
+    g.districts[ME]!.open = [paper(900, 1)];
+    const next = playOn(g, party.styles);
+    if (myTakeAsk(next) && next.log.slice(g.log.length).some((e) => e.kind === 'sued' && e.to === ME)) found = { ...party, game: g, read: 2 };
+  }
+  const { page } = open(found);
+  while (!page.has('takeBlind')) clock.pass(500);
+  assert.ok(!page.has('takenOrder'));
+  clock.pass(500);
+  page.press('takeBlind');
+  const { order } = found.game.districts[ME]!.hand.at(-1)!;
+  assert.match(page.text('turnLine'), /^[^:]+: подписи нет — (ей|ему) −\d, вам \+\d\. /);
+  assert.equal(page.text('takenOrder'), `Вслепую взят приказ «${title(order)}».`);
+  // Посмотрел участок и вернулся — ещё сказано; сделал ход — уже нет.
+  page.press('place-d0');
+  assert.ok(!page.has('takenOrder'));
+  page.press('piece-900');
+  page.press('piece-900');
+  assert.equal(found.game.districts[ME]!.open.some(({ id }) => id === 900), false);
+  assert.ok(!page.has('takenOrder'));
 });
 
 test('4. свой участок: рисунок и имя, у закрытого — «видите только вы»; касание — правило и шутка; без приказов — ничего', () => {

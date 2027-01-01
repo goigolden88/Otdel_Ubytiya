@@ -3,9 +3,8 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { preview } from 'vite';
-import { OPTIONS } from '../src/data/options.ts';
 import {
-  answerNeighbour, createParty, isMyTurn, ME, myAuditAsk, myConsentAsk, myRiskAsk, mySafeAsk, mySealAsk, myTakeAsk, openQuarter, partyWithOrders, playOn, playToMe, waitsForMe,
+  answerNeighbour, createParty, isMyTurn, ME, myAuditAsk, myConsentAsk, myRiskAsk, mySafeAsk, mySealAsk, myTakeAsk, openQuarter, playOn, playToMe, waitsForMe,
 } from '../src/party.ts';
 import { advise } from '../src/rules/advice.ts';
 import { asksFee, paysFee } from '../src/rules/bots.ts';
@@ -84,23 +83,12 @@ export function called({ bots, seed }) {
   return { chief: (seat) => chief(seat, game), byGender: (seat, he, she) => byGender(seat, game, he, she), place: (seat) => place(seat, game), rivals: Array.from({ length: bots }, (_, i) => chief(i + 1, game)).join('|') };
 }
 
-// Прогон с ключом --karty: приказы — во всех партиях сразу, и в тех, где прогон ищет зерно (их
-// заводит createParty по общему ключу), и в тех, что открывает страница (им их приносит адрес).
-export const BUILT_WITH_ORDERS = OPTIONS.cards; // …а такими их заводит сама страница, без адреса
-export const playWithOrders = () => { OPTIONS.cards = true; };
-export const ordersOn = () => OPTIONS.cards;
+// Партию с заданным случаем открывает адрес: ?seed=7.
+export const withSeed = (url, seed) => `${url}?seed=${seed}`;
 
-// Партию с заданным случаем открывает адрес: ?seed=7…
-const addressOf = (url, seed, cards) => `${url}?seed=${seed}${cards ? '&karty=1' : ''}`;
-export const withSeed = (url, seed) => addressOf(url, seed, OPTIONS.cards);
-// …а с приказами — ещё и ?karty=1.
-export const withOrders = (url, seed) => addressOf(url, seed, true);
-// Какой ни есть ключ прогона, адрес о приказах молчит.
-export const plainAddress = (url, seed) => addressOf(url, seed, false);
-
-// Раскрыть «Правила» целиком; orders — в этой партии есть и раздел о приказах.
-export async function unfoldRules(game, orders) {
-  for (const id of ['paths', 'points', 'notes', ...(orders ? ['orders'] : []), 'actions', 'die', 'map', 'end', 'faq']) await game.click(`#rules-${id} summary`);
+// Раскрыть «Правила» целиком.
+export async function unfoldRules(game) {
+  for (const id of ['paths', 'points', 'notes', 'orders', 'actions', 'die', 'map', 'end', 'faq']) await game.click(`#rules-${id} summary`);
 }
 
 // Что сейчас на поле. Выполняется в странице. Движение на карте доигрывает касанием: окно,
@@ -241,8 +229,8 @@ export async function watchSteps(game, seen) {
 }
 
 // Чем кончится партия, если каждый ход — по совету.
-export function endByAdvice(seed, bots, create = createParty) {
-  const { game, styles } = create(bots + 1, seed);
+export function endByAdvice(seed, bots) {
+  const { game, styles } = createParty(bots + 1, seed);
   let g = game;
   while (g.ask) {
     if (!waitsForMe(g)) g = playToMe(g, styles);
@@ -464,7 +452,7 @@ export const BARGAINS = {
     if (asked?.from !== 1) return null;
     let g = agreed(asked);
     while (!waitsForMe(g)) g = playOn(g, asked.styles);
-    // С приказами мой ход начинается с вопроса, какой взять.
+    // Во втором квартале мой ход начинается с вопроса, какой взять.
     return (isMyTurn(g) || myTakeAsk(g)) && g.quarter === 2 && cheatedMe(g, asked.from) ? { bots: 3, from: asked.from } : null;
   }),
   asked: () => search('просьба под расписку', (seed) => {
@@ -632,7 +620,7 @@ export const PAPERS = {
 // Мой ход, а у соседа на руке один открытый приказ и один закрытый, другого вида; до него — turns
 // пустых своих ходов.
 export const rivalHands = () => search('чужая рука', (seed) => {
-  const { game, styles } = partyWithOrders(4, seed);
+  const { game, styles } = createParty(4, seed);
   let g = toMine(game, styles);
   for (let turns = 0; isMyTurn(g) && g.quarter <= 4; turns++) {
     for (let seat = 1; seat < 4; seat++) {
@@ -644,9 +632,9 @@ export const rivalHands = () => search('чужая рука', (seed) => {
   return null;
 });
 
-// Партия с приказами, где советчик берёт и с Доски, и вслепую, а потом играет — два разных приказа.
+// Партия, где советчик берёт и с Доски, и вслепую, а потом играет — два разных приказа.
 export const orderAdvice = () => search('советчик с приказами', (seed) => {
-  const log = endByAdvice(seed, 2, partyWithOrders).log.filter((e) => e.seat === ME), kinds = new Set(log.map(({ kind }) => kind));
+  const log = endByAdvice(seed, 2).log.filter((e) => e.seat === ME), kinds = new Set(log.map(({ kind }) => kind));
   return kinds.has('took') && kinds.has('tookBlind') && new Set(log.flatMap((e) => (e.kind === 'played' ? [e.order] : []))).size > 1 ? { bots: 2 } : null;
 });
 

@@ -4,7 +4,7 @@ import type { BotStyle } from '../src/data/bots.ts';
 import type { Habit } from '../src/data/habits.ts';
 import { OPTIONS } from '../src/data/options.ts';
 import type { Players } from '../src/data/tables.ts';
-import { isMyTurn, ME, myAuditAsk, myConsentAsk, myRiskAsk, playToMe } from '../src/party.ts';
+import { createParty, isMyTurn, ME, myAuditAsk, myConsentAsk, myRiskAsk, playToMe, type Party } from '../src/party.ts';
 import { act, newGame, type Setup } from '../src/rules/game.ts';
 import type { Case, Game, Move } from '../src/rules/types.ts';
 
@@ -63,6 +63,8 @@ function withKey<T>(key: 'notes' | 'cards', value: boolean, run: () => T): T {
 // Партии, созданные внутри, — без расписок; с приказами.
 export const withoutNotes = <T>(run: () => T): T => withKey('notes', false, run);
 export const withCards = <T>(run: () => T): T => withKey('cards', true, run);
+// Партия с приказами — какой её заводит сама игра.
+export const partyWithOrders = (players: Players, seed: number): Party => createParty(players, seed, null, { cards: true });
 
 export const play = (g: Game, ...moves: Move[]): Game => moves.reduce(act, g);
 export const END: Move = { kind: 'end' };

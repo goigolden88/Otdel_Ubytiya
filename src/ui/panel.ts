@@ -55,6 +55,7 @@ export interface Look {
   promised: string | null;                  // последнее действие обещано соседу
   advice: { card: readonly HTMLElement[]; line: readonly HTMLElement[] }; // советчик: целиком и одной строкой
   reading: boolean;                         // сперва — что сделал сосед
+  taken: string;                            // какой приказ взят, когда строка хода — о другом
   extra: string | null;                     // «Задним числом» сыгран, второе особое впереди: чего оно стоит
   orders: OrderPlay | null;                 // мой ход: свои приказы можно играть
   pick(place: PlaceId | null, caseId: number | null): void;
@@ -126,7 +127,10 @@ function latest(g: Game, look: Look): HTMLElement[] {
   });
   const list = el('ul', 'arrivals', ...rows);
   list.id = 'arrivals';
-  return [el('div', 'panel-body', ...look.advice.card, ...(rows.length ? [el('h2', '', 'Пришли в этом ходу'), list] : []), el('div', 'latest', ...news(g, false)))];
+  const order = el('p', 'pointed-words', look.taken);
+  order.id = 'takenOrder';
+  order.setAttribute('role', 'status');
+  return [el('div', 'panel-body', ...(look.taken ? [order] : []), ...look.advice.card, ...(rows.length ? [el('h2', '', 'Пришли в этом ходу'), list] : []), el('div', 'latest', ...news(g, false)))];
 }
 
 // ── Место: кто на нём ──
