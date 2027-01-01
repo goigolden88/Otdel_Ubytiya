@@ -23,7 +23,8 @@ for (let players = 2; players <= 6; players++) {
     // Записи отчёта — последние в журнале, после последнего хода.
     for (let i = g.log.length - 1; i >= 0; i--) {
       const e = g.log[i];
-      if (e.kind === 'finish') continue;
+      // Между баллами отчёта и концом партии — сгоревшие приказы (burnt): баллов в них нет.
+      if (e.kind === 'finish' || e.kind === 'burnt') continue;
       if (e.kind !== 'points' || !LATE.includes(e.why)) break;
       late[e.seat] += e.amount;
     }
