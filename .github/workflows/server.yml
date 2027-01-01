@@ -27,12 +27,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy:
-    name: Тесты и выкладка
+  # Весь чужой и свой код — пакеты, тесты, сборка — работает здесь, где ключей нет.
+  build:
+    name: Тесты и сборка игры
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    # Ключи — только шагам, которым нужны (Ш-224 Штаба): `npm ci`, тесты и сборка запускают код
-    # зависимостей, ключ им не нужен.
     steps:
       - uses: actions/checkout@v4
 
@@ -50,6 +49,23 @@ jobs:
 
       - run: node tools/room-smoke.mjs
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stranitsa
+          path: dist
+          retention-days: 7
+          if-no-files-found: error
+
+  # Чистая машина: страница — готовая, пакеты — по тому же package-lock.json, но их установочные
+  # скрипты не запускаются. Ключ видят только два шага, которым он нужен (Ш-224 Штаба).
+  deploy:
+    name: Выкладка
+    needs: build
+    # Выкладка из другой ветки кнопкой заменила бы игру у всех.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
       # Есть ли ключи — шаг без кода проекта; сами ключи дальше не идут.
       - id: keys
         env:
@@ -62,8 +78,24 @@ jobs:
             echo "::notice::Нет секретов Cloudflare — выкладка пропущена"
           fi
 
-      # Выкладка из другой ветки кнопкой заменила бы игру у всех.
-      - if: steps.keys.outputs.ok == 'yes' && github.ref == 'refs/heads/main'
+      - if: steps.keys.outputs.ok == 'yes'
+        uses: actions/checkout@v4
+
+      - if: steps.keys.outputs.ok == 'yes'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - if: steps.keys.outputs.ok == 'yes'
+        run: npm ci --ignore-scripts
+
+      - if: steps.keys.outputs.ok == 'yes'
+        uses: actions/download-artifact@v4
+        with:
+          name: stranitsa
+          path: dist
+
+      - if: steps.keys.outputs.ok == 'yes'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
