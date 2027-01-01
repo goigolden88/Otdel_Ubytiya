@@ -1616,8 +1616,8 @@ async function hints(browser, address) {
     const seen = await game.page.evaluate(() => ({ closed: [...new Set(window.hintsClosed)], again: window.hintsAgain, lost: window.hintsLost }));
     same(seen.again.join(), '', 'подсказки, показанные снова');
     same(seen.lost.join(), '', 'подсказки без цели на карте');
-    for (const id of ['extra', 'sign', 'zone', 'special', 'folders']) check(seen.closed.includes(id), `не было подсказки ${id}: ${seen.closed}`);
-    check(seen.closed.length <= 12, `подсказок больше, чем их есть, — 12: ${seen.closed}`);
+    for (const id of ['extra', 'sign', 'thick', 'zone', 'special', 'folders']) check(seen.closed.includes(id), `не было подсказки ${id}: ${seen.closed}`);
+    check(seen.closed.length <= 13, `подсказок больше, чем их есть, — 13: ${seen.closed}`);
   });
   await step('вторая партия — без подсказок, в том числе после закрытия игры', async () => {
     await game.click('#again');

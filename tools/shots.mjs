@@ -79,6 +79,12 @@ async function firstParty(context, url) {
     await game.click(`#${(await nowOn(game)).toSign}`);
     await shootHint(game, name);
   }
+  // Два слова, которые объясняют при первой встрече, — как только до них дошло.
+  for (const id of ['thick', 'special']) {
+    const now = () => game.page.evaluate(() => document.getElementById('hint')?.dataset.hint);
+    await playToReport(game, async () => (await now()) !== id);
+    await shootHint(game, `hint-${id}`);
+  }
   problems.push(...game.page.errors.map((e) => `консоль: ${e}`));
   await game.page.close();
 }

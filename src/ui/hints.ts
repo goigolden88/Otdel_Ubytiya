@@ -7,15 +7,15 @@ import { OPTIONS } from '../data/options.ts';
 import type { Hints } from '../hints.ts';
 import { ME } from '../party.ts';
 import { legalMoves, raidCases, whyNot, whyNotSpecial } from '../rules/moves.ts';
-import { district, workplaces } from '../rules/state.ts';
+import { district, isThick, workplaces } from '../rules/state.ts';
 import type { Game } from '../rules/types.ts';
 import { safeView } from '../rules/view.ts';
 import { button, el } from './dom.ts';
 import { specialsWords } from './rules-text.ts';
-import { chief, points } from './words.ts';
+import { chief, plural, points } from './words.ts';
 
 export type HintId =
-  'extra' | 'sign' | 'zone' | 'door' | 'pennant' | 'special' | 'raid' | 'folders' | WindowHint;
+  'extra' | 'sign' | 'thick' | 'zone' | 'door' | 'pennant' | 'special' | 'raid' | 'folders' | WindowHint;
 // …а эти — в окне: печать после броска, просьба соседа, просьба под расписку и какой приказ взять.
 export type WindowHint = 'seal' | 'consent' | 'note' | 'take';
 
@@ -26,13 +26,17 @@ const SECOND_TURN = 2, THIRD_TURN = 3;
 
 // Зверь выбран — на карте жетоны ходов, их не заслоняем; эти две — как раз о нём.
 const WHILE_PICKED: readonly HintId[] = ['sign', 'zone'];
+// Столько первых дел места стоит на карте и на тесном участке: остальные — за табличкой «+N».
+const IN_SIGHT = 4;
 
 export const HINT_TEXTS: Readonly<Record<Exclude<HintId, 'door'>, string>> = {
   extra: `«Лишний»: привычка под запретом. Не закроете за год: ${points(-NUMBERS.openCaseFee)}.`,
   sign: 'Коснитесь зверя, потом ещё раз — подпись. Все собраны — он убыл.',
+  // Слова «толстое дело» и «особое действие» дальше встречаются всюду: здесь — что они значат.
+  thick: `Толстое дело: ${NUMBERS.thickFrom} ${plural(NUMBERS.thickFrom, 'подпись', 'подписи', 'подписей')}, зато ${points(NUMBERS.caseValue[NUMBERS.thickFrom]!)}. Тонкому хватит одной.`,
   zone: 'Зона общая: подписать может любой, баллы — за последнюю подпись.',
-  pennant: `Вымпел: ход без особых действий, открытых дел не больше ${NUMBERS.openCasesForPennant}.`,
-  special: `Выбрали зверя — места светятся: особое действие, ${specialsWords(OPTIONS)}.`,
+  pennant: `Вымпел: за ход — одни подписи, открытых дел не больше ${NUMBERS.openCasesForPennant}.`,
+  special: `Коснитесь зверя: всё, кроме подписи, — особое действие, ${specialsWords(OPTIONS)}.`,
   raid: `Коснитесь этой зоны: самовывоз — все её дела и ваши. Риск: ${points(-NUMBERS.raidFee)}.`,
   folders: 'Коснитесь своей земли: «Приписать» — баллы за бумагу. Но проверяют.',
   seal: 'Кубик брошен, а печать ещё меняет исход. Платить не обязательно.',
@@ -60,6 +64,10 @@ export function dueHint(g: Game, wants: (id: HintId) => boolean): Due | null {
       const can = new Set(legalMoves(g).flatMap((m) => (m.kind === 'sign' ? [m.case] : [])));
       const c = places.flat().find(({ id }) => can.has(id));
       return c ? due('sign', `piece-${c.id}`) : null;
+    },
+    thick: () => {
+      const c = places.flatMap((list) => list.slice(0, IN_SIGHT)).find((one) => isThick(g, one));
+      return c ? due('thick', `piece-${c.id}`) : null;
     },
     // Первую подпись уже поставили — пора сказать, что зоны общие.
     zone: () => {
