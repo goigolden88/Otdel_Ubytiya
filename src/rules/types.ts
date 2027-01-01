@@ -52,6 +52,10 @@ export interface Case {
   // Чужая «Справка о справке»: столько подписей нужно сверх толщины. Нет поля — нет и её; цену и
   // толщину дела она не меняет. «Подписи собраны» спрашивают у signsToGo (state.ts).
   readonly extra?: number;
+  // На сколько баллов дело подорожало на Рынке («Живут сами», places.ts). Нет поля — ни на сколько.
+  readonly dearer?: number;
+  // Лежит в Санатории и похудело («Свои порядки»): на столько подписей нужно меньше.
+  readonly slim?: number;
 }
 
 // Приказ на руке: open — взят с Доски, его видели все; закрытый — тайна хозяина (view.ts).
@@ -154,9 +158,10 @@ export type PointsFor =
   | ClosedBy | 'record' | 'jubilee' | 'plan' | 'host' | 'risk' | 'court' | 'consequence' | 'raidFailed' | 'safe'
   | 'complaint' | 'audit' | 'pennant' | 'openCases' | 'seals' | 'folders' | 'contracts'
   | 'suit'                                // иск по расписке и «Взыскание»
-  | 'order';                              // цена приказа
+  | 'order'                               // цена приказа
+  | 'place';                              // свойство места
 
-export type SealsFor = 'quarter' | 'event' | 'roll' | 'audit' | 'fee' | 'consequence' | 'raidFailed' | 'suit' | 'order';
+export type SealsFor = 'quarter' | 'event' | 'roll' | 'audit' | 'fee' | 'consequence' | 'raidFailed' | 'suit' | 'order' | 'place';
 
 export type LogEntry =
   | { kind: 'dealt'; case: Case; seat: number | null; zone: number | null } // раздача: на участок или в зону
@@ -201,6 +206,8 @@ export type LogEntry =
   | { kind: 'complaint'; seat: number; target: number; safe: boolean }
   | { kind: 'audit'; seat: number; by: number | null; die: number; folders: number }
   | { kind: 'auditResult'; seat: number; caught: boolean; lost: number }
+  // Сработало свойство места (places.ts): seat — кому досталось, null — никому; cases — какие дела
+  | { kind: 'place'; zone: number; seat: number | null; cases: number[] }
   | { kind: 'pennant'; seat: number; streak: number }
   | { kind: 'streakLost'; seat: number; streak: number }
   | { kind: 'planDone'; seat: number }

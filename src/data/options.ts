@@ -3,6 +3,8 @@
 // них, доигрываются с выключенным. Удача (У-04) живёт в events.ts — это число рисковых карт,
 // приписки (У-03) — в numbers.ts.
 
+import type { PlaceSet } from './places.ts';
+
 // Победа сразу за выполненный путь. Второй вариант У-01 — например { contracts: 5 }.
 export interface InstantWin {
   contracts?: number;
@@ -17,6 +19,7 @@ export interface Options {
   courtHero: { name: string; role: string } | null; // У-05: null — безликий суд
   notes: boolean;                           // У-21: расписки; false — игра этапа 1
   cards: boolean;                           // У-27: приказы; false — партия, начатая до них
+  places?: PlaceSet | null;                 // свойства мест: null — места отличаются только именем; выбирает человек
 }
 
 export const OPTIONS: Options = {
@@ -25,4 +28,5 @@ export const OPTIONS: Options = {
   courtHero: { name: 'гр. Зайцева', role: 'активистка и юрист, дел не проигрывает' },
   notes: true,
   cards: true,
+  places: null,
 };

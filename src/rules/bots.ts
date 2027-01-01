@@ -10,9 +10,10 @@ import { blindWorth, holdPrice, takeMove, vetoesFelt, vetoesOn } from './bot-ord
 import { ladderTotal, stepGain } from './ladder.ts';
 import { legalMoves, raidCases, specialCost } from './moves.ts';
 import { isFavour, isPaper, ownerOf, type FavourPlay, type Play } from './orders.ts';
+import { giftWorth, movedValue, patience, placeForceBonus, takesThick } from './places.ts';
 import { below, next, type Random } from './random.ts';
 import {
-  candyValue, caseValue, district, findCase, isEvent, isLast, isSmezhnik, isThick, isVetoed, moveValue, raidValue, signsToGo,
+  caseValue, district, findCase, isEvent, isLast, isSmezhnik, isThick, isVetoed, raidValue, signsToGo,
   workplaces,
 } from './state.ts';
 import type { Case, Game, Move } from './types.ts';
@@ -236,8 +237,9 @@ export function scorer(g: Game, seat: number, bot: Bot, word: Word = 'honest'): 
 
   const planWorth = (c: Case) => (me.plan && c.habits.includes(me.plan) ? numbers.planGain / numbers.planCases : 0);
   const jubilee = isEvent(g, 'jubilee');
-  const worth = (c: Case, own: boolean) =>
-    caseValue(g, c) + planWorth(c) + (jubilee && isThick(g, c) ? numbers.jubileeGain : 0) + (own ? 0.5 : 0);
+  const gift = (c: Case, zone: number | null) => giftWorth(g, seat, zone, c, SEAL_COST, last && actions < 2 ? 0 : ACTION_COST);
+  const worth = (c: Case, own: boolean, zone: number | null) =>
+    gift(c, zone) + caseValue(g, c) + planWorth(c) + (jubilee && isThick(g, c) ? numbers.jubileeGain : 0) + (own ? 0.5 : 0);
   // Следующая ступень лестницы; пока партия не кончается — вместе с видом на ещё одну.
   const climb = (ladder: readonly number[], step: number) =>
     last ? stepGain(ladder, step) : (stepGain(ladder, step) + stepGain(ladder, step + 1)) / 2;
@@ -254,8 +256,8 @@ export function scorer(g: Game, seat: number, bot: Bot, word: Word = 'honest'): 
   }
 
   // Собрание бот проводит только по самым ценным делам места.
-  const agendas = new Set(bot.does.includes('meeting') ? workplaces(g, seat).map((list) => agenda(list
-    .filter((c) => c.thickness <= numbers.meetingMaxThickness)
+  const agendas = new Set(bot.does.includes('meeting') ? workplaces(g, seat).map((list, at) => agenda(list
+    .filter((c) => c.thickness <= numbers.meetingMaxThickness || (at > 0 && takesThick(g, at - 1)))
     .sort((a, b) => caseValue(g, b) + planWorth(b) - caseValue(g, a) - planWorth(a))
     .slice(0, numbers.meetingCases).map((c) => c.id))) : []);
 
@@ -284,21 +286,21 @@ export function scorer(g: Game, seat: number, bot: Bot, word: Word = 'honest'): 
       case 'sign': {
         const { case: c, zone } = findCase(g, seat, move.case)!;
         const own = zone === null, rest = signsToGo(c);
-        const chance = rest <= actions ? 1 : last ? 0 : own ? 0.8 : 0.3;
+        const chance = rest <= actions ? 1 : last ? 0 : own ? 0.8 : 0.3 * patience(g, zone, rest);
         const step = own ? (need ? pennant / need : 0) : need + 1 > actions ? -pennant : 0;
-        return [part('case', worth(c, own) / rest * chance), part('pennant', step)];
+        return [part('case', worth(c, own, zone) / rest * chance), part('pennant', step)];
       }
       case 'force': {
         const { case: c, zone } = findCase(g, seat, move.case)!;
         if (signsToGo(c) < 2) return null; // последнюю подпись проще поставить
-        return bold(rollWorth(g, seat, numbers.successFrom, c.signs, worth(c, zone === null) + numbers.forceBonus, 1.2 + c.signs * 1.5 + numbers.courtFee));
+        return bold(rollWorth(g, seat, numbers.successFrom, c.signs + placeForceBonus(g, zone), worth(c, zone === null, zone) + numbers.forceBonus, 1.2 + c.signs * 1.5 + numbers.courtFee));
       }
       case 'meeting': {
         if (!agendas.has(agenda(move.cases))) return null;
         let win = 0, signs = 0;
         for (const id of move.cases) {
-          const { case: c } = findCase(g, seat, id)!;
-          win += caseValue(g, c) + planWorth(c);
+          const { case: c, zone } = findCase(g, seat, id)!;
+          win += caseValue(g, c) + planWorth(c) + gift(c, zone);
           signs += c.signs;
         }
         return bold(rollWorth(g, seat, numbers.meetingFrom, signs, win, 1.2));
@@ -307,7 +309,7 @@ export function scorer(g: Game, seat: number, bot: Bot, word: Word = 'honest'): 
         // Свои дела впереди: за каждое в конце ещё и штраф.
         let win = 0.5 * me.open.length, signs = 0;
         for (const c of raidCases(g, seat, move.zone)) {
-          win += raidValue(g, c) + planWorth(c) + (jubilee && isThick(g, c) ? numbers.jubileeGain : 0);
+          win += raidValue(g, c) + planWorth(c) + gift(c, findCase(g, seat, c.id)!.zone) + (jubilee && isThick(g, c) ? numbers.jubileeGain : 0);
           signs += c.signs;
         }
         const safe = ladderTotal(ladders.folders, me.folders + me.safe) - ladderTotal(ladders.folders, me.folders) + numbers.safeFee * me.safe;
@@ -318,7 +320,7 @@ export function scorer(g: Game, seat: number, bot: Bot, word: Word = 'honest'): 
         const { case: c, zone } = findCase(g, seat, move.case)!;
         const noted = move.note === true, fee = !noted && asksFee(g, seat, move.to, c);
         if (fee && !me.seals) return null; // нет печати — нет сделки
-        return [part('case', moveValue(g, c, noted) + planWorth(c) + (zone === null ? 0.5 : 0)), part('cost', noted ? -notePrice : fee ? -SEAL_COST : 0),
+        return [part('case', movedValue(g, c, zone, noted ? 'note' : 'plain') + planWorth(c) + (zone === null ? 0.5 : 0)), part('cost', noted ? -notePrice : fee ? -SEAL_COST : 0),
           part('contract', climb(ladders.contracts, me.contracts)), part('pennant', -pennant)];
       }
       case 'folder':
@@ -401,9 +403,9 @@ export function scorer(g: Game, seat: number, bot: Bot, word: Word = 'honest'): 
         return annul(move.from);
       case 'candy': {
         if (!bot.does.includes('move')) return null;
-        const { case: c, zone } = findCase(g, seat, move.case)!, gift = isSmezhnik(g, move.to) ? 0 : SEAL_COST / rivals;
-        return [part('case', candyValue(g, c) + planWorth(c) + (zone === null ? 0.5 : 0)), part('contract', climb(ladders.contracts, me.contracts)),
-          part('pennant', -pennant), part('harm', -gift), keep(), part('taste', bot.love.move ?? 0)];
+        const { case: c, zone } = findCase(g, seat, move.case)!, treat = isSmezhnik(g, move.to) ? 0 : SEAL_COST / rivals;
+        return [part('case', movedValue(g, c, zone, 'candy') + planWorth(c) + (zone === null ? 0.5 : 0)), part('contract', climb(ladders.contracts, me.contracts)),
+          part('pennant', -pennant), part('harm', -treat), keep(), part('taste', bot.love.move ?? 0)];
       }
       case 'seize':
         // Какой приказ — узнает потом: ждёт средний.

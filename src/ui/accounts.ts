@@ -13,7 +13,7 @@ const ARTICLE_OF: Readonly<Record<PointsFor, Article>> = {
   // Лестница пути рекордов: +3 за выезд, а самовывоз — всё сразу.
   record: 'records', raid: 'records',
   pennant: 'pennants', contracts: 'contracts', folders: 'folders', plan: 'plan',
-  host: 'other', risk: 'other', seals: 'other', complaint: 'other', consequence: 'other', suit: 'other',
+  host: 'other', risk: 'other', seals: 'other', complaint: 'other', consequence: 'other', suit: 'other', place: 'other',
   // Эти только отнимают.
   court: 'failures', raidFailed: 'failures', safe: 'failures', audit: 'failures', openCases: 'failures', order: 'failures',
 };

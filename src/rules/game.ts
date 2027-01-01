@@ -12,10 +12,11 @@ import { TABLES, type Players } from '../data/tables.ts';
 import { stepGain } from './ladder.ts';
 import { extraFee, raidCases, specialCost, whyNot } from './moves.ts';
 import { askOrder, burnHands, dealOrders, isFavour, playOrder, renewBoard, spendOrder, takeOrder, takesOrder } from './orders.ts';
+import { enterPlace, giveGift, leavePlace, movedValue, placeForceBonus, plansAll, wakePlaces } from './places.ts';
 import { below, createRandom, deck, DIE_FACES, next, rollDie, sample, shuffle } from './random.ts';
 import {
-  candyValue, caseValue, changeSeals, copyGame, district, findCase, gain, isEvent, isLast, isSmezhnik,
-  jubileeValue, moveValue, note, putCase, raidValue, replaceCase, signsToGo, takeCase, withoutExtra, yearEnd,
+  caseValue, changeSeals, copyGame, district, findCase, gain, isEvent, isLast, isSmezhnik,
+  jubileeValue, note, putCase, raidValue, replaceCase, signsToGo, takeCase, withoutExtra, yearEnd,
 } from './state.ts';
 import type {
   Ask, Case, ClosedBy, ConsentAnswer, ConsequenceRule, CourtRule, DecidedBy, District, EventRule, Game,
@@ -88,7 +89,7 @@ export function newGame(setup: Setup): Game {
   g.deck = shuffle(g.random, deck(rules.events.map((card, index) => ({ index, count: card.count })))).map((c) => c.index);
   for (let i = 0; i < setup.players; i++) g.districts.push(createDistrict(g, true));
   if (rules.smezhnik) g.districts.push(createDistrict(g, false));
-  for (let z = 0; z < rules.zones; z++) g.zones.push([newCase(g)]);
+  for (let z = 0; z < rules.zones; z++) g.zones.push([enterPlace(g, z, newCase(g))]);
   dealOrders(g);                            // после всей раздачи: дела и запреты с приказами те же
   g.districts.forEach((d, seat) => d.open.forEach((c) => note(g, { kind: 'dealt', case: c, seat, zone: null })));
   g.zones.forEach((list, zone) => list.forEach((c) => note(g, { kind: 'dealt', case: c, seat: null, zone })));
@@ -168,6 +169,7 @@ function startQuarter(g: Game): void {
   note(g, { kind: 'quarter', quarter: g.quarter, first });
   renewBoard(g);
   for (const d of g.districts) d.hosted = 0;
+  wakePlaces(g, () => newCase(g));
   for (const seat of seats) changeSeals(g, seat, g.rules.numbers.sealsPerQuarter, 'quarter');
   if (isLast(g)) {
     g.event = null;
@@ -259,28 +261,36 @@ function drawCard(g: Game, seat: number): void {
   const zone = below(g.random, g.zones.length);
   const list = g.zones[zone]!;
   if (list.length >= g.rules.numbers.zoneCapacity) return drawToDistrict(g, seat, c, zone);
-  list.push(c);
+  list.push(enterPlace(g, zone, c));
   note(g, { kind: 'drawn', seat, case: c, zone, crowded: null, settled: false });
 }
 
 // Зверь убыл — любым способом: баллы, счёт убывших, личный план. Всё — участку seat, а ходит
 // не всегда он: подпись по расписке закрывает дело кредитора. terms — на каких условиях переселён.
 type Terms = 'free' | 'fee' | 'note' | 'candy';
-function close(g: Game, seat: number, c: Case, by: ClosedBy, terms: Terms = 'free'): void {
+// zone — место, откуда зверь убыл; null — с участка.
+function close(g: Game, seat: number, c: Case, by: ClosedBy, zone: number | null, terms: Terms = 'free'): void {
   const { numbers } = g.rules;
   const d = district(g, seat);
   note(g, { kind: 'closed', seat, case: c, by });
-  const moved = () => (terms === 'candy' ? candyValue(g, c) : moveValue(g, c, terms === 'note'));
+  const moved = () => movedValue(g, c, zone, terms === 'candy' || terms === 'note' ? terms : 'plain');
   gain(g, seat, by === 'move' ? moved() : by === 'raid' ? raidValue(g, c) : caseValue(g, c), by);
   // Переселённое дело не закрыто, а передано соседу: юбилей архива его не считает.
   if (by !== 'move') gain(g, seat, jubileeValue(g, c), 'jubilee');
+  if (by !== 'move') giveGift(g, seat, zone, c);
   d.departed++;
-  if (d.plan && c.habits.includes(d.plan) && ++d.planDone >= numbers.planCases) {
+  if (d.plan && (c.habits.includes(d.plan) || (by !== 'move' && plansAll(g, zone))) && ++d.planDone >= numbers.planCases) {
     note(g, { kind: 'planDone', seat });
     gain(g, seat, numbers.planGain, 'plan');
     d.planDone = 0;
     d.plan = newPlan(g);
   }
+}
+
+function closeBy(g: Game, seat: number, id: number, by: ClosedBy): void {
+  const { case: c, zone } = findCase(g, seat, id)!;
+  takeCase(g, seat, id);
+  close(g, seat, c, by, zone);
 }
 
 // ── Ход участка ──
@@ -370,7 +380,7 @@ function takeTurn(g: Game, seat: number, move: Move): void {
       return move.safe ? roll(g, seat, { for: 'safe', target: move.target }) : audit(g, move.target, seat);
     case 'send': {
       spend(g, 'send');
-      const c = takeCase(g, seat, move.case);
+      const c = leavePlace(takeCase(g, seat, move.case));
       district(g, move.to).open.push(c);
       return note(g, { kind: 'sent', seat, to: move.to, case: c.id });
     }
@@ -379,7 +389,7 @@ function takeTurn(g: Game, seat: number, move: Move): void {
       if (isFavour(move)) return askNeighbour(g, seat, move.to, move.case, { order: move.order });
       // Сняли лишнюю подпись, а остальные собраны — дело закрыто тут же.
       const ready = playOrder(g, seat, move);
-      if (ready) close(g, seat, ready, 'sign');
+      if (ready) close(g, seat, ready, 'sign', null);
       return;
     }
   }
@@ -415,8 +425,9 @@ function signByTrip(g: Game, seat: number, to: number, id: number): void {
 function putSigns(g: Game, seat: number, signed: Case): void {
   note(g, { kind: 'signed', seat, case: signed.id, signs: signed.signs });
   if (signsToGo(signed)) return replaceCase(g, seat, signed);
+  const { zone } = findCase(g, seat, signed.id)!;
   takeCase(g, seat, signed.id);
-  close(g, seat, signed, 'sign');
+  close(g, seat, signed, 'sign', zone);
 }
 
 function giveNote(g: Game, seat: number, to: number): void {
@@ -429,15 +440,15 @@ function relocate(g: Game, seat: number, to: number, id: number, terms: Terms): 
     note(g, { kind: 'played', seat, order: 'candy', to, case: id });
   }
   spend(g, 'move');
-  const me = district(g, seat), host = district(g, to), fee = terms === 'fee', noted = terms === 'note';
+  const me = district(g, seat), host = district(g, to), fee = terms === 'fee', noted = terms === 'note', { zone } = findCase(g, seat, id)!;
   const c = takeCase(g, seat, id);
   note(g, { kind: 'moved', seat, to, case: id, fee, ...(noted ? { note: true } : {}) });
   if (fee) changeSeals(g, seat, -1, 'fee');
   host.hosted++;
-  host.residents.push({ ...withoutExtra(c), signs: 0 }); // на новом месте дело заводят с чистого листа
+  host.residents.push({ ...withoutExtra(leavePlace(c)), signs: 0 }); // на новом месте дело заводят с чистого листа
   me.contracts++;
   if (noted) giveNote(g, seat, to);
-  close(g, seat, c, 'move', terms);
+  close(g, seat, c, 'move', zone, terms);
   if (isSmezhnik(g, to)) return;            // автомат: ни баллов, ни печатей
   gain(g, to, g.rules.numbers.hostGain, 'host');
   if (fee) changeSeals(g, to, 1, 'fee');
@@ -455,7 +466,7 @@ function repay(g: Game, seat: number, id: number): void {
   note(g, { kind: 'repaid', seat, to, case: id, signs: signed.signs });
   if (signsToGo(signed)) return replaceCase(g, to, signed);
   takeCase(g, to, id);
-  close(g, to, signed, 'sign');
+  close(g, to, signed, 'sign', null);
 }
 
 // Сколько действий досталось на этот ход: в turn — уже остаток, начальное число — в журнале.
@@ -513,8 +524,10 @@ export function rollFrom(g: Game, what: RollFor['for']): number {
 // Прибавка до броска: подписи на делах, которые закрывают.
 export function rollBonus(g: Game, seat: number, what: RollFor): number {
   switch (what.for) {
-    case 'force':
-      return findCase(g, seat, what.case)!.case.signs;
+    case 'force': {
+      const { case: c, zone } = findCase(g, seat, what.case)!;
+      return c.signs + placeForceBonus(g, zone);
+    }
     case 'meeting':
       return signsOn(what.cases.map((id) => findCase(g, seat, id)!.case));
     case 'raid':
@@ -559,17 +572,17 @@ function finishRoll(g: Game, seat: number, what: RollFor, die: number, success: 
     }
     case 'force':
       if (!success) return court(g, seat, what.case, die === 1);
-      close(g, seat, takeCase(g, seat, what.case), 'force');
+      closeBy(g, seat, what.case, 'force');
       gain(g, seat, g.rules.numbers.forceBonus, 'record');
       district(g, seat).forced++;
       return;
     case 'meeting':
       if (!success) return consequence(g, seat, what.cases);
-      for (const id of what.cases) close(g, seat, takeCase(g, seat, id), 'meeting');
+      for (const id of what.cases) closeBy(g, seat, id, 'meeting');
       return;
     case 'raid':
       if (!success) return raidFailed(g, seat, what.zone);
-      for (const { id } of raidCases(g, seat, what.zone)) close(g, seat, takeCase(g, seat, id), 'raid');
+      for (const { id } of raidCases(g, seat, what.zone)) closeBy(g, seat, id, 'raid');
       return;
     case 'safe': {
       const { safeGain, safeSorry } = g.rules.numbers;

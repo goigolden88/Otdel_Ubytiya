@@ -36,11 +36,11 @@ export function isVetoed(g: Game, seat: number, kind: VetoKind): boolean {
   return (district(g, seat).veto[kind] ?? 0) >= g.quarter;
 }
 
-export const caseValue = (g: Game, c: Case): number => g.rules.numbers.caseValue[c.thickness] ?? 0;
+export const caseValue = (g: Game, c: Case): number => (g.rules.numbers.caseValue[c.thickness] ?? 0) + (c.dearer ?? 0);
 export const isThick = (g: Game, c: Case): boolean => c.thickness >= g.rules.numbers.thickFrom;
 
 // Сколько подписей нужно всего: толщина и лишняя от чужой «Справки».
-export const signsNeeded = (c: Case): number => c.thickness + (c.extra ?? 0);
+export const signsNeeded = (c: Case): number => c.thickness + (c.extra ?? 0) - (c.slim ?? 0);
 // …и скольких не хватает. Ноль — дело закрыто.
 export const signsToGo = (c: Case): number => Math.max(0, signsNeeded(c) - c.signs);
 

@@ -2,6 +2,7 @@
 // legalMoves — все ответы; оба стоят на одних и тех же проверках.
 
 import { isFavour, isPaper, playMoves, takeMoves, whyNotPlay, whyNotTake, type FavourPlay } from './orders.ts';
+import { fliesAnywhere, takesThick } from './places.ts';
 import {
   district, findCase, isEvent, isLast, isLawful, isSmezhnik, isVetoed, neighbours, signsToGo, workplaces,
 } from './state.ts';
@@ -76,8 +77,8 @@ export function raidCases(g: Game, seat: number, zone: number): readonly Case[] 
 }
 
 // gift — с «Конфетами»: печати не нужно и «Смежнику».
-function whyNotHost(g: Game, seat: number, to: number, gift = false): string | null {
-  if (!neighbours(g, seat).includes(to)) return 'это не сосед';
+function whyNotHost(g: Game, seat: number, to: number, gift = false, zone: number | null = null): string | null {
+  if (!neighbours(g, seat).includes(to) && (to === seat || !fliesAnywhere(g, zone))) return 'это не сосед';
   if (district(g, to).hosted >= g.rules.numbers.hostPerQuarter) return 'сосед в этом квартале уже принимал';
   if (!gift && isSmezhnik(g, to) && district(g, seat).seals < 1) return '«Смежник» принимает только за печать';
   return null;
@@ -117,9 +118,9 @@ function whyNotTrip(g: Game, turn: Turn, to: number): string | null {
 // Приказ, о котором просят соседа. Есть ли он на руке, уже проверил whyNotPlay.
 function whyNotFavour(g: Game, turn: Turn, { order, case: id, to }: FavourPlay): string | null {
   const { seat } = turn, candy = order === 'candy';
-  const why = candy ? whyNotSpecial(g, turn, 'move') ?? whyNotHost(g, seat, to, true) : whyNotTrip(g, turn, to);
-  if (why) return why;
   const spot = findCase(g, seat, id);
+  const why = candy ? whyNotSpecial(g, turn, 'move') ?? whyNotHost(g, seat, to, true, spot?.zone ?? null) : whyNotTrip(g, turn, to);
+  if (why) return why;
   if (!spot) return 'такого дела нет ни на участке, ни в зонах';
   if (candy) return isLawful(district(g, to), spot.case) ? null : 'у соседа зверь тоже «лишний»';
   return signsToGo(spot.case) ? null : 'подписи на этом деле уже собраны';
@@ -129,7 +130,8 @@ function favourMoves(g: Game, turn: Turn): Move[] {
   const { seat } = turn, { hand } = district(g, seat), out: Move[] = [];
   for (const order of ['trip', 'candy'] as const) {
     if (!hand.some((held) => held.order === order)) continue;
-    for (const to of neighbours(g, seat)) for (const list of workplaces(g, seat)) for (const c of list) {
+    const hosts = g.zones.some((_, zone) => fliesAnywhere(g, zone)) ? g.districts.map((_, to) => to) : neighbours(g, seat);
+    for (const to of hosts) for (const list of workplaces(g, seat)) for (const c of list) {
       const move: FavourPlay = { kind: 'play', order, case: c.id, to };
       if (!whyNotPlay(g, turn, move) && !whyNotFavour(g, turn, move)) out.push(move);
     }
@@ -169,13 +171,13 @@ function whyNotTurnMove(g: Game, turn: Turn, move: Move): string | null {
       const spots = move.cases.map((id) => findCase(g, seat, id));
       if (spots.some((s) => !s)) return 'такого дела нет ни на участке, ни в зонах';
       if (spots.some((s) => s!.zone !== spots[0]!.zone)) return 'дела лежат в разных местах';
-      if (spots.some((s) => s!.case.thickness > meetingMaxThickness)) return 'толстое дело собранию не по силам';
+      if (!takesThick(g, spots[0]!.zone) && spots.some((s) => s!.case.thickness > meetingMaxThickness)) return 'толстое дело собранию не по силам';
       return null;
     }
     case 'move': {
-      const why = whyNotSpecial(g, turn, 'move') ?? whyNotHost(g, seat, move.to);
-      if (why) return why;
       const spot = findCase(g, seat, move.case);
+      const why = whyNotSpecial(g, turn, 'move') ?? whyNotHost(g, seat, move.to, false, spot?.zone ?? null);
+      if (why) return why;
       if (!spot) return 'такого дела нет ни на участке, ни в зонах';
       if (!isLawful(district(g, move.to), spot.case)) return 'у соседа зверь тоже «лишний»';
       if (move.note === undefined) return null;
@@ -242,9 +244,9 @@ export function whyNot(g: Game, move: Move): string | null {
 
 // ── Все ответы ──
 
-function meetings(g: Game, list: readonly Case[], out: Move[]): void {
+function meetings(g: Game, list: readonly Case[], out: Move[], zone: number | null): void {
   const { meetingCases, meetingMaxThickness } = g.rules.numbers;
-  const fit = list.filter((c) => c.thickness <= meetingMaxThickness);
+  const fit = list.filter((c) => c.thickness <= meetingMaxThickness || takesThick(g, zone));
   const extend = (from: number, picked: number[]) => {
     for (let i = from; i < fit.length; i++) {
       const cases = [...picked, fit[i]!.id];
@@ -262,14 +264,15 @@ function turnMoves(g: Game, turn: Turn): Move[] {
   if (turn.actions > 0) {
     const places = workplaces(g, seat);
     if (!whyNotSign(g, turn)) for (const list of places) for (const c of list) out.push({ kind: 'sign', case: c.id });
+    const zoneOf = (place: number) => (place ? place - 1 : null); // первым в places — свой участок
     if (can('force')) for (const list of places) for (const c of list) out.push({ kind: 'force', case: c.id });
-    if (can('meeting')) for (const list of places) meetings(g, list, out);
+    if (can('meeting')) places.forEach((list, at) => meetings(g, list, out, zoneOf(at)));
     if (can('raid')) for (let zone = 0; zone < g.zones.length; zone++) if (raidCases(g, seat, zone).length) out.push({ kind: 'raid', zone });
     if (can('move')) {
-      for (const to of neighbours(g, seat)) {
-        if (whyNotHost(g, seat, to)) continue;
+      const near = neighbours(g, seat), far = g.zones.some((_, zone) => fliesAnywhere(g, zone)) ? g.districts.map((_, to) => to).filter((to) => to !== seat && !near.includes(to)) : [];
+      for (const to of [...near, ...far]) {
         const host = district(g, to), noted = !whyNotNote(g, seat, to);
-        for (const list of places) for (const c of list) {
+        for (const [at, list] of places.entries()) for (const c of whyNotHost(g, seat, to, false, zoneOf(at)) ? [] : list) {
           if (!isLawful(host, c)) continue;
           out.push({ kind: 'move', case: c.id, to });
           if (noted) out.push({ kind: 'move', case: c.id, to, note: true });
