@@ -192,12 +192,12 @@ function memoryStorage(start: Record<string, string> = {}) {
   storage({ get: () => ({ getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => { data.set(k, v); } }) });
   return data;
 }
-const IDS: HintId[] = ['extra', 'sign', 'zone', 'door', 'pennant', 'special', 'raid', 'folders', 'seal', 'consent', 'note', 'take'];
+const IDS: HintId[] = ['extra', 'sign', 'thick', 'zone', 'door', 'pennant', 'special', 'raid', 'folders', 'seal', 'consent', 'note', 'take'];
 
 test('память: показанное не повторяется, вторая партия — без подсказок, вернуть можно', () => {
   const data = memoryStorage();
   const hints = hintMemory();
-  assert.ok(IDS.length === 12 && IDS.every(hints.wants) && hints.fresh() && !hints.restorable());
+  assert.ok(IDS.length === 13 && IDS.every(hints.wants) && hints.fresh() && !hints.restorable());
   hints.newParty();                          // первая партия: ещё ничего не показано
   assert.ok(hints.wants('extra'));
   hints.close('extra');
@@ -234,7 +234,7 @@ const turns = (g: Game, n: number): Game =>
 
 test('каждая подсказка поля — в свой момент и на своём месте', () => {
   const empty = lay(3);
-  for (const id of ['extra', 'sign', 'zone', 'door', 'special', 'raid', 'folders'] as const) assert.equal(due(empty, id), null, id);
+  for (const id of ['extra', 'sign', 'thick', 'zone', 'door', 'special', 'raid', 'folders'] as const) assert.equal(due(empty, id), null, id);
 
   const mine = lay(3, (t) => { t.districts[ME]!.open = [paper(1, 2), paper(2, 1)]; });
   assert.equal(due(mine, 'extra')!.target, 'piece-1');
@@ -270,6 +270,20 @@ test('каждая подсказка поля — в свой момент и �
 
 test('подсказки коротки: одна-две строки, и о том, что за чужой дверью, не говорят', () => {
   for (const line of Object.values(HINT_TEXTS)) assert.ok(line.length <= 70, `${line.length}: ${line}`);
+});
+
+test('слова «толстое дело» и «особое действие» объяснены при первой встрече, и в «Правилах» — тоже', () => {
+  const thin = lay(3, (t) => { t.districts[ME]!.open = [paper(1, 2), paper(2, 1)]; });
+  assert.equal(due(thin, 'thick'), null, 'толстого на столе нет — и слова тоже');
+  assert.equal(due(lay(3, (t) => { t.districts[ME]!.open = [paper(1, 2), paper(2, 3)]; }), 'thick')!.target, 'piece-2');
+  assert.equal(due(lay(3, (t) => { t.zones[1] = [paper(3, 3)]; }), 'thick')!.target, 'piece-3', 'и в зоне');
+  // За табличкой «+N» зверя на карте нет: указывать не на что.
+  assert.equal(due(lay(3, (t) => { t.districts[ME]!.open = [1, 2, 3, 4, 5, 6].map((id) => paper(id, id > 4 ? 3 : 1)); }), 'thick'), null);
+  assert.equal(HINT_TEXTS.thick, 'Толстое дело: 3 подписи, зато +5 баллов. Тонкому хватит одной.');
+  assert.match(HINT_TEXTS.special, /всё, кроме подписи, — особое действие, одно за ход/);
+  // Сказать «особое» раньше, чем объяснили, нельзя: о вымпеле говорят с первого хода.
+  for (const [id, line] of Object.entries(HINT_TEXTS)) if (id !== 'special') assert.doesNotMatch(line, /особ(ое|ого|ых|ые)/i, id);
+  for (const words of ['толстое дело — 3 подписи, тонкое — одна', 'Всё, кроме подписи, — особое действие, одно за ход']) assert.ok(text().includes(words), words);
 });
 
 // ── На поле ──
