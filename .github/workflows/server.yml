@@ -1,0 +1,102 @@
+name: Выкладка игры и комнат
+
+# Слияние в main → тесты → сборка → комната на настоящем сервере здесь же → Cloudflare: одним адресом
+# и страница игры, и комнаты (server/, У-36). Ключи — секреты репо CLOUDFLARE_API_TOKEN и
+# CLOUDFLARE_ACCOUNT_ID; нет их — выкладка пропускается, всё остальное идёт. Откат — Cloudflare →
+# Workers → otdel-ubytiya → Deployments → Rollback.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'server/**'
+      - 'src/**'
+      - 'index.html'
+      - 'vite.config.js'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'tools/room-smoke.mjs'
+      - '.github/workflows/server.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Выкладки идут по очереди: новая ждёт, а не обрывает начатую.
+concurrency:
+  group: server
+  cancel-in-progress: false
+
+jobs:
+  # Весь чужой и свой код — пакеты, тесты, сборка — работает здесь, где ключей нет.
+  build:
+    name: Тесты и сборка игры
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm test
+
+      # Номер сборки — это номер APK (android.yml); у страницы его нет, только коммит.
+      - run: env -u GITHUB_RUN_NUMBER npm run build
+
+      - run: node tools/room-smoke.mjs
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stranitsa
+          path: dist
+          retention-days: 7
+          if-no-files-found: error
+
+  # Чистая машина: страница — готовая, пакеты — по тому же package-lock.json, но их установочные
+  # скрипты не запускаются. Ключ видят только два шага, которым он нужен (Ш-224 Штаба).
+  deploy:
+    name: Выкладка
+    needs: build
+    # Выкладка из другой ветки кнопкой заменила бы игру у всех.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # Есть ли ключи — шаг без кода проекта; сами ключи дальше не идут.
+      - id: keys
+        env:
+          TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -n "$TOKEN" ] && [ -n "$ACCOUNT" ]; then
+            echo "ok=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Нет секретов Cloudflare — выкладка пропущена"
+          fi
+
+      - if: steps.keys.outputs.ok == 'yes'
+        uses: actions/checkout@v4
+
+      - if: steps.keys.outputs.ok == 'yes'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - if: steps.keys.outputs.ok == 'yes'
+        run: npm ci --ignore-scripts
+
+      - if: steps.keys.outputs.ok == 'yes'
+        uses: actions/download-artifact@v4
+        with:
+          name: stranitsa
+          path: dist
+
+      - if: steps.keys.outputs.ok == 'yes'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npm run server:deploy
