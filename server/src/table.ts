@@ -10,8 +10,8 @@ import { askedSeat } from '../../src/room/view.ts';
 import { botMove, paysFee } from '../../src/rules/bots.ts';
 import { act, newGame } from '../../src/rules/game.ts';
 import { whyNot } from '../../src/rules/moves.ts';
-import { below, createRandom, next, sample, shuffle } from '../../src/rules/random.ts';
-import type { Game } from '../../src/rules/types.ts';
+import { below, next, sample, shuffle, type Random } from '../../src/rules/random.ts';
+import type { Game, Move } from '../../src/rules/types.ts';
 
 export interface Person {
   id: number;
@@ -32,7 +32,9 @@ export interface Party {
   askedAt: number;
 }
 
-export type Dice = () => number;            // случай сервера: целое до 2^32
+// Случай сервера: число [0, 1), каждое — заново от системы. Зерна у комнаты нет нигде, где от него
+// зависит закрытое: по видимым броскам и картам 32-битное зерно находится перебором за полминуты.
+export type Dice = () => number;
 
 // За ушедшего ходит он: берётся за всё понемногу, а слово держит всегда, как советчик.
 const STAND_IN: BotStyle = 'mixed';
@@ -41,33 +43,36 @@ const STAND_IN: BotStyle = 'mixed';
 
 // Места — по жребию: боты садятся вперемешку с людьми, и начинает не всегда хозяин.
 export function newParty(people: readonly Person[], players: Players, dice: Dice, now: number, n: number): { party: Party; seats: number[] } {
-  const open = createRandom(dice()), secret = createRandom(dice()); // места видны всем, нрав — никому
-  const seats = shuffle(open, Array.from({ length: players }, (_, seat) => seat)).slice(0, people.length);
+  const random = drawnFrom(dice);
+  const seats = shuffle(random, Array.from({ length: players }, (_, seat) => seat)).slice(0, people.length);
   const wishes = people.map(({ wish }) => wish);
-  const free = shuffle(open, DISTRICTS.map((_, face) => face).filter((face) => !wishes.includes(face)));
+  const free = shuffle(random, DISTRICTS.map((_, face) => face).filter((face) => !wishes.includes(face)));
   const faces = Array.from({ length: players }, (_, seat) => wishes[seats.indexOf(seat)] ?? free.pop()!);
-  const bots = sample(secret, STYLES, players);
+  const bots = sample(random, STYLES, players);
   const isPerson = (seat: number): boolean => seats.includes(seat);
   const styles = bots.map((style, seat) => (isPerson(seat) ? STAND_IN : style));
-  const words = bots.map((_, seat): Word => (!isPerson(seat) && next(secret) < LIARS ? 'never' : 'honest'));
-  const game = { ...hide(newGame({ players, seed: dice() }), dice), faces, words };
+  const words = bots.map((_, seat): Word => (!isPerson(seat) && next(random) < LIARS ? 'never' : 'honest'));
+  const game = { ...hide(newGame({ players, seed: wholeOf(dice) }), random), faces, words };
   return { party: { game, styles, pay: false, n, askedAt: now }, seats };
 }
 
-// Раздача видна всем, а сделана из одного зерна: перебрав зёрна, по ней вычислили бы и то, что
-// закрыто. Поэтому всё закрытое — другим случаем: порядок «Входящих», будущие события, личные планы.
-function hide(g: Game, dice: Dice): Game {
-  const random = createRandom(dice());
+const drawnFrom = (dice: Dice): Random => ({ state: 0, draw: dice });
+const wholeOf = (dice: Dice): number => Math.floor(dice() * 2 ** 32);
+
+// Раздача сделана из зерна и видна всем, поэтому всё закрытое в ней — заново и не из зерна: порядок
+// «Входящих», будущие события, личные планы.
+function hide(g: Game, random: Random): Game {
   return {
-    ...g, seed: 0,
+    ...g, seed: 0, random: { state: 0 },
     deck: [...g.deck.slice(0, g.quarter), ...shuffle(random, g.deck.slice(g.quarter))],
     inbox: shuffle(random, g.inbox),
     districts: g.districts.map((d) => (d.plan ? { ...d, plan: HABIT_IDS[below(random, HABIT_IDS.length)]! } : d)),
   };
 }
 
-// По той же причине случай у каждого хода свой.
-const fresh = (g: Game, dice: Dice): Game => ({ ...g, random: { state: dice() } });
+// Ход правил, где каждое число случая — от сервера: кубик и карта на виду, а новый личный план и
+// перемешанный сброс из того же хода по ним не узнать. Источник — функция, в записи ей не место.
+const play = (g: Game, move: Move, dice: Dice): Game => ({ ...act({ ...g, random: drawnFrom(dice) }, move), random: { state: 0 } });
 
 // ── Ответы ──
 
@@ -78,10 +83,10 @@ const answered = (party: Party, game: Game, pay: boolean, now: number): Party =>
 // Ответ места, которое спрашивают; isPerson — место человека, даже если сейчас за него бот. Строка —
 // почему так нельзя.
 export function answer(party: Party, move: RoomMove, isPerson: (seat: number) => boolean, dice: Dice, now: number): Party | string {
-  const game = fresh(party.game, dice), { ask } = game;
+  const { game } = party, { ask } = game;
   if (party.pay) {
     if (move.kind !== 'pay' || typeof move.pay !== 'boolean') return 'сначала ответ о печати';
-    return answered(party, act(game, { kind: 'consent', answer: move.pay ? 'fee' : 'noDeal' }), false, now);
+    return answered(party, play(game, { kind: 'consent', answer: move.pay ? 'fee' : 'noDeal' }, dice), false, now);
   }
   if (move.kind === 'pay' || (move.kind === 'consent' && move.answer === 'noDeal')) return 'печати сейчас не просят';
   const why = whyNot(game, move);
@@ -90,10 +95,11 @@ export function answer(party: Party, move: RoomMove, isPerson: (seat: number) =>
     // Чего попросит бот, видно до просьбы; чего попросит человек — нет, поэтому о печати спрашивают.
     if (isPerson(ask.seat)) return answered(party, game, true, now);
   }
-  return answered(party, act(game, move), false, now);
+  return answered(party, play(game, move, dice), false, now);
 }
 
 export function botAnswer({ game, styles, pay }: Party, dice: Dice): RoomMove {
-  const g = fresh(game, dice), seat = askedSeat({ ask: g.ask, pay })!, style = styles[seat]!;
+  // Свой жребий бот берёт от состояния случая: видно из него — один выбранный ход.
+  const g: Game = { ...game, random: { state: wholeOf(dice) } }, seat = askedSeat({ ask: g.ask, pay })!, style = styles[seat]!;
   return pay ? { kind: 'pay', pay: paysFee(g, style) } : botMove(g, style);
 }

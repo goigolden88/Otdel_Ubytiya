@@ -1,7 +1,8 @@
 // Случай партии: только из переданного зерна. Состояние — одно целое число, его
 // можно положить в сохранение и продолжить с того же места.
 
-export interface Random { state: number }
+// draw — другой источник вместо зерна, число [0, 1): им пользуется сервер комнаты. В запись он не идёт.
+export interface Random { state: number; draw?: () => number }
 
 export function createRandom(seed: number): Random {
   return { state: seed >>> 0 };
@@ -9,6 +10,7 @@ export function createRandom(seed: number): Random {
 
 // mulberry32: число [0, 1). Меняет r.state.
 export function next(r: Random): number {
+  if (r.draw) return r.draw();
   r.state = (r.state + 0x6d2b79f5) >>> 0;
   let t = r.state;
   t = Math.imul(t ^ (t >>> 15), t | 1);

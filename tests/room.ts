@@ -18,7 +18,7 @@ export class FakeStorage implements room.RoomStorage {
   }
   async put<T>(key: string, value: T): Promise<void> {
     this.puts++;
-    this.data.set(key, JSON.stringify(value));
+    this.data.set(key, JSON.stringify(structuredClone(value))); // функцию настоящее хранилище не примет
   }
   async deleteAll(): Promise<void> { this.data.clear(); }
   async getAlarm(): Promise<number | null> { return this.alarmAt; }
@@ -66,7 +66,7 @@ export class Phone {
   async open(): Promise<this> {
     this.peer = new FakePeer(this);
     this.table.peers.push(this.peer);
-    this.peer.seen = this.table.now;
+    this.peer.seen = this.peer.at = this.table.now;
     await room.open(this.table.env, this.peer, this.table.now);
     return this;
   }
@@ -96,6 +96,7 @@ export class FakePeer implements room.Peer {
   closed: { code: number; reason: string } | null = null;
   id: number | null = null;
   seen = 0;
+  at = 0;
   readonly phone: Phone;
   constructor(phone: Phone) { this.phone = phone; }
   send(text: string): void {
@@ -104,7 +105,8 @@ export class FakePeer implements room.Peer {
   }
   close(code: number, reason: string): void { this.closed ??= { code, reason }; }
   person(): number | null { return this.id; }
-  setPerson(id: number, now: number): void { this.id = id; this.seen = now; }
+  setPerson(id: number, now: number): void { this.id = id; this.seen = this.at = now; }
+  since(): number { return this.at; }
   lastSeen(): number { return this.seen; }
 }
 
@@ -121,7 +123,7 @@ export class FakeRoom {
       storage: this.storage,
       peers: () => this.peers.filter((p) => !p.closed),
       release: async (code) => { this.released.push(code); },
-      dice: () => Math.floor(next(random) * 2 ** 32),
+      dice: () => next(random),              // чтобы партия повторялась; на сервере — системный случай (index.ts)
       newKey: () => `ключ-${seed}-${++keys}`,
     };
   }

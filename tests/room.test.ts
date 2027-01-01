@@ -1,5 +1,6 @@
 // Комната: целая партия через сервер, чужие тайны, обрыв и возврат, повторы, пределы.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import type { BotStyle } from '../src/data/bots.ts';
 import { AWAY_MS, IDLE_MS, MAX_MESSAGE, PROTOCOL_VERSION, SILENT_MS, type RoomMove } from '../src/room/protocol.ts';
@@ -8,8 +9,8 @@ import { advise } from '../src/rules/advice.ts';
 import { act } from '../src/rules/game.ts';
 import { legalMoves, whyNot } from '../src/rules/moves.ts';
 import { below, createRandom, next, type Random } from '../src/rules/random.ts';
-import type { Game, LogEntry, Move } from '../src/rules/types.ts';
-import { ABANDONED_MS, alarm, EMPTY_MS, MAX_PEERS, stateView } from '../server/src/room.ts';
+import type { Case, Game, LogEntry, Move } from '../src/rules/types.ts';
+import { ABANDONED_MS, alarm, create, EMPTY_MS, MAX_PEERS, stateView, UNUSED_MS } from '../server/src/room.ts';
 import { answer, asked, newParty, type Party } from '../server/src/table.ts';
 import { anyMove, FakeRoom, Phone, seated, type Sent } from './room.ts';
 
@@ -152,7 +153,7 @@ async function play(people: number, players: number, seed: number, before?: (pho
 const everAsked = new Set<string>();
 for (const [people, players] of [[2, 2], [4, 4], [6, 6], [2, 5]] as const) {
   test(`целая партия: людей ${people}, участков ${players} — до отчёта, и чужих тайн ни у кого`, async () => {
-    for (const seed of [1, 2, 3]) {
+    for (const seed of [1, 2, 3, 4, 5]) {
       const { asks, phones, table } = await play(people, players, seed);
       for (const ask of asks) everAsked.add(ask);
       checkPhones(phones);
@@ -194,7 +195,7 @@ test('подложенная тайна видна сторожу — кажда
     (msg, { game }) => { msg.table.inbox = game.inbox; },
     (msg) => { msg.log.entries.push({ kind: 'safe', seat: him, folder: true, folders: 1 }); },
     (msg) => { msg.log.entries.push({ kind: 'inbox', seat: him, order: 'void' }); },
-    (msg) => { msg.log.entries.push({ kind: 'seized', seat: him, from: him + 1, order: 'void' }); },
+    (msg) => { msg.log.entries.push({ kind: 'seized', seat: him, from: [0, 1, 2, 3].find((seat) => seat !== him && seat !== me), order: 'void' }); },
     (msg) => { msg.note = other.key; },
   ];
   for (const plant of plants) assert.notDeepEqual(planted(plant, party!), [], String(plant));
@@ -207,23 +208,73 @@ test('подложенная тайна видна сторожу — кажда
   for (const secret of secrets) assert.notDeepEqual(secret(twin(party!, me)), secret(party!), String(secret));
 });
 
-test('зерно раздачи не выдаёт закрытого: планы, «Входящие» и будущие события — другим случаем', () => {
+// Случай, где каждое число известно: list — сами числа, calls — сколько их взяли.
+function counted(change: (value: number, i: number) => number = (value) => value, seed = 5): { dice: () => number; calls: () => number } {
+  const random = createRandom(seed);
+  let calls = 0;
+  return { dice: () => change(next(random), calls++), calls: () => calls };
+}
+const moved = (a: readonly unknown[], b: readonly unknown[]): number => a.filter((value, i) => value !== b[i]).length;
+const shift = (at: number) => (value: number, i: number): number => (i === at ? (value + 0.5) % 1 : value);
+
+// Тасовка из одного зерна ломается перебором: угадал зерно — знаешь всё. Своё число у каждой
+// перестановки меняет не больше трёх карт и ни одной другой тайны.
+test('закрытое при раздаче не сходится к одному зерну: ни одно число случая не решает больше трёх карт', () => {
   const people = [0, 1].map((id) => ({ id, key: '', name: '', wish: null, seat: null, online: true, since: 0, gone: null }));
-  // Всё открытое — от одних и тех же чисел, меняется только то, из которого сделано закрытое.
-  const deal = (hidden: number): Game => {
-    const dice = [11, 12, 13, hidden];
-    return newParty(people, 4, () => dice.shift()!, 0, 1).party.game;
+  const deal = (change?: (value: number, i: number) => number): { game: Game; calls: number } => {
+    const { dice, calls } = counted(change);
+    return { game: newParty(people, 4, dice, 0, 1).party.game, calls: calls() };
   };
-  const a = deal(1), b = deal(2);
-  assert.deepEqual(a.zones, b.zones);
-  assert.deepEqual(a.districts.map((d) => d.open), b.districts.map((d) => d.open));
-  assert.equal(a.deck[0], b.deck[0]);
-  for (const hidden of [(g: Game) => g.deck, (g: Game) => g.inbox, (g: Game) => g.districts.map((d) => d.plan)]) {
-    assert.notDeepEqual(hidden(a), hidden(b));
-    assert.deepEqual([...hidden(a)].length, [...hidden(b)].length);
+  const base = deal(), plans = (g: Game) => g.districts.map((d) => d.plan);
+  const open = (g: Game): string => JSON.stringify([g.zones, g.districts.map((d) => [d.open, d.bans]), g.board, g.deck[0]]);
+  let hidden = 0;
+  for (let i = 0; i < base.calls; i++) {
+    const { game } = deal(shift(i));
+    if (open(game) !== open(base.game)) continue; // зерно видимой раздачи
+    const changed = [moved(game.deck, base.game.deck), moved(game.inbox, base.game.inbox), moved(plans(game), plans(base.game))];
+    if (changed.some(Boolean)) hidden++;
+    assert.ok(changed[0]! <= 3 && changed[1]! <= 3 && changed[2]! <= 1, `число ${i}: ${changed}`);
+    assert.ok(changed.filter(Boolean).length <= 1, `число ${i} решает сразу несколько тайн: ${changed}`);
   }
-  assert.deepEqual([...a.deck].sort(), [...b.deck].sort());
-  assert.deepEqual([...a.inbox].sort(), [...b.inbox].sort());
+  // Каждая карта и каждый план — от своего числа (часть перестановок одинаковых карт не видна).
+  assert.ok(hidden > (base.game.inbox.length + base.game.deck.length) / 2, `закрытое решают ${hidden} чисел`);
+});
+
+test('закрытое в ходе не выводится из видимого: новый план и перемешанный сброс — своими числами', async () => {
+  const { table, phones } = await seated(4, 4, 8), party = (await table.record()).party!, seat = phones[0]!.seat;
+  // Выезд на дело, которое выполняет личный план: кубик видят все, новый план — никто.
+  const c: Case = { id: 7777, habits: ['tail', 'moult'], thickness: 2, signs: 0 }, at = structuredClone(party);
+  Object.assign(at.game, { ask: { kind: 'turn', seat }, event: null, turn: { seat, actions: 2, signed: 0, specials: [], clean: true, refused: false, played: null } });
+  Object.assign(at.game.districts[seat]!, { plan: 'tail', planDone: at.game.rules.numbers.planCases - 1, open: [c], veto: {} });
+  const force = (...dice: number[]): Game => {
+    const after = answer(at, { kind: 'force', case: c.id }, () => true, () => dice.shift()!, 0);
+    assert.ok(typeof after !== 'string');
+    return after.game;
+  };
+  const sixes = [0, 1, 2, 3, 4, 5].map((n) => force(0.99, (n + 0.5) / 6)), plan = (g: Game) => g.districts[seat]!.plan;
+  assert.equal(new Set(sixes.map(plan)).size, 6, 'при том же кубике план — любой');
+  for (const g of sixes) assert.deepEqual(g.log, sixes[0]!.log);
+  assert.equal(plan(force(0.7, 0.1)), plan(force(0.99, 0.1)), 'от кубика план не зависит');
+
+  // «Входящие» кончились: сброс замешан, а следом открыты новые дела — они видны.
+  const take = structuredClone(party), pile = ['void', 'candy', 'trip', 'seize', 'certificate', 'backdate', 'void', 'candy', 'trip', 'seize'] as const;
+  Object.assign(take.game, { ask: { kind: 'take', seat }, turn: at.game.turn, inbox: [], discard: [...pile], quarter: 2 });
+  const blind = (at?: number): Game => {
+    const after = answer(take, { kind: 'take', place: null }, () => true, counted(at === undefined ? undefined : shift(at)).dice, 0);
+    assert.ok(typeof after !== 'string');
+    return after.game;
+  };
+  const cards = (g: Game): string[] => [g.districts[seat]!.hand[0]!.order, ...g.inbox], drawn = (g: Game) => JSON.stringify(g.log.filter((e) => e.kind === 'drawn'));
+  const base = blind();
+  assert.equal(cards(base).length, pile.length);
+  let mixed = 0;
+  for (let i = 0; i < pile.length - 1; i++) {
+    const g = blind(i), changed = moved(cards(g), cards(base));
+    if (changed) mixed++;
+    assert.ok(changed <= 3, `число ${i} двигает ${changed} карт`);
+    assert.equal(drawn(g), drawn(base), 'и ничего видимого');
+  }
+  assert.ok(mixed > 4);
 });
 
 // ── Ходы ──
@@ -233,9 +284,9 @@ test('сервер ходит той же act(): ответ места — ро�
   let p = party!;
   for (let i = 0; i < 60 && p.game.ask && !p.pay; i++) {
     const moves = legalMoves(p.game).filter((m) => m.kind !== 'consent' || m.answer === 'accept'), move = moves[below(random, moves.length)]!, state = i * 7919;
-    const after = answer(p, move, () => true, () => state, 0);
+    const same = createRandom(state), after = answer(p, move, () => true, () => next(same), 0);
     assert.ok(typeof after !== 'string');
-    assert.deepEqual(after.game, act({ ...p.game, random: { state } }, move));
+    assert.deepEqual(after.game, { ...act({ ...p.game, random: { state } }, move), random: { state: 0 } });
     p = after;
   }
 });
@@ -431,7 +482,7 @@ test('комната до партии: имена, участки, хозяин
 });
 
 test('хозяин ушёл — решает следующий; место в зале освобождается', async () => {
-  const table = new FakeRoom(), { create } = await import('../server/src/room.ts');
+  const table = new FakeRoom();
   const host = await new Phone(table, await create(table.env, 'ABCDEFGHJK', table.now)).join('А'), guest = await new Phone(table).join('Б');
   assert.ok(host.me.host && !guest.me.host);
   await host.say({ type: 'leave' });
@@ -477,10 +528,26 @@ test('мусор не роняет комнату и ничего не меня�
   assert.equal(old.peer!.closed!.code, 4001);
 });
 
-test('соединений в комнате — не больше предела', async () => {
-  const { table } = await seated(2, 2);
-  for (let i = 2; i < MAX_PEERS; i++) await new Phone(table).open();
-  assert.equal((await new Phone(table).open()).peer!.closed!.code, 4013);
+test('толпа чужих вернувшегося не удержит: уступает тот из них, кто пришёл раньше', async () => {
+  for (const away of [false, true]) {
+    const { table, phones } = await seated(2, 4, 3), [host, guest] = phones as [Phone, Phone];
+    await host.drop();
+    if (away) {
+      await guest.drop();
+      await table.wait(AWAY_MS * 5);
+    }
+    const crowd: Phone[] = [];
+    while (table.env.peers().length < MAX_PEERS) {
+      crowd.push(await new Phone(table).open());
+      table.now++;
+    }
+    await host.join();
+    assert.equal(host.peer!.closed, null);
+    assert.ok(host.me.online && host.state);
+    assert.deepEqual(crowd.map((p) => p.peer!.closed?.code), [4013, ...crowd.slice(1).map(() => undefined)]);
+    assert.equal(table.env.peers().length, MAX_PEERS);
+    if (!away) assert.equal(guest.peer!.closed, null, 'вошедших не трогают');
+  }
 });
 
 // ── Конец комнаты ──
@@ -498,10 +565,19 @@ test('брошенная комната удаляется сама и осво�
   assert.equal(phone.last('error')!.code, 'room');
   await alarm(table.env, table.now);        // лишний звонок после конца
 
-  const empty = new FakeRoom(), { create } = await import('../server/src/room.ts');
+  const empty = new FakeRoom();
   await create(empty.env, 'ABCDEFGHJK', empty.now);
-  await empty.wait(EMPTY_MS + 60_000);
-  assert.deepEqual(empty.released, ['ABCDEFGHJK']);
+  await empty.wait(UNUSED_MS - 60_000);
+  assert.deepEqual(empty.released, []);
+  await empty.wait(120_000);
+  assert.deepEqual(empty.released, ['ABCDEFGHJK'], 'никто не вошёл — место занимает недолго');
+
+  const hall = new FakeRoom(), host = await new Phone(hall, await create(hall.env, 'ABCDEFGHJK', hall.now)).join();
+  await host.drop();
+  await hall.wait(EMPTY_MS - 60_000);
+  assert.deepEqual(hall.released, []);
+  await hall.wait(120_000);
+  assert.deepEqual(hall.released, ['ABCDEFGHJK']);
 });
 
 test('комната прежнего вида кончается, а не ломается', async () => {
@@ -522,4 +598,85 @@ test('посреди партии без начала телефон проси�
   const { phones } = await seated(2, 2), random = createRandom(2);
   while (!phones[0]!.state!.log.from) { const p = phones.find((one) => one.asked)!; await p.move(anyMove(p, random)); }
   assert.equal(gameOf(null, phones[0]!.state as StateMessage), null);
+});
+
+test('пропавшие в зале места не держат: новый садится вместо того, кого нет дольше всех', async () => {
+  const table = new FakeRoom(3), host = await new Phone(table, await create(table.env, 'ABCDEFGHJK', table.now)).join('Хозяин');
+  const lost: Phone[] = [];
+  for (let i = 0; i < 5; i++) {
+    lost.push(await new Phone(table).join(`Пропал ${i}`));
+    await lost[i]!.drop();
+    await table.wait(1000);
+  }
+  const friend = await new Phone(table).join('Друг');
+  assert.equal(friend.last('error')!.code, 'closed', 'меньше минуты — ещё ждём');
+  await table.wait(AWAY_MS);
+  await friend.say({ type: 'join', name: 'Друг' });
+  assert.deepEqual(host.hall!.people.map((p) => p.name), ['Хозяин', 'Пропал 1', 'Пропал 2', 'Пропал 3', 'Пропал 4', 'Друг']);
+  // Пропавшие не мешают и выбрать поле поменьше, а пришедшие — мешают.
+  await host.say({ type: 'setup', players: 2 });
+  assert.deepEqual(host.hall!.people.map((p) => p.name), ['Хозяин', 'Друг']);
+  await new Phone(table).join('Третий');
+  await host.say({ type: 'setup', players: 2 });
+  assert.equal(host.last('error')!.text, 'Людей в комнате больше, чем участков');
+});
+
+test('вышедший после отчёта не держит ни места, ни участка', async () => {
+  const { table, phones } = await seated(6, 6, 5), random = createRandom(1);
+  while (!phones[0]!.game!.result) { const p = phones.find((one) => one.asked)!; await p.move(anyMove(p, random)); }
+  const gone = phones[5]!;
+  await gone.say({ type: 'me', face: 3 });
+  await gone.say({ type: 'leave' });
+  await phones[0]!.say({ type: 'me', face: 3 });
+  assert.equal(phones[0]!.last('error'), undefined);
+  const friend = await new Phone(table).join('Друг');
+  assert.equal(friend.last('error'), undefined);
+  await gone.join();
+  assert.equal(gone.last('error')!.text, 'Мест больше нет');
+  await phones[0]!.say({ type: 'start' });
+  assert.ok(friend.game && friend.hall!.people.length === 6);
+});
+
+test('вышли все — комнаты сразу нет', async () => {
+  const { table, phones } = await seated(2, 4);
+  await phones[0]!.say({ type: 'leave' });
+  assert.deepEqual(table.released, []);
+  await phones[1]!.say({ type: 'leave' });
+  assert.deepEqual(table.released, ['ABCDEFGHJK']);
+  assert.equal(table.storage.data.size, 0);
+  assert.equal(table.storage.alarmAt, null);
+});
+
+test('ошибка внутри хода: телефон узнаёт, партия прежняя, комната всё равно кончается в срок', async (t) => {
+  const errors = t.mock.method(console, 'error', () => {});
+  const { table, phones } = await seated(2, 4), record = await table.record();
+  delete (record.party!.game as Partial<Game>).queue; // запись прошлой сборки, а RECORD не подняли
+  await table.storage.put('room', record);
+  const before = table.storage.data.get('room'), phone = phones.find((p) => p.asked)!;
+  await phone.move(anyMove(phone, createRandom(1)));
+  assert.equal(phone.last('error')!.code, 'broken');
+  assert.equal(table.storage.data.get('room'), before);
+  assert.ok(errors.mock.callCount() > 0);
+  table.env.release = async () => { throw new Error('реестр молчит'); };
+  for (const p of phones) await p.drop();
+  await table.wait(ABANDONED_MS + 10 * 60_000);
+  assert.equal(table.storage.data.size, 0);
+});
+
+// Вид записи комнаты: поля и их род, списки — по первой записи. Что от партии к партии бывает пустым
+// или разным, — только именем поля.
+const VARY = ['log', 'ask', 'result', 'queue', 'event', 'zones', 'open', 'residents', 'hand', 'veto', 'owes'];
+function shapeOf(value: unknown, path = ''): string[] {
+  if (VARY.some((key) => path.endsWith(`.${key}`))) return [`${path}: —`];
+  if (Array.isArray(value)) return value.length && typeof value[0] === 'object' ? shapeOf(value[0], `${path}[]`) : [`${path}: список`];
+  if (value && typeof value === 'object') return Object.entries(value).flatMap(([key, inner]) => shapeOf(inner, `${path}.${key}`)).sort();
+  return [`${path}: ${value === null ? 'null' : typeof value}`];
+}
+
+test('вид записи комнаты сменился — вместе с ним RECORD', async () => {
+  const { table, phones } = await seated(2, 4, 1), random = createRandom(1);
+  while (phones[0]!.game!.ask!.kind !== 'turn') { const p = phones.find((one) => one.asked)!; await p.move(anyMove(p, random)); }
+  const record = await table.record(), shape = shapeOf(record), mark = createHash('sha256').update(shape.join('\n')).digest('hex').slice(0, 12);
+  assert.deepEqual([record.record, mark], [1, 'df23b72b5cf0'], `Запись комнаты другая, чем была. Начатые комнаты новый сервер не поймёт: подними RECORD в server/src/room.ts
+и запиши сюда новые числа. Пока сервер ни разу не выкладывали, хватит отпечатка. Сейчас в записи:\n${shape.join('\n')}`);
 });

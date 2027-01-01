@@ -89,7 +89,7 @@ export class Room extends DurableObject<Env> {
       storage: this.ctx.storage,
       peers: () => this.ctx.getWebSockets().filter((ws) => ws.readyState === WebSocket.READY_STATE_OPEN).map((ws) => this.peer(ws)),
       release: (code) => registryOf(this.env).release(code),
-      dice: () => crypto.getRandomValues(new Uint32Array(1))[0]!,
+      dice: () => crypto.getRandomValues(new Uint32Array(1))[0]! / 2 ** 32,
       newKey: () => [...crypto.getRandomValues(new Uint8Array(16))].map((byte) => byte.toString(16).padStart(2, '0')).join(''),
     };
   }
@@ -107,6 +107,7 @@ export class Room extends DurableObject<Env> {
       },
       person: () => mark().person,
       setPerson: (person, at) => ws.serializeAttachment({ person, at } satisfies Mark),
+      since: () => mark().at,
       lastSeen: () => Math.max(mark().at, this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? 0),
     };
     this.wrapped.set(ws, peer);

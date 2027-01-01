@@ -10,10 +10,12 @@ import {
 import { logSince, tableView } from '../../src/room/view.ts';
 import { answer, asked, botAnswer, newParty, type Dice, type Party, type Person } from './table.ts';
 
-// Без людей партия стоит; дольше этого — комната стирается. Не начатая и доигранная — скорее.
-export const ABANDONED_MS = 24 * 60 * 60_000, EMPTY_MS = 2 * 60 * 60_000;
+// Без людей партия стоит; дольше этого — комната стирается. Не начатая и доигранная — скорее, а
+// созданная и ни разу не открытая — совсем скоро: таких легко наделать.
+export const ABANDONED_MS = 24 * 60 * 60_000, EMPTY_MS = 2 * 60 * 60_000, UNUSED_MS = 15 * 60_000;
 // Пока кто-то на связи — так часто ищем замолчавших.
 export const CHECK_MS = 30_000;
+const RETRY_MS = 5 * 60_000;
 export const MAX_PEERS = 24;
 const MAX_PEOPLE = 6;
 
@@ -27,6 +29,7 @@ export interface RoomRecord {
   people: Person[];                         // в порядке прихода
   nextId: number;
   party: Party | null;
+  entered: boolean;                         // входил ли сюда хоть кто-то
   lastAt: number;                           // когда человек последний раз что-то сделал
 }
 
@@ -46,6 +49,7 @@ export interface Peer {
   close(code: number, reason: string): void;
   person(): number | null;
   setPerson(id: number, now: number): void;
+  since(): number;                          // когда подключилось, а вошедшее — когда вошло
   lastSeen(): number;
 }
 
@@ -78,7 +82,7 @@ function newPerson(room: RoomRecord, key: string, name: string, now: number): Pe
 
 export async function create(env: RoomEnv, code: string, now: number): Promise<string | null> {
   if (await load(env)) return null;
-  const room: RoomRecord = { record: RECORD, code, players: 4, people: [], nextId: 1, party: null, lastAt: now };
+  const room: RoomRecord = { record: RECORD, code, players: 4, people: [], nextId: 1, party: null, entered: false, lastAt: now };
   const { key } = newPerson(room, env.newKey(), '', now);
   await settle(env, room, now);
   return key;
@@ -91,14 +95,30 @@ export const isAlive = async (env: RoomEnv): Promise<boolean> => (await load(env
 export async function open(env: RoomEnv, peer: Peer, now: number): Promise<void> {
   const room = await current(env, now);
   if (!room) return gone(peer);
-  if (env.peers().length > MAX_PEERS) {
-    fail(peer, 'closed', TEXTS.crowd);
-    return peer.close(CLOSE_TOO_MANY, 'too many');
+  // Тесно — уступает чужой, который подключился раньше всех и так и не вошёл: вернувшегося толпа зевак
+  // не удержит. Вошедших больше, чем людей, не бывает.
+  const strangers = env.peers().filter((p) => p !== peer && p.person() === null).sort((a, b) => a.since() - b.since());
+  for (const p of strangers.slice(0, Math.max(0, env.peers().length - MAX_PEERS))) {
+    fail(p, 'closed', TEXTS.crowd);
+    p.close(CLOSE_TOO_MANY, 'too many');
   }
   send(peer, hallView(room, null));
 }
 
+const report = (where: string, error: unknown): void => console.error(`Комната, ${where}:`, error instanceof Error ? error.stack : error);
+
+// Ошибка внутри хода случается до записи: в хранилище партия прежняя, а телефон узнаёт, что ответ не
+// принят.
 export async function message(env: RoomEnv, peer: Peer, raw: string, now: number): Promise<void> {
+  try {
+    await receive(env, peer, raw, now);
+  } catch (error) {
+    report('сообщение', error);
+    fail(peer, 'broken', TEXTS.broken);
+  }
+}
+
+async function receive(env: RoomEnv, peer: Peer, raw: string, now: number): Promise<void> {
   if (raw === PING) return sendText(peer, PONG);       // обычно отвечает сама платформа (index.ts)
   if (raw.length > MAX_MESSAGE) {
     fail(peer, 'request', TEXTS.tooBig);
@@ -121,6 +141,7 @@ export async function message(env: RoomEnv, peer: Peer, raw: string, now: number
   if (msg.type !== 'leave') return settle(env, touched(room, me, now), now, { hall: true, restart: msg.type === 'start' });
   const mine = env.peers().filter((p) => p.person() === me.id);
   for (const p of mine) p.close(CLOSE_ENDED, 'left');
+  if (!staying(room).length) return erase(env, room); // вышли все: ждать некого
   return settle(env, room, now, { hall: true });
 }
 
@@ -136,6 +157,16 @@ export async function close(env: RoomEnv, peer: Peer, now: number): Promise<void
 // Будильник один на всё: стереть брошенную, найти пропавших молча, отдать боту место ушедшего. Может
 // сработать раньше срока и повторно.
 export async function alarm(env: RoomEnv, now: number): Promise<void> {
+  try {
+    await round(env, now);
+  } catch (error) {
+    // Без будильника сломанная комната не удалилась бы никогда.
+    report('будильник', error);
+    await env.storage.setAlarm(now + RETRY_MS);
+  }
+}
+
+async function round(env: RoomEnv, now: number): Promise<void> {
   const room = await current(env, now);
   if (!room) return;
   const { people, party } = room, before = JSON.stringify(people);
@@ -167,6 +198,19 @@ function touched(room: RoomRecord, me: Person, now: number): RoomRecord {
   return room;
 }
 
+// Кто ещё держит место: вышедший после отчёта остаётся в списке только ради имени в нём.
+const staying = ({ people }: RoomRecord): Person[] => people.filter((p) => p.gone !== 'left');
+
+// Чтобы вне партии было не больше limit человек: освободить места тех, кого давно нет на связи,
+// начиная с пропавшего раньше. Ложь — и без них тесно.
+function makeRoom(room: RoomRecord, limit: number): boolean {
+  const extra = staying(room).length - limit, lost = staying(room).filter((p) => p.gone && !p.online).sort((a, b) => a.since - b.since);
+  if (extra > lost.length) return false;
+  const out = lost.slice(0, Math.max(0, extra));
+  room.people = room.people.filter((p) => !out.includes(p));
+  return true;
+}
+
 // ── Вход ──
 
 async function join(env: RoomEnv, room: RoomRecord, peer: Peer, msg: Record<string, unknown>, now: number): Promise<void> {
@@ -174,14 +218,16 @@ async function join(env: RoomEnv, room: RoomRecord, peer: Peer, msg: Record<stri
   if (msg.key !== undefined) {
     const known = room.people.find((p) => p.key === msg.key);
     if (!known) return fail(peer, 'key', TEXTS.noKey);
+    // Вышел после отчёта, а на его место уже пришли.
+    if (known.gone === 'left' && stageOf(room) !== 'play' && !makeRoom(room, MAX_PEOPLE - 1)) return fail(peer, 'closed', TEXTS.full);
     me = known;
     // Место открыто одно: прежняя вкладка или телефон закрываются.
     for (const p of env.peers()) if (p !== peer && p.person() === me.id) p.close(CLOSE_REPLACED, 'joined elsewhere');
   } else {
     if (stageOf(room) === 'play') return fail(peer, 'closed', TEXTS.playing);
-    if (room.people.length >= MAX_PEOPLE) return fail(peer, 'closed', TEXTS.full);
+    if (!makeRoom(room, MAX_PEOPLE - 1)) return fail(peer, 'closed', TEXTS.full);
     me = newPerson(room, env.newKey(), '', now);
-    room.players = Math.max(room.players, room.people.length) as Players;
+    room.players = Math.max(room.players, staying(room).length) as Players;
   }
   if (msg.name !== undefined) me.name = nameOf(msg.name);
   // Комната стояла пустой — остальным снова даётся время вернуться: связь могла пропасть у всех.
@@ -190,6 +236,7 @@ async function join(env: RoomEnv, room: RoomRecord, peer: Peer, msg: Record<stri
     if (room.party) room.party.askedAt = now;
   }
   me.online = true;
+  room.entered = true;
   peer.setPerson(me.id, now);
   send(peer, { type: 'welcome', key: me.key });
   await settle(env, touched(room, me, now), now, { hall: true, joined: peer });
@@ -221,13 +268,14 @@ function request(env: RoomEnv, room: RoomRecord, me: Person, msg: Record<string,
     case 'setup':
       if (!host) return TEXTS.hostOnly;
       if (stage === 'play') return TEXTS.notNow;
-      if (!Number.isInteger(msg.players) || !TABLES[msg.players as Players] || (msg.players as number) < room.people.length) return TEXTS.strange;
+      if (!Number.isInteger(msg.players) || !TABLES[msg.players as Players]) return TEXTS.strange;
+      if (!makeRoom(room, msg.players as number)) return TEXTS.crowded;
       room.players = msg.players as Players;
       return null;
     case 'start': {
       if (!host) return TEXTS.hostOnly;
       if (stage === 'play') return TEXTS.notNow;
-      room.people = room.people.filter((p) => p.gone !== 'left');
+      room.people = staying(room);
       const { party, seats } = newParty(room.people, room.players, env.dice, now, (room.party?.n ?? 0) + 1);
       room.party = party;
       room.people.forEach((p, i) => { p.seat = seats[i]!; });
@@ -235,7 +283,7 @@ function request(env: RoomEnv, room: RoomRecord, me: Person, msg: Record<string,
     }
     case 'leave':
       if (stage === 'hall') room.people = room.people.filter((p) => p !== me);
-      else Object.assign(me, { online: false, since: now, gone: 'left' });
+      else Object.assign(me, { online: false, since: now, gone: 'left', wish: null });
       return null;
     default:
       return TEXTS.strange;
@@ -319,20 +367,25 @@ function nextAlarm(room: RoomRecord, now: number): number {
   return Math.min(...times);
 }
 
-const lifeOf = (room: RoomRecord): number => (stageOf(room) === 'play' ? ABANDONED_MS : EMPTY_MS);
+const lifeOf = (room: RoomRecord): number => (!room.entered ? UNUSED_MS : stageOf(room) === 'play' ? ABANDONED_MS : EMPTY_MS);
 
 // Комната, если она ещё есть: срок вышел или запись прежнего вида — стереть и сказать всем.
 async function current(env: RoomEnv, now: number): Promise<RoomRecord | null> {
   const room = await load(env);
   if (!room || (room.record === RECORD && now - room.lastAt < lifeOf(room))) return room;
+  await erase(env, room);
+  return null;
+}
+
+async function erase(env: RoomEnv, room: RoomRecord): Promise<void> {
   await env.storage.deleteAlarm();
   await env.storage.deleteAll();
   for (const peer of env.peers()) {
     send(peer, { type: 'ended', text: TEXTS.ended });
     peer.close(CLOSE_ENDED, 'room ended');
   }
-  await env.release(room.code);
-  return null;
+  // Реестр не ответил — не беда: у предела он сам спросит, жива ли комната.
+  await env.release(room.code).catch((error: unknown) => report('реестр', error));
 }
 
 // ── Сообщения ──
