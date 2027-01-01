@@ -1,0 +1,25 @@
+# Сервер комнат и страница игры на одном адресе Cloudflare (У-36). Выкладка — .github/workflows/server.yml
+# по слиянию в main; секретов здесь нет и серверу они не нужны.
+name = "otdel-ubytiya"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+# Страница — сборка Vite. Запросы к ней бесплатны и Worker не будят: ему достаётся только /api/
+[assets]
+directory = "../dist"
+binding = "ASSETS"
+run_worker_first = ["/api/*"]
+
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "Room"
+
+[[durable_objects.bindings]]
+name = "REGISTRY"
+class_name = "Registry"
+
+# На бесплатном плане объекты бывают только на SQLite
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Room", "Registry"]

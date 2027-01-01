@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "types": "tsc --noEmit",
+    "types": "tsc --noEmit && tsc --noEmit -p server",
     "test": "npm run types && node --test",
     "build": "npm run types && vite build",
     "web": "node tools/web.mjs",
@@ -13,14 +13,20 @@
     "shots": "npm run build && node tools/shots.mjs",
     "etalon": "python3 tools/sim.py --etalon",
     "bots": "node tools/bots.mjs",
+    "server:build": "npm run build && wrangler deploy --dry-run --config server/wrangler.toml --outdir server/dist",
+    "server:local": "npm run build && wrangler dev --config server/wrangler.toml --ip 0.0.0.0 --port 8787",
+    "server:smoke": "npm run build && node tools/room-smoke.mjs",
+    "server:deploy": "wrangler deploy --config server/wrangler.toml",
     "android": "npm run build && cap sync android",
     "android:open": "cap open android"
   },
   "devDependencies": {
     "@capacitor/cli": "8.5.3",
+    "@cloudflare/workers-types": "^5.20261229.1",
     "@types/node": "^22.0.0",
     "typescript": "^7.1.2",
-    "vite": "^8.4.6"
+    "vite": "^8.4.6",
+    "wrangler": "^4.177.0"
   },
   "dependencies": {
     "@capacitor/android": "8.5.3",

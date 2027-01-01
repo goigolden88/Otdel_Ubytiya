@@ -29,7 +29,7 @@ export interface Decisions {
 }
 
 // Половина ходов наугад — мерка для расчёта, а не сосед по столу.
-const STYLES: readonly BotStyle[] = (Object.keys(BOTS) as BotStyle[]).filter((style) => style !== 'novice');
+export const STYLES: readonly BotStyle[] = (Object.keys(BOTS) as BotStyle[]).filter((style) => style !== 'novice');
 
 // own — участок, который человек выбрал сам; null — какой выпадет. options — другие ответы
 // развилок на эту партию: их дают только проверки — партии без расписок и без приказов.

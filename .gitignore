@@ -4,3 +4,4 @@ dist-web/
 shots/
 __pycache__/
 .DS_Store
+.wrangler/
