@@ -219,6 +219,7 @@ export function gameScreen(party: Party, does: FieldDoes, hints: Hints | null = 
     lock();
     skipping = all;
     become(next);
+    if (sheet.step() === 'pay') sheet.close(); // ответ о печати принят, а дальше — то, что ждало за ним
     if (then && unsettled(next)) {
       if (sheet.step()) sheet.close();
       answered();

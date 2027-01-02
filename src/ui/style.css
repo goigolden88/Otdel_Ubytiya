@@ -319,3 +319,5 @@ summary { padding: 0.75rem 0; font-size: 1.125rem; font-weight: 700; cursor: poi
 .room-note .plain { color: var(--sheet); border-color: var(--sheet); }
 /* Ответ ушёл на сервер или связи нет: кнопки закрыты. Обычно это миг — бледнеют они не сразу. */
 .field.locked > .panel button, .field.locked > .bar button, .field.locked .sheet button { opacity: 0.5; transition: opacity 0.2s 0.4s; }
+/* Кого ждём и «Начать» видно сразу, а зал листается над ними. */
+.hall-start { position: sticky; bottom: 0; z-index: 1; display: grid; padding: 0.5rem 0; background: var(--sheet); border-top: 2px solid var(--ink); }

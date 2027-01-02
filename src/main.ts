@@ -79,6 +79,7 @@ let roomView = newView();
 let page: 'party' | 'report' | 'hall' = 'party'; // что показать, когда партия есть
 let started: Party | null = null;           // партия, с которой начат показ
 let shownRoom = '';                         // что из комнаты нарисовано: поле живёт само, прочее — заново
+let shownLook = '';                         // …и по каким сведениям
 let making = false, refused = '', told = '';
 const note = el('div', 'room-note');
 note.id = 'roomNote';
@@ -158,6 +159,10 @@ function roomChanged(): void {
   if (drawn !== 'room') return;
   const is = roomPage();
   if (is === 'field' && shownRoom === 'field') return;
+  // Прислали то же самое — не перерисовывать: кнопка ушла бы из-под пальца.
+  const look = JSON.stringify([is, room.phase(), room.failed(), room.text(), room.hall()]);
+  if (is === shownRoom && look === shownLook) return;
+  shownLook = look;
   redraw();
 }
 

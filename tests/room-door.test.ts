@@ -72,6 +72,7 @@ test('адреса: страница — странице, комнаты — к
   await ask('/'); assert.deepEqual(calls, ['page']);
   await ask('/apiary'); assert.deepEqual(calls, ['page']);
   const created = await ask(`${ROOMS_PATH}?v=${PROTOCOL_VERSION}`, { method: 'POST' });
+  assert.equal(created.headers.get('Access-Control-Allow-Origin'), '*', 'приложение открыто не с этого адреса');
   assert.deepEqual(await created.json(), { v: PROTOCOL_VERSION, code, key: 'ключ' });
   assert.equal((await ask(`${ROOMS_PATH}?v=0`, { method: 'POST' })).status, 400);
   assert.equal((await ask(ROOMS_PATH)).status, 405);

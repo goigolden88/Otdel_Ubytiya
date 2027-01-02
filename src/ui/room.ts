@@ -151,8 +151,8 @@ export function hallScreen(room: Session, server: string, told: string, advised:
     el('h2', '', 'Кто пришёл'), people(hall.people.filter((one) => here.includes(one)), here.indexOf(me)),
     el('h2', '', 'Сколько участков'), ...(me.host ? [sizes] : []), summary, filled,
     el('h2', '', 'Ваш участок'), lands, adviser.node,
+    el('div', 'hall-start', ...(me.host ? [button('startRoom', stage === 'over' ? 'Ещё партия' : 'Начать', 'main', does.start)] : [wait])),
     el('div', 'actions',
-      ...(me.host ? [button('startRoom', stage === 'over' ? 'Ещё партия' : 'Начать', 'main', does.start)] : [wait]),
       ...(does.report ? [button('toReport', 'Годовой отчёт', 'plain', does.report)] : []),
       button('rules', 'Правила', 'plain', does.rules), button('leaveRoom', 'Выйти из комнаты', 'plain', does.leave)));
 }

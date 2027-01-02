@@ -37,4 +37,4 @@
 - **Развилки** внутри задачи — тексты, вид, поведение ботов — решать самому и назвать в отчёте
 - **Данные:** личных нет. Ключи и токены в сборку и репо не класть (`android/app/debug.keystore` — общий пробный ключ, не секрет)
 - **Отчёт** — в описании PR по шаблону Штаба; Журнал и План агент не правит
-- **После слияния** ничего не выкатывается само: `https://github.com/goigolden88/Otdel_Ubytiya/actions/workflows/android.yml` → Run workflow (или сессия Штаба) → APK и файл для компьютера на `https://github.com/goigolden88/Otdel_Ubytiya/releases`
+- **После слияния** страница и сервер комнат выкатываются сами (`server.yml`, «Выкладка игры и комнат») на `https://otdel-ubytiya.goigolden88.workers.dev`: тесты, сборка, партия по сети — и Cloudflare. APK и файл для компьютера — кнопкой: `https://github.com/goigolden88/Otdel_Ubytiya/actions/workflows/android.yml` → Run workflow (или сессия Штаба) → `https://github.com/goigolden88/Otdel_Ubytiya/releases`

@@ -22,7 +22,7 @@ function wires() {
     }
   };
 }
-const setNet = (game, up) => game.page.evaluate((on) => {
+export const setNet = (game, up) => game.page.evaluate((on) => {
   window.__down = !on;
   if (!on) window.__wires[window.__wires.length - 1].close();
 }, up);
@@ -83,12 +83,14 @@ export async function act(game) {
 // Играют, пока не сбудется done(состояния); никто не может ходить долго — комната встала.
 export async function playUntil(games, done, ms = 240_000) {
   const end = Date.now() + ms;
-  let movedAt = Date.now();
+  let movedAt = Date.now(), was = '';
   for (;;) {
     const all = await Promise.all(games.map(now));
     if (await done(all)) return all;
-    const moved = await Promise.all(games.map(act));
-    if (moved.some(Boolean)) movedAt = Date.now();
+    await Promise.all(games.map(act));
+    // Кнопки нажимаются, а на экранах то же самое — тоже «стоит».
+    const is = JSON.stringify(all);
+    if (is !== was) [movedAt, was] = [Date.now(), is];
     if (Date.now() - movedAt > 20_000) throw new Error(`комната стоит: ${JSON.stringify(all)}`);
     if (Date.now() > end) throw new Error('партия в комнате не уложилась в срок');
     await sleep(25);

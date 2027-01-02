@@ -5,13 +5,13 @@ import { test } from 'node:test';
 import { ME, sit } from '../src/party.ts';
 import { codeFrom, hashOf, linkOf, serverOf, socketUrl, spelled } from '../src/room/address.ts';
 import { roomMemory } from '../src/room/memory.ts';
-import { AWAY_MS, CLOSE_REPLACED, type RoomMove } from '../src/room/protocol.ts';
+import { AWAY_MS, CLOSE_REPLACED, IDLE_MS, type RoomMove } from '../src/room/protocol.ts';
 import { enter, guestsOf, type Session, type Socket } from '../src/room/session.ts';
 import { legalMoves } from '../src/rules/moves.ts';
 import { createRandom, type Random } from '../src/rules/random.ts';
 import type { Game } from '../src/rules/types.ts';
 import { gameScreen } from '../src/ui/game.ts';
-import { hallScreen } from '../src/ui/room.ts';
+import { hallScreen, noteOf } from '../src/ui/room.ts';
 import { byGender, chief, shortName } from '../src/ui/words.ts';
 import * as room from '../server/src/room.ts';
 import { installClock, installDom, show } from './dom.ts';
@@ -238,6 +238,36 @@ test('ход уходит один раз: до ответа кнопки зак
   if (!one.wire.sent.length) page.press('endAnyway');
   await one.deliver();
   assert.notEqual(one.game, turn, 'ответ принят — поле пошло дальше');
+  clock.stop();
+  finish(all);
+});
+
+test('молчал с открытым окном — ответил бот: окно о прошлом закрыто, сказано об этом; «Я здесь» — снова сам', async () => {
+  const clock = installClock(), { table, all } = await party(['Аня', 'Борис'], 3, 4), random = createRandom(3);
+  while (!all.some((one) => one.game.ask?.kind === 'turn' && one.session.asked())) {
+    const one = all.find((each) => each.session.asked())!;
+    one.session.party()!.link!.send(reply(one.game, random));
+    await one.deliver();
+    for (const each of all) each.catchUp();
+  }
+  const one = all.find((each) => each.session.asked())!, mine = one.session.party()!, was = one.game;
+  mine.read = was.quarter;
+  sitAs(one);
+  const page = show(gameScreen(mine, does));
+  clock.pass(3000);
+  page.press('place-d' + ME);
+  const raid = ['folder', 'meeting-0'].find((id) => page.can(id));
+  assert.ok(raid, 'есть чем открыть окно');
+  page.press(raid);
+  assert.ok(page.has('window'));
+  await table.wait(IDLE_MS + 60_000);
+  assert.notEqual(one.game, was);
+  assert.ok(!page.has('window') || page.html().includes('"step":"card"'), 'окна прошлого вопроса нет');
+  const note = (): string => noteOf(one.session, false, { here: () => one.session.say({ type: 'back' }), read() {}, party() {} })?.words ?? '';
+  assert.match(note(), /за вас ходит бот/);
+  one.session.say({ type: 'back' });
+  await one.deliver();
+  assert.equal(note(), '');
   clock.stop();
   finish(all);
 });

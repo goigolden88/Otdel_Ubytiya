@@ -255,8 +255,8 @@ export function board(does: BoardDoes): Board {
   function awayTag(seat: number, k: number): SVGGElement[] {
     const away = GUESTS[seat]?.away;
     if (!away) return [];
-    const words = AWAY[away], width = words.length * 6.6 + 10, node = at(105 - (width * k) / 2, 20 + 8 * k, k, group('away',
-      svg('path', { class: 'pill-fill', d: box(-width / 2, -8.5, width, 17) }), text('label strong', 0, 4.2, 12, words, 'middle')));
+    const words = AWAY[away], width = words.length * 7.5 + 10, node = at(105 - (width * k) / 2, 20 + 8 * k, k, group('away',
+      svg('path', { class: 'pill-fill', d: box(-width / 2, -8.5, width, 17) }), text('label strong', 0, 4.8, 13.8, words, 'middle')));
     return [node];
   }
 
