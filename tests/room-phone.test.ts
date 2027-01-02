@@ -11,6 +11,7 @@ import { legalMoves } from '../src/rules/moves.ts';
 import { createRandom, type Random } from '../src/rules/random.ts';
 import type { Game } from '../src/rules/types.ts';
 import { gameScreen } from '../src/ui/game.ts';
+import { fromSeat, layout } from '../src/ui/map/layout.ts';
 import { hallScreen, noteOf } from '../src/ui/room.ts';
 import { byGender, chief, shortName } from '../src/ui/words.ts';
 import * as room from '../server/src/room.ts';
@@ -153,6 +154,19 @@ test('память о комнатах: ключ по коду, свежая —
   }
 });
 
+test('карта повёрнута к своему участку: он внизу, а по кругу — те же соседи', () => {
+  for (const wide of [false, true]) {
+    for (const n of [3, 4, 5, 6]) {
+      const base = wide ? layout(1000, 745, true, n - 1, 3) : layout(360, 470, false, n - 1, 3);
+      for (let me = 0; me < n; me++) {
+        const { districts } = fromSeat(base, me);
+        assert.equal(districts.reduce((low, one, seat) => (one.y > districts[low]!.y ? seat : low), 0), me);
+        assert.equal(districts[(me + 1) % n], base.districts[1]);
+      }
+    }
+  }
+});
+
 test('имена за столом: одинаковые различает номер, род — по имени, без имени — начальник участка', () => {
   const person = (name: string, seat: number, more = {}) => ({ name, seat, wish: null, host: false, online: true, bot: false, ...more });
   const guests = guestsOf({ players: 5, people: [person('Саша', 3), person('Саша', 1, { online: false }), person('Лена', 0, { bot: true }), person('', 4)] });
@@ -271,6 +285,47 @@ test('молчал с открытым окном — ответил бот: о�
   await one.deliver();
   assert.equal(note(), '');
   clock.stop();
+});
+
+test('просьба с карты: сосед хочет печать — спросили просившего, ответил — окно закрыто и сказан итог', async () => {
+  for (const pay of [true, false]) {
+    const clock = installClock(), { all } = await party(['Аня', 'Борис'], 2, 6), random = createRandom(9);
+    // Мой ход, и есть кого попросить: сосед — человек, печать у меня есть.
+    const offer = (one: Player) => (one.session.asked() && one.game.ask!.kind === 'turn' && one.game.districts[one.session.seat()]!.seals > 0
+      ? legalMoves(one.game).flatMap((m) => (m.kind === 'move' && !m.note && m.to < 2 ? [m] : []))[0] : undefined);
+    let n = 0;
+    while (!all.some(offer)) {
+      assert.ok(++n < 400, 'такого хода не случилось');
+      const one = all.find((each) => each.session.asked())!;
+      one.session.party()!.link!.send(reply(one.game, random));
+      await one.deliver();
+      for (const each of all) each.catchUp();
+    }
+    const one = all.find(offer)!, host = all.find((each) => each !== one)!, { case: id, to } = offer(one)!, { contracts } = one.game.districts[one.session.seat()]!;
+    one.session.party()!.read = one.game.quarter;
+    sitAs(one);
+    const page = show(gameScreen(one.session.party()!, does));
+    clock.pass(3000);
+    page.press(`piece-${id}`);
+    clock.pass(1000);
+    page.press(`go-move-${to}`);
+    clock.pass(1000);
+    if (page.has('dealGo')) page.press('dealGo');
+    await one.deliver();
+    assert.match(page.text('turnLine'), /принять ли зверя/);
+    host.catchUp();
+    host.session.party()!.link!.send({ kind: 'consent', answer: 'fee' });
+    await host.deliver();
+    assert.ok(page.has('giveSeal'), 'спрашивают просившего');
+    clock.pass(1000);
+    page.press(pay ? 'giveSeal' : 'keepSeal');
+    await one.deliver();
+    assert.ok(!page.has('window'), 'окно закрылось');
+    assert.equal(one.game.districts[one.session.seat()]!.contracts, contracts + Number(pay));
+    assert.match(page.text('turnLine'), pay ? /Договор №/ : /Сосед отказал/);
+    clock.stop();
+    for (const each of all) each.session.close();
+  }
 });
 
 test('обрыв: возвращается сам, с ключом, на то же место; ходить без связи нельзя', async () => {

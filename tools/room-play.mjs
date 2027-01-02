@@ -251,7 +251,11 @@ async function scenes(browser, url, step) {
   });
   await step('своя партия на телефоне цела, в комнату можно вернуться с титула', async () => {
     same(await lena.page.evaluate(() => localStorage.getItem('ou_game')), solo, 'запись своей партии');
-    await lena.click('#leave');
+    // У Лены может ждать окно: «Назад» закрывает его или ведёт на титул сразу.
+    for (let i = 0; i < 5 && !(await lena.has('#resume')); i++) {
+      await lena.page.evaluate(() => history.back());
+      await sleep(200);
+    }
     await lena.see('#resume');
     same(await lena.page.evaluate(() => location.hash), '', 'код в адресе титула');
     await lena.click('#resume');
