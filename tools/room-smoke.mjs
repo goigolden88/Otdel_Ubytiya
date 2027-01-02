@@ -2,29 +2,12 @@
 // сети до отчёта — с обрывом посреди. Игра должна быть собрана (npm run server:smoke собирает сам).
 // Порт — ROOM_PORT; итог — код выхода.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { PING, PONG, PROTOCOL_VERSION, ROOMS_PATH } from '../src/room/protocol.ts';
 import { askedSeat, gameOf } from '../src/room/view.ts';
 import { advise } from '../src/rules/advice.ts';
+import { startRooms } from './room-server.mjs';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const PORT = Number(process.env.ROOM_PORT ?? 8797), HOST = `127.0.0.1:${PORT}`;
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
-const state = fs.mkdtempSync(path.join(os.tmpdir(), 'komnata-'));
-
-const server = spawn(process.execPath, [
-  path.join(ROOT, 'node_modules/wrangler/bin/wrangler.js'), 'dev', '--config', path.join(ROOT, 'server/wrangler.toml'),
-  '--ip', '127.0.0.1', '--port', String(PORT), '--inspector-port', String(PORT + 1000), '--persist-to', state, '--show-interactive-dev-session=false',
-], { cwd: ROOT, detached: true, env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
-let log = '';
-for (const pipe of [server.stdout, server.stderr]) pipe.on('data', (chunk) => { log += chunk; });
-const stop = () => {
-  try { process.kill(-server.pid, 'SIGTERM'); } catch { /* уже остановлен */ }
-};
 
 class Phone {
   constructor(code, key) { Object.assign(this, { code, key, game: null, state: null, hall: null, errors: [], closed: null, pongs: 0 }); }
@@ -54,8 +37,10 @@ async function until(done, what, ms = 15_000) {
   throw new Error(`не дождались: ${what}`);
 }
 
+let rooms = null, HOST = '';
 try {
-  await until(() => fetch(`http://${HOST}/`).then((r) => r.ok, () => false), 'сервер', 60_000);
+  rooms = await startRooms();
+  HOST = rooms.host;
   const page = await (await fetch(`http://${HOST}/`)).text();
   assert.match(page, /<title>Отдел убытия<\/title>/, 'страница — с того же адреса');
   const script = /src="(\/assets\/[^"]+\.js)"/.exec(page)[1];
@@ -101,12 +86,10 @@ try {
   assert.equal(code, 4004);
   console.log(`Комната работает: партия вчетвером, двое людей, ${moves} ответов, победило место ${host.game.result.winner}`);
 } catch (error) {
-  console.error(log.split('\n').slice(-40).join('\n'));
+  if (rooms) console.error(rooms.log());
   console.error(error);
   process.exitCode = 1;
 } finally {
-  stop();
-  await new Promise((done) => { if (server.exitCode !== null || server.signalCode) done(); else server.once('exit', done); setTimeout(done, 5000); });
-  fs.rmSync(state, { recursive: true, force: true });
+  await rooms?.close();
   process.exit();
 }

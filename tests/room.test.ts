@@ -20,7 +20,7 @@ const TABLE = ['players', 'faces', 'quarter', 'event', 'board', 'discard', 'zone
 const DISTRICT = ['bans', 'open', 'residents', 'seals', 'points', 'departed', 'streak', 'contracts', 'folders', 'doors', 'forced', 'veto', 'fewerActions',
   'hosted', 'owes', 'branded', 'plan', 'planDone', 'safe', 'hand'];
 const SHAPE: Record<Sent['type'], string[]> = {
-  hall: ['stage', 'players', 'people', 'you'], welcome: ['key'], state: ['n', 'you', 'table', 'log', 'rules'], error: ['code', 'text'], ended: ['text'],
+  hall: ['stage', 'players', 'people', 'you'], welcome: ['key', 'stood'], state: ['n', 'you', 'table', 'log', 'rules'], error: ['code', 'text'], ended: ['text'],
 };
 const NEVER = ['seed', 'random', 'deck', 'words', 'word', 'styles', 'style', 'nextCase', 'dice', 'key', 'since'];
 
@@ -501,10 +501,54 @@ test('без ключа в чужую партию не войти и не сх�
   }
   await stranger.say({ type: 'join', key: 'наугад' });
   assert.equal(stranger.last('error')!.code, 'key');
-  await stranger.say({ type: 'join' });
-  assert.equal(stranger.last('error')!.code, 'closed');
   assert.equal(stranger.last('state'), undefined);
   for (const msg of stranger.all) assert.deepEqual(leaks(msg, null, phones.map((p) => p.key!)), []);
+});
+
+test('опоздавший садится на место бота и ходит сам; ботов нет — на место вышедшего, а пропавшего ждут', async () => {
+  const { table, phones } = await seated(2, 4, 3), before = (await table.record()).party!, taken = phones.map((p) => p.seat);
+  const late = await new Phone(table).join('Опоздавший');
+  assert.equal(late.hall!.stage, 'play');
+  assert.ok(!taken.includes(late.seat), 'чужого места ему не дали');
+  assert.equal(late.state!.log.from, 0);
+  assert.equal(late.last('welcome')!.stood, undefined);
+  for (const msg of late.all) assert.deepEqual(leaks(msg, late.seat, phones.map((p) => p.key!)), []);
+  const { party } = await table.record();
+  assert.deepEqual([party!.styles[late.seat], party!.game.words![late.seat]], ['mixed', 'honest']);
+  assert.deepEqual({ ...party!.game, words: before.game.words }, before.game, 'партия та же');
+  const random = createRandom(5);
+  const turnOf = async (phone: Phone): Promise<void> => { while (!phone.asked) { const one = [...phones, late].find((p) => p.peer && p.asked)!; await one.move(anyMove(one, random)); } };
+  await turnOf(late);
+  const { n } = late.state!;
+  await late.move(anyMove(late, random));
+  assert.equal(late.last('error'), undefined);
+  assert.ok(late.state!.n > n, 'его ответ принят');
+
+  const fourth = await new Phone(table).join('Четвёртый');
+  const full = await new Phone(table).join('Лишний');
+  assert.equal(full.last('error')!.code, 'closed', 'ботов больше нет');
+  await phones[1]!.drop();
+  await table.wait(AWAY_MS + 60_000);
+  assert.equal((await new Phone(table).join('Лишний')).last('error')!.code, 'closed', 'пропавший место держит');
+  const seat = fourth.seat;
+  await fourth.say({ type: 'leave' });
+  const fifth = await new Phone(table).join('Пятый');
+  assert.equal(fifth.seat, seat, 'вышедший место освободил');
+  fourth.all = [];
+  await fourth.join();
+  assert.equal(fourth.last('error')!.code, 'key', 'его ключ больше не действует');
+});
+
+test('вернулся, а за него ходил бот, — ему об этом сказано; пропал на миг — нечего и говорить', async () => {
+  const { table, phones: [host, guest] } = await seated(2, 3);
+  await guest!.drop();
+  await guest!.join();
+  assert.equal(guest!.last('welcome')!.stood, undefined);
+  await guest!.drop();
+  await table.wait(AWAY_MS + 31_000);
+  assert.ok(host!.hall!.people[1]!.bot);
+  await guest!.join();
+  assert.equal(guest!.last('welcome')!.stood, true);
 });
 
 test('мусор не роняет комнату и ничего не меняет', async () => {

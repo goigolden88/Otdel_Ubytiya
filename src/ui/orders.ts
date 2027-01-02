@@ -4,8 +4,8 @@
 
 import { COURT } from '../data/court.ts';
 import { ORDERS, type OrderKind } from '../data/orders.ts';
-import { ME, myTakeAsk, type Party } from '../party.ts';
-import { act } from '../rules/game.ts';
+import { ME, myTakeAsk, type After, type Party } from '../party.ts';
+import type { RoomMove } from '../room/protocol.ts';
 import { whyNot } from '../rules/moves.ts';
 import type { Game, LogEntry, Move } from '../rules/types.ts';
 import { handView } from '../rules/view.ts';
@@ -36,7 +36,7 @@ const longClass = (look: string, list: readonly OrderKind[]): string =>
   (list.some((kind) => cardOf(kind).title.split(' ').some((word) => word.length > LONG_WORD)) ? `${look} long` : look);
 
 export interface TakeDoes {
-  become(next: Game): void;                 // партия изменилась
+  go(move: RoomMove, after: After, then: () => void): void; // мой ответ; then — когда он сделан
   taken(words: string): void;               // приказ на руке; words — какой
   title(): void;
   advised(): Move | null;                   // смотрят: что возьмёт советчик
@@ -45,11 +45,12 @@ export interface TakeDoes {
 // «Назад» ведёт на титул, а вопрос ждёт: не взять нельзя.
 export function takeWindow(party: Party, sheet: Sheet, does: TakeDoes): { resume(): void } {
   function take(place: number | null): void {
-    const g = party.game, next = act(g, { kind: 'take', place });
-    does.become(next);
-    sheet.close();
-    const { secret } = handView(next, ME, ME), order = place === null ? secret![secret!.length - 1]! : g.board[place]!;
-    does.taken(place === null ? `Вслепую взят приказ ${named(order)}. ` : `Приказ ${named(order)} — у вас. `);
+    const g = party.game;
+    does.go({ kind: 'take', place }, 'stop', () => {
+      sheet.close();
+      const { secret } = handView(party.game, ME, ME), order = place === null ? secret![secret!.length - 1]! : g.board[place]!;
+      does.taken(place === null ? `Вслепую взят приказ ${named(order)}. ` : `Приказ ${named(order)} — у вас. `);
+    });
   }
 
   function resume(): void {

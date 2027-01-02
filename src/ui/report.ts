@@ -10,7 +10,9 @@ import { papers } from './papers.ts';
 import { chief, count, place, signed } from './words.ts';
 
 // decisions — кто решал за меня: советчик — больше половины, значит, и победа — по советам.
-export function reportScreen(g: Game, onAgain: () => void, onTitle: () => void, { own, adviser, partial = false }: Decisions = { own: 0, adviser: 0 }): HTMLElement {
+// Отчёт комнаты: «Ещё партия» — у хозяина, остальным сказано, кого ждать.
+export interface ReportRoom { again: boolean; wait: string; hall(): void }
+export function reportScreen(g: Game, onAgain: () => void, onTitle: () => void, { own, adviser, partial = false }: Decisions = { own: 0, adviser: 0 }, room: ReportRoom | null = null): HTMLElement {
   const { order, winner } = g.result!;
   const accounts = g.districts.slice(0, g.players).map((_, seat) => account(g, seat));
   const path = pathOf(accounts[winner]!), way = ARTICLES[path];
@@ -49,7 +51,9 @@ export function reportScreen(g: Game, onAgain: () => void, onTitle: () => void, 
     el('h2', '', 'Протокол нелепых дел'), odd,
     el('p', 'small', 'Все убывшие доехали, с чемоданами и суточными. Отдел — на прежнем месте.'),
     el('div', 'actions',
-      button('again', 'Ещё партия', 'main', onAgain),
+      ...(room?.wait ? [el('p', 'small', room.wait)] : []),
+      ...(!room || room.again ? [button('again', 'Ещё партия', 'main', onAgain)] : []),
+      ...(room ? [button('toHall', 'В зал', room.again ? 'plain' : 'main', room.hall)] : []),
       button('toTitle', 'На титул', 'plain', onTitle)));
 }
 

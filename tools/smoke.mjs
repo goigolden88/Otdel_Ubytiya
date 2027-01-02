@@ -11,6 +11,7 @@ import { DISTRICTS } from '../src/data/tables.ts';
 import { ME } from '../src/party.ts';
 import { launch, sleep } from './browser.mjs';
 import { PARTS } from './parts.mjs';
+import { roomScenes } from './room-play.mjs';
 import {
   BARGAINS, beforeNotes, choiceFaults, creditorHas, giveNote, largeType,
   ADVICE, DEALS, called, endByAdvice, watched, watchSteps, OPENER, PAPERS, QUARTERS, RISKS, ROOT, askToEnd, choose, endTurn, hurryOn, litPlaces, look, measure, mine, motionOver, nowOn, openComplaint,
@@ -3038,6 +3039,9 @@ async function tables(browser, address, site) {
 
 // Что в каждой части; имена и порядок — в parts.mjs. Всё, кроме web, — сайтом.
 const SCENES = {
+  async komnata(browser) {                  // комната: двое по сети, обрыв, вторая вкладка, опоздавший
+    await roomScenes(browser, step);
+  },
   async dogovor(browser, url) {             // старая партия и расписки
     await oldParty(browser, url);
     await bargains(browser, url);

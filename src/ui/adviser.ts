@@ -39,7 +39,7 @@ export interface AdviserDoes {
   redraw(): void;                           // включили, выключили, выбрали пробу
   rules(section: string): void;
   watching(): boolean;                      // ходит он, а игрок смотрит
-  watch(): void;                            // «Смотреть»: пусть ходит он
+  watch: (() => void) | null;               // «Смотреть»: пусть ходит он; null — в комнате этого нет
 }
 
 export interface Adviser {
@@ -257,14 +257,14 @@ export function adviser(memory: AdviceMemory | null, game: () => Game, does: Adv
     node.id = 'advice';
     return node;
   }
-  const watchOn = (): HTMLElement => button('watchOn', 'Смотреть', 'plain advice-on', does.watch);
+  const watchOn = (): HTMLElement[] => (does.watch ? [button('watchOn', 'Смотреть', 'plain advice-on', does.watch)] : []);
 
   function full(g: Game, is: Advice): HTMLElement {
     const text = adviceText(g, is), choice = active(is), trying = choice !== is;
     const swap = (id: string, label: string, next: Choice | null) =>
       button(id, label, 'plain advice-swap', () => { trial = next && { g, choice: next }; does.redraw(); });
     const node = el('div', 'advice',
-      titled(trying ? `Проба: ${whatWords(g, choice.move, choice.next)}` : text.what, watchOn()), // на телефоне низ листа не виден
+      titled(trying ? `Проба: ${whatWords(g, choice.move, choice.next)}` : text.what, ...watchOn()), // на телефоне низ листа не виден
       el('p', '', trying ? whyWords(g, choice) : text.why),
       ...small(HOW[choice.move.kind] ?? null),
       ...(trying ? [swap('adviceBack', `Вернуться к совету. ${text.what}`, null)]
@@ -292,7 +292,7 @@ export function adviser(memory: AdviceMemory | null, game: () => Game, does: Adv
     card() {
       if (advice) return [(does.watching() ? plan : full)(advice.g, advice.is)];
       return memory && !on() && isMyTurn(game())
-        ? [el('div', 'advice-foot', button('adviserOn', 'Позвать советчика', 'plain advice-on', () => { memory.choose(true); does.redraw(); }), watchOn())] : [];
+        ? [el('div', 'advice-foot', button('adviserOn', 'Позвать советчика', 'plain advice-on', () => { memory.choose(true); does.redraw(); }), ...watchOn())] : [];
     },
     line() {
       if (!advice || strays(active(advice.is).move, asking)) return [];

@@ -29,7 +29,7 @@ export async function serve() {
   };
 }
 
-export async function openGame(context, url, { width = 390, height = 844, mobile = true, setup } = {}) {
+export async function openGame(context, url, { width = 390, height = 844, mobile = true, setup, first = '#newGame' } = {}) {
   const page = await context.newPage({ width, height, mobile, setup });
   await page.goto(url);
   const game = {
@@ -73,7 +73,7 @@ export async function openGame(context, url, { width = 390, height = 844, mobile
       if (!at.gone) await page.mouseClick(at.x, at.y);
     },
   };
-  await game.see('#newGame');
+  await game.see(first);
   return game;
 }
 

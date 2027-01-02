@@ -2,8 +2,9 @@
 // когда проверяют меня. Бросок решён и записан до того, как кубик остановился на экране.
 
 import { DOOR_RULES } from '../data/folders.ts';
-import { ME, myAuditAsk, mySafeAsk, openQuarter, playOn, type Party } from '../party.ts';
-import { act, rollFrom } from '../rules/game.ts';
+import { ME, myAuditAsk, mySafeAsk, type After, type Party } from '../party.ts';
+import type { RoomMove } from '../room/protocol.ts';
+import { rollFrom } from '../rules/game.ts';
 import { extraFee, specialCost } from '../rules/moves.ts';
 import { district } from '../rules/state.ts';
 import type { Game, Move } from '../rules/types.ts';
@@ -18,7 +19,7 @@ import { late, term, type Sheet } from './sheet.ts';
 import { chief, count, place, signed, type Seating } from './words.ts';
 
 export interface CheckDoes {
-  become(next: Game): void;                 // партия изменилась
+  go(move: RoomMove, after: After, then: () => void): void; // мой ответ; then — когда он сделан
   closed(points: number | null, words: string): void; // окно закрыто; null — передумали
   replied(words: string): void;             // проверяющему ответили
   title(): void;
@@ -79,8 +80,8 @@ export function checkWindow(screen: HTMLElement, party: Party, sheet: Sheet, doe
   // ── Приписать ──
 
   function write(move: Exclude<Paperwork, { kind: 'complaint' }>): void {
-    does.become(act(party.game, move));
-    close(0, move.kind === 'folder' ? 'Папка — в отчёте. ' : move.folder ? 'Дверь закрыта, папка — в сейфе. ' : 'Дверь закрыта, за ней пусто. ');
+    does.go(move, 'stop', () =>
+      close(0, move.kind === 'folder' ? 'Папка — в отчёте. ' : move.folder ? 'Дверь закрыта, папка — в сейфе. ' : 'Дверь закрыта, за ней пусто. '));
   }
 
   function folder(): void {
@@ -111,9 +112,11 @@ export function checkWindow(screen: HTMLElement, party: Party, sheet: Sheet, doe
   // ── Кляуза ──
 
   function complain(target: number, safe: boolean): void {
-    // Хозяин папок отвечает о своей печати сразу.
-    does.become(playOn(act(party.game, { kind: 'complaint', target, safe }), party.styles));
-    spin(() => (mySafeAsk(party.game) ? safeSeal() : tell()));
+    // Хозяин папок отвечает о своей печати раньше, чем покажут кубик: человека в комнате ждут.
+    does.go({ kind: 'complaint', target, safe }, 'reply', () => {
+      sheet.hold();
+      spin(() => (mySafeAsk(party.game) ? safeSeal() : tell()));
+    });
   }
 
   function rival(g: Game, { seat, folders, report, safe }: ComplaintOffer): HTMLElement {
@@ -142,10 +145,7 @@ export function checkWindow(screen: HTMLElement, party: Party, sheet: Sheet, doe
   function safeSeal(): void {
     const g = party.game, { die, cost, target } = mySafeAsk(g)!;
     const { safeGain, safeSorry } = g.rules.numbers, extra = extraFee(g), miss = signed(-g.rules.numbers.complaintFee - extra);
-    const answer = (use: boolean) => () => {
-      does.become(playOn(act(g, { kind: 'seal', use }), party.styles));
-      tell();
-    };
+    const answer = (use: boolean) => () => does.go({ kind: 'seal', use }, 'reply', tell);
     sheet.show('safeSeal', 'Доплатить печатью?', does.title,
       el('p', 'small', `Кляуза на сейф: ${chief(target, g)} — ${place(target, g)}`),
       el('div', 'die-box', dieFace(die)),
@@ -182,12 +182,11 @@ export function checkWindow(screen: HTMLElement, party: Party, sheet: Sheet, doe
 
   function defend(): void {
     const g = party.game, d = defence(g), { seals } = district(g, ME);
-    const answer = (use: boolean) => () => {
-      does.become(openQuarter(act(g, { kind: 'seal', use }), party.styles));
+    const answer = (use: boolean) => () => does.go({ kind: 'seal', use }, 'quarter', () => {
       sheet.close();
       const lost = district(g, ME).folders - district(party.game, ME).folders;
       does.replied(use ? 'Вы отбились печатью. ' : `Поймали: папок −${lost}. `);
-    };
+    });
     // Ревизия и сверка идут по кругу: кого уже проверили — видно.
     const rows = d.by === null ? checkRows(g, opening(g)) : [];
     sheet.show('defence', d.by === null ? quarterCard(g)!.title : 'На вас кляуза', does.title,
