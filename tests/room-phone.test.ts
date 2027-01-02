@@ -1,7 +1,7 @@
 // Телефон в комнате: соединение, возврат, очередь шагов и поле со своего места. Сервер настоящий, сеть —
 // в памяти: сообщение доходит, когда тест скажет.
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { afterEach, test } from 'node:test';
 import { ME, sit } from '../src/party.ts';
 import { codeFrom, hashOf, linkOf, serverOf, socketUrl, spelled } from '../src/room/address.ts';
 import { roomMemory } from '../src/room/memory.ts';
@@ -53,6 +53,13 @@ class Wire implements Socket {
   }
 }
 
+// Тест упал посреди партии — соединения всё равно закрыть: их часы не дали бы ему кончиться.
+const opened: Session[] = [];
+afterEach(() => {
+  for (const one of opened.splice(0)) one.close();
+  sit();
+});
+
 class Player {
   wires: Wire[] = [];
   keys: string[] = [];
@@ -64,6 +71,7 @@ class Player {
       this.wires.push(wire);
       return wire;
     });
+    opened.push(this.session);
   }
   get wire(): Wire { return this.wires[this.wires.length - 1]!; }
   get game(): Game { return this.session.party()!.game; }
@@ -95,10 +103,6 @@ async function party(names: readonly string[], players: number, seed = 1): Promi
   await all[0]!.deliver();
   return { table, all };
 }
-const finish = (all: readonly Player[]): void => {
-  for (const one of all) one.session.close();
-  sit();
-};
 const does = { moved() {}, title() {}, protocol() {}, rules() {}, report() {}, ask() {}, answered() {} };
 const sitAs = ({ session }: Player): void => sit(session.seat(), session.guests());
 
@@ -195,8 +199,7 @@ for (const [people, players] of [[2, 2], [3, 4], [6, 6]] as const) {
       for (const each of all) each.catchUp();
     }
     assert.deepEqual(all.map((one) => one.game.result), all.map(() => all[0]!.game.result));
-    finish(all);
-  });
+    });
 }
 
 test('ход уходит один раз: до ответа кнопки закрыты; отказ их открывает', async () => {
@@ -239,7 +242,6 @@ test('ход уходит один раз: до ответа кнопки зак
   await one.deliver();
   assert.notEqual(one.game, turn, 'ответ принят — поле пошло дальше');
   clock.stop();
-  finish(all);
 });
 
 test('молчал с открытым окном — ответил бот: окно о прошлом закрыто, сказано об этом; «Я здесь» — снова сам', async () => {
@@ -269,7 +271,6 @@ test('молчал с открытым окном — ответил бот: о�
   await one.deliver();
   assert.equal(note(), '');
   clock.stop();
-  finish(all);
 });
 
 test('обрыв: возвращается сам, с ключом, на то же место; ходить без связи нельзя', async () => {
@@ -296,7 +297,6 @@ test('обрыв: возвращается сам, с ключом, на то ж
   await guest.wire.connect();
   await guest.deliver();
   assert.equal(guest.session.stood(), true, 'за него ходил бот');
-  finish(all);
 });
 
 test('вторая вкладка: первая уступает и сама не возвращается; выгнанный ключ — снова вход', async () => {
@@ -319,7 +319,6 @@ test('вторая вкладка: первая уступает и сама н�
   await wrong.deliver();
   assert.equal(wrong.session.phase(), 'in', 'вошла новой — на место бота');
   assert.ok(wrong.session.party());
-  finish([...all, second, wrong]);
 });
 
 test('зал: начинает хозяин, гость ждёт его; занятый участок не взять', async () => {
@@ -338,5 +337,4 @@ test('зал: начинает хозяин, гость ждёт его; зан�
   const b = hall(guest);
   assert.ok(!b.has('startRoom') && !b.has('players4') && b.can('own2'));
   assert.match(b.text('waitHost'), /Аня/);
-  finish([host, guest]);
 });
