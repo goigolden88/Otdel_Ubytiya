@@ -7,6 +7,8 @@ import { HABIT_IDS } from '../src/data/habits.ts';
 import { createParty, isMyTurn, ME } from '../src/party.ts';
 import { BEASTS, beastOf } from '../src/ui/beasts.ts';
 import { launch, sleep } from './browser.mjs';
+import { createRoom, invited, now, phone, playUntil, setNet, typeIn } from './room-play.mjs';
+import { startRooms } from './room-server.mjs';
 import {
   BARGAINS, askToEnd, choiceFaults, creditorHas, giveNote, largeType, toMyTurn,
   DEALS, PAPERS, QUARTERS, RISKS, ROOT, choose, endTurn, hurryOn, litPlaces, look, measure, motionOver, nowOn, openComplaint, openDeal,
@@ -853,7 +855,7 @@ async function secondSpecial(game) {
 }
 
 // npm run shots -- dogovor: только договор под расписку; prikazy — только приказы; sovet — из
-// приказов только советчик.
+// приказов только советчик; komnata — только комната.
 const part = process.argv[2];
 let server, browser;
 
@@ -938,18 +940,79 @@ async function everything() {
   await defence(await browser.newContext(), server.url);
 }
 
+// Комната: вход, зал, поле со своего места, отошедший сосед, просьба печати, отчёт.
+async function friends() {
+  const rooms = await startRooms(8798);
+  try {
+    const first = await phone(await browser.newContext(), rooms.url);
+    await first.click('#friends');
+    await shoot(first, 'room-friends');
+    await first.click('#back');
+    const link = await createRoom(first, 'Лена');
+    await shoot(first, 'room-hall-alone');
+    const context = await browser.newContext(), second = await invited(context, link);
+    await shoot(second, 'room-door');
+    await typeIn(second, '#roomName', 'Константин Великий');
+    await second.click('#joinRoom');
+    await second.see('#waitHost');
+    await second.click('#own4');
+    await first.page.waitFor('двое', () => document.querySelectorAll('#guests li').length === 2);
+    await shoot(first, 'room-hall');
+    await shoot(second, 'room-hall-guest');
+    await first.click('#players6');
+    await first.click('#startRoom');
+    for (const one of [first, second]) {
+      await one.see('#turnLine');
+      await one.page.media({ 'prefers-reduced-motion': 'reduce' });
+    }
+    const pair = [first, second], own = (await now(second)).own;
+    await playUntil(pair, ([one, other]) => other.mine && !other.window && !one.window && !one.waiting);
+    await shoot(first, 'room-wait');
+    await shoot(second, 'room-turn');
+    await setNet(second, false);
+    await first.page.waitFor('отошёл', (id) => /нет связи/.test(document.getElementById(id).textContent), `yard-${own}`);
+    await shoot(first, 'room-lost');
+    await shoot(second, 'room-offline');
+    await first.click(`#place-d${own}`);
+    await shoot(first, 'room-lost-yard');
+    await setNet(second, true);
+    await second.page.waitFor('вернулся', () => document.getElementById('roomNote').hidden);
+    const third = await openGame(context, link, { setup: undefined, first: '#turnLine' });
+    await second.page.waitFor('уступила', () => document.getElementById('againRoom'));
+    await third.page.close();               // вкладка сзади не рисуется
+    await shoot(second, 'room-elsewhere');
+    await second.click('#againRoom');
+    await second.see('#turnLine');
+    let asked = false;
+    await playUntil(pair, async (all) => {
+      const at = all.findIndex((one) => one.window === 'consent' || one.window === 'pay');
+      if (at >= 0 && !asked) {
+        asked = true;
+        await shoot(pair[at], 'room-ask');
+      }
+      return all.every((one) => one.report);
+    });
+    await shoot(first, 'room-report');
+    await shoot(second, 'room-report-guest');
+    problems.push(...pair.flatMap((one) => one.page.errors.filter((e) => !/WebSocket connection/.test(e)).map((e) => `консоль: ${e}`)));
+  } finally {
+    await rooms.close();
+  }
+}
+
 try {
   fs.rmSync(DIR, { recursive: true, force: true });
   fs.mkdirSync(DIR, { recursive: true });
   server  = await serve();
   browser = await launch();
-  if (!['dogovor', 'prikazy', 'sovet'].includes(part)) await everything();
-  if (!['prikazy', 'sovet'].includes(part)) {
+  if (!part || part === 'komnata') await friends();
+  if (!['dogovor', 'prikazy', 'sovet', 'komnata'].includes(part)) await everything();
+  if (!['prikazy', 'sovet', 'komnata'].includes(part)) {
     await bargain(server.url);
     await owed(server.url);
   }
-  if (!['dogovor', 'sovet'].includes(part)) await orders(server.url);
-  if (part !== 'dogovor') await orderAdviser(server.url);
+  if (!['dogovor', 'sovet', 'komnata'].includes(part)) await orders(server.url);
+  if (!['dogovor', 'komnata'].includes(part)) await orderAdviser(server.url);
   if (problems.length) throw new Error(`снимки готовы, но:\n  ${problems.join('\n  ')}`);
   console.log('\n✓ Снимки — в shots/');
 } catch (e) {

@@ -14,8 +14,10 @@ export interface Deps {
   page(request: Request): Promise<Response>;
 }
 
+// Читать ответ можно с любой страницы: приложение для Android и игра одним файлом открыты не с этого
+// адреса. Ни входа, ни cookie у сервера нет — чужой странице взять здесь нечего.
 const json = (status: number, body: RoomCreated | RoomRefused): Response => new Response(JSON.stringify(body), {
-  status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+  status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' },
 });
 const refusal = (status: number, error: string): Response => json(status, { v: PROTOCOL_VERSION, error });
 

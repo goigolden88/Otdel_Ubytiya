@@ -1,6 +1,7 @@
 // Земля под участками: бор, дороги кольцом, тропы к зонам, рельсы, озёра, горизонтали. От
 // партии зависят только раскладка и чей участок где, поэтому рисуется один раз на размер экрана.
 
+import { ME } from '../../party.ts';
 import { OWN, RIVAL, ZONE, type Layout, type Spot } from './layout.ts';
 import { faceOf, type Seating } from '../words.ts';
 import { seatClass } from './pictures.ts';
@@ -176,7 +177,7 @@ export function terrain(l: Layout, table: Seating): Terrain {
       return group(`yard ${seatClass(faceOf(table, seat), automat)}`, svg('path', { class: 'yard-fill', d }), svg('path', { class: 'yard-wash', d }), svg('path', { class: 'l yard-edge', d }));
     }),
     // Дорожка, на которой ждут звери.
-    ...districts.map((a, seat) => svg('path', { class: 'q queue', d: patch(a.x + (seat ? 0 : a.rx * 0.14), a.y + a.ry * 0.8, a.rx * (seat ? 0.86 : 0.76), a.ry * 0.13, next, 0.08) })),
+    ...districts.map((a, seat) => svg('path', { class: 'q queue', d: patch(a.x + (seat !== ME ? 0 : a.rx * 0.14), a.y + a.ry * 0.8, a.rx * (seat !== ME ? 0.86 : 0.76), a.ry * 0.13, next, 0.08) })),
     ...areas.flatMap((a) => tufts(a, next, size)),
     ...districts.flatMap((a, seat) => (seat < players ? decor(a, seat, faceOf(table, seat), l.districts[seat]!.scale) : [])),
     ...trees.map((t) => svg('use', { href: `#plant-${t.kind}`, transform: `translate(${n(t.x)} ${n(t.y)})scale(${n(t.k)})` })));
@@ -193,7 +194,7 @@ function dense(points: readonly Point[]): Point[] {
 
 // Приметы участка — по краям поляны, где предметов партии нет.
 function decor(a: Area, seat: number, face: number, scale: number): SVGGElement[] {
-  const spots: Point[] = seat ? [{ x: -0.93, y: -0.52 }, { x: 0.95, y: 0.2 }, { x: -0.9, y: 0.98 }, { x: 0.55, y: 1 }]
+  const spots: Point[] = seat !== ME ? [{ x: -0.93, y: -0.52 }, { x: 0.95, y: 0.2 }, { x: -0.9, y: 0.98 }, { x: 0.55, y: 1 }]
     : [{ x: -0.98, y: -0.1 }, { x: 0.98, y: -0.55 }, { x: -0.55, y: 0.97 }, { x: 0.985, y: 0.9 }];
   return spots.map((p, i) => at(a.x + p.x * a.rx, a.y + p.y * a.ry, scale * 0.72, ...strokes(LITTLE[FEATURES[face]![i]!]!)));
 }

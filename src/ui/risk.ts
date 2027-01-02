@@ -3,8 +3,8 @@
 // Рисковая карта квартала — тоже отсюда: вопрос вместо «что на кону», дальше то же самое.
 
 import { TABLES } from '../data/tables.ts';
-import { ME, myRiskAsk, mySealAsk, openQuarter, type Party } from '../party.ts';
-import { act } from '../rules/game.ts';
+import { ME, myRiskAsk, mySealAsk, type After, type Party } from '../party.ts';
+import type { RoomMove } from '../room/protocol.ts';
 import { extraFee, specialCost } from '../rules/moves.ts';
 import { district, findCase } from '../rules/state.ts';
 import type { Bet, Case, Game, Move, Venture } from '../rules/types.ts';
@@ -21,7 +21,7 @@ const LEAVE_MS = 350;                       // между делами само�
 const LEAVE_ALL_MS = 1800;                  // …но все вместе — не дольше
 
 export interface RiskDoes {
-  become(next: Game): void;                 // партия изменилась
+  go(move: RoomMove, after: After, then: () => void): void; // мой ответ; then — когда он сделан
   closed(result: Outcome | null): void;     // окно закрыто; null — бросать не стали
   decided(result: Outcome | null): void;    // то же о рисковой карте: квартал пошёл дальше
   title(): void;
@@ -75,7 +75,7 @@ export function riskWindow(screen: HTMLElement, party: Party, sheet: Sheet, does
   }
 
   // За моим ответом на карту квартала сразу отвечают соседи: итог у всех общий.
-  const go = (move: Move): void => does.become(openQuarter(act(party.game, move), party.styles));
+  const go = (move: Move, then: () => void): void => does.go(move, 'quarter', then);
 
   // ── Что на кону ──
 
@@ -166,9 +166,10 @@ export function riskWindow(screen: HTMLElement, party: Party, sheet: Sheet, does
         el('div', 'bar-buttons',
           late(button('refuseRisk', 'Отказаться', 'plain', () => {
             party.read = g.quarter;
-            go({ kind: 'risk', take: false });
-            sheet.close();
-            does.decided(null);
+            go({ kind: 'risk', take: false }, () => {
+              sheet.close();
+              does.decided(null);
+            });
           })),
           late(button('takeRisk', 'Ввязаться', 'main', () => {
             party.read = g.quarter;
@@ -181,11 +182,10 @@ export function riskWindow(screen: HTMLElement, party: Party, sheet: Sheet, does
 
   function roll(bet: Venture): void {
     const before = party.game;
-    go(toMove(bet));
-    spin(() => {
+    go(toMove(bet), () => spin(() => {
       if (mySealAsk(party.game)) seal();
       else tell(outcome(before, party.game, bet));
-    });
+    }));
   }
 
   // ── Печать ──
@@ -193,10 +193,7 @@ export function riskWindow(screen: HTMLElement, party: Party, sheet: Sheet, does
   function seal(): void {
     const g = party.game, { die, bonus, cost, bet } = mySealAsk(g)!;
     const { total: sum, losses, from } = stakes(g, bet);
-    const answer = (use: boolean) => () => {
-      go({ kind: 'seal', use });
-      tell(outcome(g, party.game, bet));
-    };
+    const answer = (use: boolean) => () => go({ kind: 'seal', use }, () => tell(outcome(g, party.game, bet)));
     show('seal', 'Доплатить печатью?', does.title,
       el('p', 'small', betTitle(g, bet)),
       el('div', 'die-box', dieFace(die)),

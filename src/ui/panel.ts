@@ -5,7 +5,7 @@ import { COURT, type VetoKind } from '../data/court.ts';
 import { HABITS } from '../data/habits.ts';
 import type { OrderKind } from '../data/orders.ts';
 import { CHIEFS, TABLES } from '../data/tables.ts';
-import { ME } from '../party.ts';
+import { GUESTS, ME } from '../party.ts';
 import { ladderTotal } from '../rules/ladder.ts';
 import { caseValue, district, isLawful, isVetoed, jubileeValue, neighbours } from '../rules/state.ts';
 import type { Case, Game } from '../rules/types.ts';
@@ -261,11 +261,11 @@ function ownBody(g: Game, look: Look): HTMLElement[] {
 
 function rivalBody(g: Game, seat: number, look: Look): HTMLElement[] {
   const d = district(g, seat), { doors, folders } = safeView(g, ME, seat), at = side(g, ME, seat), automat = isAutomat(seat, g.players);
-  const name = chief(seat, g), face = chiefPicture(name);
+  const name = chief(seat, g), face = automat ? null : chiefPicture(CHIEFS[faceOf(g, seat)]!), away = GUESTS[seat]?.away;
   return [
     // Лицо — сбоку от двух строк: высоты листа не отнимает.
     el('div', 'chief', ...(face ? [face] : []), el('div', 'chief-words',
-      el('p', '', el('b', '', name), automat ? ' — автомат: принимает за печать, сам не ходит' : '', ...(at ? [' ', el('span', 'side', at)] : [])),
+      el('p', '', el('b', '', name), automat ? ' — автомат: принимает за печать, сам не ходит' : GUESTS[seat] ? ` — ${place(seat, g)}${away === 'bot' ? ', отошёл: ходит бот' : away ? ', связи нет' : ''}` : '', ...(at ? [' ', el('span', 'side', at)] : [])),
       bansRow(g, seat, look.trace.district(seat).added))),
     ...owing(g, seat), ...rivalHand(g, seat), ...acts(look),
     ...(automat || !g.rules.options.notes ? [] : d.branded ? [branded()] : [el('p', 'word', neighbourWord(g, seat))]),

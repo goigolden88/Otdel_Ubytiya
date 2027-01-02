@@ -6,7 +6,7 @@ import { ME } from '../../party.ts';
 import { withoutExtra } from '../../rules/state.ts';
 import type { Case } from '../../rules/types.ts';
 import type { Beast } from '../beasts.ts';
-import { chief, faceOf, signed, type Seating } from '../words.ts';
+import { chief, faceOf, shortName, signed, type Seating } from '../words.ts';
 import { flying, flyingOrder, handcar, handMark, hut, luggage, safe, slip, slipHalf, stamp, token } from './pictures.ts';
 import type { PlaceId, Step } from './story.ts';
 import { at, box, group, n, oval, strokes, svg, text, type Point } from './svg.ts';
@@ -338,7 +338,7 @@ export function play(stage: Stage, done: () => void): Motion {
   for (const { actor, from } of turns.slice(1)) items.push({ from, to: from + 1, frame() {}, end: () => stage.says(actor) });
   for (const { actor, from, to } of turns) {
     if (actor === null || actor === ME || !stage.yards[actor]) continue; // свой ход человек и так знает
-    const plate = near(`plate-${actor}`), name = chief(actor, stage.table), half = Math.max(36, name.length * 4.6 + 6);
+    const plate = near(`plate-${actor}`), name = shortName(chief(actor, stage.table)), half = Math.max(36, name.length * 4.6 + 6);
     const node = group('', svg('path', { class: 'l actor-yard', d: stage.yards[actor]! }));
     const tag = at(plate.x - 11 * plate.scale, plate.y, plate.scale < 0.8 ? 1 : Math.max(1, plate.scale * 0.95), group('actor-name', svg('path', { class: 'pill-fill', d: box(-half, -11, 2 * half, 22) }), text('label strong', 0, 5, 14.1, name, 'middle')));
     show(node, 0);

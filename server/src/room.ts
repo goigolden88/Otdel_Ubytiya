@@ -8,7 +8,7 @@ import {
   MAX_NAME, PING, PONG, PROTOCOL_VERSION, SILENT_MS, TEXTS, type ErrorCode, type PersonView, type RoomMove, type ToPhone,
 } from '../../src/room/protocol.ts';
 import { logSince, tableView } from '../../src/room/view.ts';
-import { answer, asked, botAnswer, newParty, type Dice, type Party, type Person } from './table.ts';
+import { answer, asked, botAnswer, newParty, seated, type Dice, type Party, type Person } from './table.ts';
 
 // Без людей партия стоит; дольше этого — комната стирается. Не начатая и доигранная — скорее, а
 // созданная и ни разу не открытая — совсем скоро: таких легко наделать.
@@ -214,20 +214,25 @@ function makeRoom(room: RoomRecord, limit: number): boolean {
 // ── Вход ──
 
 async function join(env: RoomEnv, room: RoomRecord, peer: Peer, msg: Record<string, unknown>, now: number): Promise<void> {
-  let me: Person;
+  let me: Person, stood = false;
   if (msg.key !== undefined) {
     const known = room.people.find((p) => p.key === msg.key);
     if (!known) return fail(peer, 'key', TEXTS.noKey);
     // Вышел после отчёта, а на его место уже пришли.
     if (known.gone === 'left' && stageOf(room) !== 'play' && !makeRoom(room, MAX_PEOPLE - 1)) return fail(peer, 'closed', TEXTS.full);
     me = known;
+    stood = known.gone !== null && stageOf(room) === 'play';
     // Место открыто одно: прежняя вкладка или телефон закрываются.
     for (const p of env.peers()) if (p !== peer && p.person() === me.id) p.close(CLOSE_REPLACED, 'joined elsewhere');
   } else {
-    if (stageOf(room) === 'play') return fail(peer, 'closed', TEXTS.playing);
-    if (!makeRoom(room, MAX_PEOPLE - 1)) return fail(peer, 'closed', TEXTS.full);
+    const playing = stageOf(room) === 'play', seat = playing ? freeSeat(room, env.dice) : null;
+    if (playing && seat === null) return fail(peer, 'closed', TEXTS.playing);
+    if (!playing && !makeRoom(room, MAX_PEOPLE - 1)) return fail(peer, 'closed', TEXTS.full);
     me = newPerson(room, env.newKey(), '', now);
-    room.players = Math.max(room.players, staying(room).length) as Players;
+    if (seat !== null) {
+      me.seat = seat;
+      room.party = seated(room.party!, seat, now);
+    } else room.players = Math.max(room.players, staying(room).length) as Players;
   }
   if (msg.name !== undefined) me.name = nameOf(msg.name);
   // Комната стояла пустой — остальным снова даётся время вернуться: связь могла пропасть у всех.
@@ -238,8 +243,19 @@ async function join(env: RoomEnv, room: RoomRecord, peer: Peer, msg: Record<stri
   me.online = true;
   room.entered = true;
   peer.setPerson(me.id, now);
-  send(peer, { type: 'welcome', key: me.key });
+  send(peer, { type: 'welcome', key: me.key, ...(stood ? { stood: true } : {}) });
   await settle(env, touched(room, me, now), now, { hall: true, joined: peer });
+}
+
+// Место опоздавшему — за ботом, который ходит сам за себя; таких нет — того, кто нажал «Выйти»: его ключ
+// больше не действует. Пропавший без связи место держит.
+function freeSeat(room: RoomRecord, dice: Dice): number | null {
+  const bots = Array.from({ length: room.party!.game.players }, (_, seat) => seat).filter((seat) => !personAt(room, seat));
+  if (bots.length) return bots[Math.floor(dice() * bots.length)]!;
+  const left = room.people.find((p) => p.gone === 'left' && p.seat !== null);
+  if (!left) return null;
+  room.people = room.people.filter((p) => p !== left);
+  return left.seat;
 }
 
 const nameOf = (value: unknown): string =>

@@ -138,6 +138,10 @@ function lying(w: number, h: number, rivals: number, zones: number): Places {
   };
 }
 
+// Раскладка считается от своего участка, а список в ней — по местам за столом: свой — место me.
+export const fromSeat = (l: Layout, me: number): Layout =>
+  ({ ...l, districts: l.districts.map((_, seat, all) => all[(seat - me + all.length) % all.length]!) });
+
 // rivals — чужих участков в кольце, «Смежник» считая.
 export function layout(width: number, height: number, wide: boolean, rivals: number, zones: number): Layout {
   const places = wide ? lying(width, height, rivals, zones) : tall(width, height, rivals, zones);

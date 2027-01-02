@@ -21,8 +21,15 @@ export interface Start {
   watch: boolean;                           // за игрока ходит советчик
 }
 
+// Кнопка участка: знак — тот же, что на карте; начальник — кем там быть.
+export function landButton(face: number, onClick: () => void): HTMLButtonElement {
+  const node = button(`own${face}`, '', 'choice land', onClick);
+  node.append(el('span', 'land-faces', chiefPicture(CHIEFS[face]!)!, seatPicture(face, false)), el('b', '', DISTRICTS[face]!), el('span', 'small', CHIEFS[face]!));
+  return node;
+}
+
 // Галочка с пояснением.
-function wish(id: string, title: string, note: string, on: boolean): { node: HTMLElement; box: HTMLInputElement } {
+export function wish(id: string, title: string, note: string, on: boolean): { node: HTMLElement; box: HTMLInputElement } {
   const box = el('input', '');
   box.type = 'checkbox';
   box.id = id;
@@ -57,12 +64,7 @@ export function newGameScreen(onStart: (start: Start) => void, onBack: () => voi
     choices.append(button(`bots${n}`, String(n), 'choice', () => { bots = n; show(); }));
   }
   lands.append(button('ownAny', 'Случайный', 'choice', () => { own = null; show(); }));
-  DISTRICTS.forEach((name, face) => {
-    const node = button(`own${face}`, '', 'choice land', () => { own = face; show(); });
-    // Знак — тот же, что на карте; начальник — кем там быть.
-    node.append(el('span', 'land-faces', chiefPicture(CHIEFS[face]!)!, seatPicture(face, false)), el('b', '', name), el('span', 'small', CHIEFS[face]!));
-    lands.append(node);
-  });
+  DISTRICTS.forEach((_, face) => lands.append(landButton(face, () => { own = face; show(); })));
   const label = el('h2', '', 'Сколько соседей-ботов'), ownLabel = el('h2', '', 'Ваш участок');
   label.id = 'botsLabel';
   ownLabel.id = 'ownLabel';

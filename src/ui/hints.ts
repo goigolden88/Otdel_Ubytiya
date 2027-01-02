@@ -88,7 +88,7 @@ export function dueHint(g: Game, wants: (id: HintId) => boolean): Due | null {
       const zone = g.zones.findIndex((_, z) => raidCases(g, ME, z).length >= RAID_WORTH && whyNot(g, { kind: 'raid', zone: z }) === null);
       return zone < 0 ? null : due('raid', `place-z${zone}`);
     },
-    folders: () => (turns >= THIRD_TURN && whyNotSpecial(g, g.turn!, 'folder') === null ? due('folders', 'place-d0') : null),
+    folders: () => (turns >= THIRD_TURN && whyNotSpecial(g, g.turn!, 'folder') === null ? due('folders', `place-d${ME}`) : null),
   };
 
   for (const [id, find] of Object.entries(finders) as [HintId, () => Due | null][]) {

@@ -40,7 +40,7 @@ export const IDLE_MS = 5 * 60_000;
 export type RoomMove = Move | { kind: 'pay'; pay: boolean };
 
 export type ToServer =
-  | { type: 'join'; key?: string; name?: string } // с ключом — на своё место; без — новым, пока партии нет
+  | { type: 'join'; key?: string; name?: string } // с ключом — на своё место; без — новым, посреди партии — на место бота
   | { type: 'me'; name?: string; face?: number | null } // имя и участок до партии; null — какой выпадет
   | { type: 'setup'; players: Players }     // хозяин: сколько участков; лишние — боты
   | { type: 'start' }                       // хозяин: начать, а после отчёта — ещё одну
@@ -63,7 +63,7 @@ export type ErrorCode =
   | 'version'                               // страница старая: обновить
   | 'room'                                  // комнаты нет
   | 'key'                                   // ключ не от этой комнаты
-  | 'closed'                                // войти новым сейчас нельзя: идёт партия или нет мест
+  | 'closed'                                // войти новым нельзя: нет мест
   | 'late'                                  // ответ на прошлый вопрос; следом — state целиком
   | 'move'                                  // так ходить нельзя или спрашивают не вас
   | 'broken'                                // ошибка сервера: ответ не принят, партия цела
@@ -72,7 +72,8 @@ export type ErrorCode =
 export type ToPhone =
   // Кто в комнате: сразу после подключения, до входа, и при каждой перемене. you — место в people
   | { type: 'hall'; stage: 'hall' | 'play' | 'over'; players: Players; people: PersonView[]; you: number | null }
-  | { type: 'welcome'; key: string }        // вошёл: ключ сохранить — вернуться можно только с ним
+  // Вошёл: ключ сохранить — вернуться можно только с ним. stood — пока не было, за него ходил бот
+  | { type: 'welcome'; key: string; stood?: true }
   // Партия глазами этого места. log.from — с какой своей записи продолжать; 0 — всё заново, и тогда
   // пришли и правила партии
   | { type: 'state'; n: number; you: number; table: TableView; log: { from: number; entries: LogEntry[] }; rules?: Rules }
@@ -93,7 +94,7 @@ export const TEXTS = {
   crowd: 'В комнате слишком много подключений',
   tooBig: 'Слишком длинное сообщение',
   noKey: 'Этот ключ не от этой комнаты',
-  playing: 'Партия уже идёт: войти можно, когда она кончится',
+  playing: 'Партия идёт, и все места заняты: войти можно, когда она кончится',
   full: 'Мест больше нет',
   crowded: 'Людей в комнате больше, чем участков',
   joined: 'Вы уже вошли',

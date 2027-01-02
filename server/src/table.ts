@@ -56,6 +56,14 @@ export function newParty(people: readonly Person[], players: Players, dice: Dice
   return { party: { game, styles, pay: false, n, askedAt: now }, seats };
 }
 
+// Опоздавший сел на место бота: партия та же, а ходит за него, если уйдёт, и слово держит — как за всякого
+// человека. Вопрос, который ждал этого места, начинается заново.
+export const seated = (party: Party, seat: number, now: number): Party => ({
+  ...party, askedAt: asked(party) === seat ? now : party.askedAt,
+  styles: party.styles.map((style, at) => (at === seat ? STAND_IN : style)),
+  game: { ...party.game, words: party.game.words!.map((word, at) => (at === seat ? 'honest' : word)) },
+});
+
 const drawnFrom = (dice: Dice): Random => ({ state: 0, draw: dice });
 const wholeOf = (dice: Dice): number => Math.floor(dice() * 2 ** 32);
 

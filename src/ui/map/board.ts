@@ -6,7 +6,7 @@
 import type { Habit } from '../../data/habits.ts';
 import { HABITS } from '../../data/habits.ts';
 import { TABLES } from '../../data/tables.ts';
-import { ME } from '../../party.ts';
+import { GUESTS, ME } from '../../party.ts';
 import { caseValue, district, jubileeValue, neighbours } from '../../rules/state.ts';
 import type { Case, Game } from '../../rules/types.ts';
 import { handView, safeView } from '../../rules/view.ts';
@@ -18,8 +18,8 @@ import { LAPS, tipKey } from '../map-words.ts';
 import { quarterCard } from '../quarter.ts';
 import { beastOf, twins } from '../beasts.ts';
 import { handWords } from '../order-words.ts';
-import { byGender, caseText, chief, count, faceOf, isAutomat, place, signsWords } from '../words.ts';
-import { layout, mapScale, mapSize, OWN, RIVAL, ZONE, type Layout, type Spot } from './layout.ts';
+import { byGender, caseText, chief, count, faceOf, isAutomat, place, shortName, signsWords } from '../words.ts';
+import { fromSeat, layout, mapScale, mapSize, OWN, RIVAL, ZONE, type Layout, type Spot } from './layout.ts';
 import { arrange, around, type Block, type Rect, type Want } from './pills.ts';
 import { play, type Marks, type Motion, type Pawn, type Piece } from './motion.ts';
 import {
@@ -57,6 +57,7 @@ export interface Board {
 
 const FIRST = 103;                            // где на своём участке стоит первое дело: левее — дом
 const LONG_WORD = 9;                         // букв: длиннее — рядом с обычным рисунком карты слово не встаёт
+const AWAY = { lost: 'нет связи', bot: 'ходит бот' } as const;
 const ARROW = 30;                          // рост стрелки советчика, точек экрана
 
 export function board(does: BoardDoes): Board {
@@ -75,13 +76,13 @@ export function board(does: BoardDoes): Board {
   // Земля меняется только с размером окна и тем, кто за столом.
   function lay(g: Game): void {
     const space = Math.round(node.clientWidth) || 360, room = Math.round(node.clientHeight) || 480;
-    const { width, height } = mapSize(space, room, g.players), key = `${space}×${width}×${height}×${g.players}×${g.faces ?? ''}`;
+    const { width, height } = mapSize(space, room, g.players), key = `${space}×${width}×${height}×${g.players}×${g.faces ?? ''}×${ME}`;
     if (key === size) return;
     size = key;
     const { scale, wide } = mapScale(width, height);
     finger = Math.max(50, 44.8 / scale);
     tight = 44.8 / scale;
-    plan = layout(width / scale, height / scale, wide, g.districts.length - 1, g.zones.length);
+    plan = fromSeat(layout(width / scale, height / scale, wide, g.districts.length - 1, g.zones.length), ME);
     land = terrain(plan, g);
     live = group('live');
     lit = group('aims');
@@ -244,10 +245,19 @@ export function board(does: BoardDoes): Board {
       svg('path', { class: 'q shade', d: `M3 3H${width + 2}V20H3Z` }),
       svg('path', { class: 'plate', d: `M8 0H${width}V18H8Z` }),
       svg('path', { class: 'own-fill', d: oval(9, 9, 9.6) }), at(9, 9, 1.3, emblem(faceOf(g, seat), automat)),
-      fit('label', 21.6, 13.8, LABEL * k, placeName(g, { seat }), width - 24 - (points ? room : 0)),
+      fit('label', 21.6, 13.8, LABEL * k, seat !== ME && GUESTS[seat]?.name ? shortName(GUESTS[seat]!.name) : placeName(g, { seat }), width - 24 - (points ? room : 0)),
       ...(points ? [svg('path', { class: 'score', d: `M${n(width - room)} 0H${width}V18H${n(width - room)}Z` }), score] : []));
     titles[seat] = node;
     return tip(node, 'yard', seat);
+  }
+
+  // Хозяин участка отошёл: видно у его таблички, пока он не вернётся.
+  function awayTag(seat: number, k: number): SVGGElement[] {
+    const away = GUESTS[seat]?.away;
+    if (!away) return [];
+    const words = AWAY[away], width = words.length * 7.5 + 10, node = at(105 - (width * k) / 2, 20 + 8 * k, k, group('away',
+      svg('path', { class: 'pill-fill', d: box(-width / 2, -8.5, width, 17) }), text('label strong', 0, 4.8, 13.8, words, 'middle')));
+    return [node];
   }
 
   function vetoed(g: Game, seat: number): boolean {
@@ -320,8 +330,8 @@ export function board(does: BoardDoes): Board {
       ...(d.branded ? [tip(full ? brandStamp(54, 60, 0.98 * grown) : brandStamp(23, veto ? 28 : 45, 0.98 * grown), 'brand', seat)] : []),
       ...(full ? [] : handOf(g, seat, 2, 66, 0.95 * Math.min(grown, 1.2))),
       ...slips(g, seat, spot, RIVAL, full ? 54 : 41.5, full ? 36 : d.branded ? 51 : 37, 1.05),
-      plate(g, seat, 105, !automat, spot.scale),
-      tip(hit(`place-d${seat}`, 0, 0, RIVAL.width, Math.max(RIVAL.height, finger / spot.scale), `Участок ${place(seat, g)}, ${chief(seat, g)}: баллы ${count(d.points)}, открытых дел ${d.open.length}${noted(g, seat)}${offered(aims.seats.get(seat))}`, () => does.pick(id, null), samePlace(chosen.place, id) && chosen.case === null), 'yard', seat),
+      plate(g, seat, 105, !automat, spot.scale), ...awayTag(seat, grown),
+      tip(hit(`place-d${seat}`, 0, 0, RIVAL.width, Math.max(RIVAL.height, finger / spot.scale), `Участок ${place(seat, g)}, ${chief(seat, g)}: баллы ${count(d.points)}, открытых дел ${d.open.length}${noted(g, seat)}${GUESTS[seat]?.away ? `. ${AWAY[GUESTS[seat]!.away!]}` : ''}${offered(aims.seats.get(seat))}`, () => does.pick(id, null), samePlace(chosen.place, id) && chosen.case === null), 'yard', seat),
       ...shown.map((one, i) => piece(g, one, feet(i).x, feet(i).y, 0.66, id, owed ? chosen : { place: null, case: null }, aims, spot, RIVAL, alike[d.open.indexOf(one)]!, taken ? null : stall?.areas[i] ?? null)),
       ...(more ? [tip(moreTag(row ? 17 + shown.length * step : last.x, last.y - 17, more, grown), 'more', seat)] : []));
     node.setAttribute('class', seatClass(faceOf(g, seat), automat));
@@ -360,14 +370,14 @@ export function board(does: BoardDoes): Board {
       ...handOf(g, ME, 203, 37, 1.35),
       plate(g, ME, 124, true, spot.scale),
       tip(group('pens', ...Array.from({ length: actions }, (_, i) => at(294 + i * 15, 24, 1, pen()))), 'pens'),
-      tip(hit('place-d0', 0, 0, OWN.width, OWN.height, `Ваш участок ${place(ME, g)}: баллы ${count(d.points)}, печатей ${d.seals}, действий ${actions}, открытых дел ${d.open.length}${noted(g, ME)}`, () => does.pick(id, null), samePlace(chosen.place, id) && chosen.case === null), 'yard', ME),
+      tip(hit(`place-d${ME}`, 0, 0, OWN.width, OWN.height, `Ваш участок ${place(ME, g)}: баллы ${count(d.points)}, печатей ${d.seals}, действий ${actions}, открытых дел ${d.open.length}${noted(g, ME)}`, () => does.pick(id, null), samePlace(chosen.place, id) && chosen.case === null), 'yard', ME),
       ...shown.map((one, i) => {
         const height = Math.max(tokenHeight(one) + 4, finger / spot.scale);
         return piece(g, one, FIRST + i * step, 122, 1, id, chosen, aims, spot, OWN, alike[d.open.indexOf(one)]!, { x: FIRST + (i - 0.5) * step, y: 127 - height, w: step, h: height });
       }),
       ...(more ? [tip(moreTag(FIRST + shown.length * step, 104, more), 'more', ME)] : []));
     node.setAttribute('class', seatClass(faceOf(g, ME), false));
-    node.id = 'yard-0';
+    node.id = `yard-${ME}`;
     return node;
   }
 

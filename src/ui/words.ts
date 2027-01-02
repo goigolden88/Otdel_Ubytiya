@@ -3,8 +3,9 @@
 import { CASES, type CaseText } from '../data/cases.ts';
 import { HABIT_IDS, type Habit } from '../data/habits.ts';
 import { DEPARTURES } from '../data/report.ts';
+import { HE } from '../data/names.ts';
 import { CHIEFS, DISTRICTS, SMEZHNIK, YOU } from '../data/tables.ts';
-import { ME } from '../party.ts';
+import { GUESTS, ME } from '../party.ts';
 import { neighbours, signsNeeded } from '../rules/state.ts';
 import type { Case, Game, LogEntry } from '../rules/types.ts';
 import { firstCase, pick } from './papers.ts';
@@ -32,10 +33,17 @@ export const isAutomat = (seat: number, players: number): boolean => seat >= pla
 // Кто за столом. Имя, начальник, цвет и фигура — от участка, а не от номера места.
 export type Seating = Pick<Game, 'players' | 'faces'>;
 export const faceOf = ({ faces }: Seating, seat: number): number => faces?.[seat] ?? seat;
+// За человеком комнаты — его имя; не назвался — он тот начальник, чей участок.
 export const chief = (seat: number, g: Seating): string =>
-  (isAutomat(seat, g.players) ? SMEZHNIK : seat === ME ? YOU : CHIEFS[faceOf(g, seat)]!);
-// Слово о начальнике — в его роде, по окончанию имени: «Цапля должна», «Крот должен».
-export const byGender = (seat: number, g: Seating, he: string, she: string): string => (/[ая]$/.test(chief(seat, g)) ? she : he);
+  (isAutomat(seat, g.players) ? SMEZHNIK : seat === ME ? YOU : GUESTS[seat]?.name || CHIEFS[faceOf(g, seat)]!);
+// Слово о начальнике — в его роде, по окончанию имени: «Цапля должна», «Крот должен», «Илья должен».
+export const byGender = (seat: number, g: Seating, he: string, she: string): string => {
+  const name = chief(seat, g);
+  return /[ая]$/i.test(name) && !HE.includes(name.toLowerCase().replace(/ё/g, 'е')) ? she : he;
+};
+// Где места мало — на карте: «Константин…».
+const SHORT_NAME = 11;
+export const shortName = (name: string): string => (name.length > SHORT_NAME ? `${name.slice(0, SHORT_NAME - 1).trimEnd()}…` : name);
 // Кому — местоимением: «Сова: … ей −3», «Крот: … ему −3».
 export const dative = (seat: number, g: Seating): string => byGender(seat, g, 'ему', 'ей');
 // «Опушка»; у «Смежника» участок — он сам.

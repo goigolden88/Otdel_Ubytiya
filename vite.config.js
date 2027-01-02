@@ -21,6 +21,8 @@ export default defineConfig({
   // Старый Android: системный браузер с 2020 года (Chrome 80). Новый синтаксис Vite
   // переведёт сам, новые функции — нет: их ловит проверка типов, lib в tsconfig.json.
   build: { target: 'chrome80' },
+  // Комнаты у себя: npm run server:local поднимает сервер на 8787, а npm run dev пересылает ему /api/.
+  server: { proxy: { '/api': { target: 'http://127.0.0.1:8787', ws: true } } },
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
     __APP_COMMIT__:  JSON.stringify(commit()),

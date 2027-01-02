@@ -1,5 +1,6 @@
 // Партия на этом устройстве: человек — первый участок, остальные — боты. Здесь —
 // кто за кого отвечает; сами ходы делают правила (act), экран только показывает.
+// В комнате ходит сервер (link), а место человека — какое досталось (sit).
 
 import { BOTS, LIARS, type BotStyle, type Word } from './data/bots.ts';
 import type { Options } from './data/options.ts';
@@ -9,16 +10,44 @@ import { act, newGame } from './rules/game.ts';
 import { legalMoves } from './rules/moves.ts';
 import { createRandom, next, sample, shuffle } from './rules/random.ts';
 import { isLast } from './rules/state.ts';
-import type { Ask, Favour, Game, Move, Venture } from './rules/types.ts';
+import type { Ask, ConsentAnswer, Favour, Game, Move, Venture } from './rules/types.ts';
+import type { RoomMove } from './room/protocol.ts';
 
-export const ME = 0;
+// За каким местом сидит человек у этого экрана: на одном телефоне — всегда за первым, в комнате —
+// какое досталось. Живое: сменилось — новое видят все, кто его импортирует. Меняет только sit().
+export let ME = 0;
+
+// Люди за столом комнаты — по местам; null — бот. На одном телефоне пусто. away — связи нет или за
+// человека сейчас ходит бот.
+export interface Guest { name: string; away: 'lost' | 'bot' | null }
+export let GUESTS: readonly (Guest | null)[] = [];
+
+export function sit(seat = 0, guests: readonly (Guest | null)[] = []): void {
+  ME = seat;
+  GUESTS = guests;
+}
+
+// Партия комнаты: ход — просьба серверу, а партия приходит от него, по шагу за раз. Сосед просит
+// печать — спрашивают того, кто просил его: в вопросе consent тогда seat и from — одно место.
+export interface Link {
+  ready(): boolean;                         // на связи: ходить можно
+  send(move: RoomMove): void;
+  has(): boolean;                           // пришло то, чего на экране ещё нет
+  take(all: boolean): Game | null;          // следующий шаг; all — сразу последний
+  listen(field: LinkNews | null): void;     // поле на экране; null — его убрали
+}
+export interface LinkNews {
+  came(): void;                             // новый шаг; шага нет — сервер ответа не принял
+  people(): void;                           // кто-то отошёл или вернулся, связь пропала или нашлась
+}
 
 export interface Party {
   game: Game;
   styles: readonly BotStyle[];              // боты по местам, начиная с первого после человека
   read?: number;                            // квартал, карту которого человек уже закрыл
   watch?: boolean;                          // наблюдение: за человека ходит советчик
-  decisions?: Decisions;                    // нет — партию начали в прошлой сборке
+  decisions?: Decisions;                    // нет — партию начали в прошлой сборке или она комнаты
+  link?: Link;                              // партия комнаты; нет — на этом телефоне
 }
 
 // Кто отвечал на вопросы человеку: он сам или, пока он смотрел, советчик.
@@ -196,9 +225,19 @@ export function myAuditAsk(g: Game): { die: number; by: number | null } | null {
 // За человека не отвечает никто: на любом его вопросе партия стоит.
 export const waitsForMe = (g: Game): boolean => g.ask?.seat === ME;
 
-// Сосед, который отвечает сам, — не бот и не «Смежник».
-export const isHuman = ({ game, styles }: Party, seat: number): boolean =>
-  seat < game.players && seat !== ME && !styles[seat - 1];
+// Сосед, который отвечает сам, — не бот и не «Смежник». Отошедший — тоже человек: вернётся.
+export const isHuman = ({ game, styles, link }: Party, seat: number): boolean =>
+  seat < game.players && seat !== ME && (link ? !!GUESTS[seat] : !styles[seat - 1]);
+
+// Кто ещё отвечает за человека, кроме него: после его хода партия на одном телефоне идёт дальше сама —
+// до ответа соседа, до конца вопросов нового квартала или никуда.
+export type After = 'stop' | 'reply' | 'quarter';
+export function answerHere(party: Party, move: Move, after: After): Game {
+  const { game, styles } = party;
+  if (move.kind === 'consent') return answerNeighbour(party, move.answer as Exclude<ConsentAnswer, 'noDeal'>);
+  const next = act(game, move);
+  return after === 'stop' ? next : after === 'reply' ? playOn(next, styles) : openQuarter(next, styles);
+}
 
 // Ответ соседу. Просить печать можно всегда, а дать её или нет, решает сосед.
 export function answerNeighbour({ game, styles }: Party, answer: 'accept' | 'fee' | 'refuse'): Game {
